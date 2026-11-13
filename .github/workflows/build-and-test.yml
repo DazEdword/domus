@@ -60,15 +60,15 @@ jobs:
       - name: Generate deploy files from the sample project
         run: |
           go build -o domus ./cmd/domus
-          mkdir work
-          cp project.sample.yaml work/project.yaml
-          ./domus env generate --all --dir work --plain
+          mkdir demo
+          cp project.sample.yaml demo/project.yaml
+          ./domus env generate --all --dir demo --plain
 
       - name: Validate compose
         run: |
-          docker compose -f work/deploy/docker/docker-compose.yml \
-            -f work/deploy/docker/docker-compose.${{ matrix.env }}.yml \
-            --env-file work/deploy/env/.env.${{ matrix.env }} \
+          docker compose -f demo/deploy/docker/docker-compose.yml \
+            -f demo/deploy/docker/docker-compose.${{ matrix.env }}.yml \
+            --env-file demo/deploy/env/.env.${{ matrix.env }} \
             config --quiet
 
   test:
@@ -117,7 +117,15 @@ jobs:
       - name: Install age
         run: |
           curl -sSL https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin age/age age/age-keygen
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+
+      # domus shells out to age-keygen (keypairs) and sops (sealing); verify
+      # they landed on PATH here instead of surfacing as a bare exit 127
+      # inside a later multi-line script.
+      - name: Verify toolchain on PATH
+        run: |
+          sops --version
+          age-keygen --version
 
       # openssl ships with ubuntu-latest and backs RSA key generation in the
       # secrets bootstrap. These tests run entirely in temp sandboxes and never

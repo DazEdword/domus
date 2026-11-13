@@ -42,8 +42,8 @@ Please be respectful and constructive in all interactions. We're building softwa
 
 - Go 1.26+
 - Docker and Docker Compose
-- Mage (`go install github.com/magefile/mage@v1.15.0`)
-- age and SOPS (for secret management)
+- Mage (`go install github.com/magefile/mage@v1.17.2`)
+- age and SOPS (domus shells out to `age-keygen` and `sops` for keypairs and secret sealing)
 - shellcheck, yamllint, golangci-lint
 
 ### Quick Start
@@ -53,13 +53,16 @@ Please be respectful and constructive in all interactions. We're building softwa
 git clone https://github.com/YOUR_USERNAME/domus.git
 cd domus
 
-# Setup development environment
-# (bootstraps .sops/dev/keys.txt + deploy/env/secrets.dev.enc.yaml;
-# edit secrets later with `domus secrets edit -e dev`. Never commit .sops/ or plaintext.)
-domus deploy setup -e dev
+# Seed the ephemeral dev instance — the exact command the CI e2e job runs.
+# Builds ./domus, copies project.sample.yaml into demo/, renders the deploy
+# tree, and mints a throwaway age keypair + sealed secrets under demo/ only
+# (no long-lived dev secret exists anywhere; demo/ is gitignored).
+mage demo:bootstrap
 
-# Start development environment
-domus deploy up -e dev
+# Start development environment (first time on a host: create the
+# familycloud-edge network and map the dev.home domains — see the
+# next-steps output; then)
+mage demo:up
 
 # Run tests
 mage test:unit

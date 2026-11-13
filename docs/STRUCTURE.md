@@ -6,6 +6,7 @@ domus/
 ├── CONTRIBUTING.md                    # Contribution guidelines
 ├── LICENSE                            # GPL-3.0 license
 ├── project.sample.yaml                  # Sanitized sample manifest: seeds new instances + drift-test fixture
+├── demo/                                # gitignored; ephemeral dev instance seeded by `mage demo:bootstrap` — the CI e2e job boots this same shape via the same command
 ├── internal/assets/                   # the distribution payload, embedded into every release binary
 │   ├── assets.go                      # //go:embed all:templates all:static
 │   ├── templates/                     # Go text/templates that generate deploy/ artifacts
@@ -49,6 +50,7 @@ domus/
 │   ├── common.go                      # Shared utilities
 │   ├── lint.go                        # Linting tasks
 │   ├── format.go                      # Code formatting tasks
+│   ├── demo.go                        # Ephemeral dev instance (bootstrap/up/down) — shared with CI e2e
 │   └── test.go                        # Test tasks
 │
 ├── internal/                          # Go application code (not importable externally)
@@ -378,6 +380,8 @@ Mage task runner — development-time tasks only:
 mage lint:all               # Run all linters
 mage format:run             # Format code
 mage test:unit              # Run unit tests
+mage demo:bootstrap         # Seed the ephemeral dev instance (what CI e2e boots too)
+mage demo:up                # Deploy its dev stack; mage demo:down to stop
 ```
 
 ### `/internal`

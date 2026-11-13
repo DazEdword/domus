@@ -192,7 +192,7 @@ func (Test) E2EHeaded() error {
 }
 
 func ensureDevEnvUp() error {
-	paths, err := devWorkPaths()
+	paths, err := devInstancePaths()
 	if err != nil {
 		return err
 	}
@@ -225,21 +225,18 @@ func ensureDevEnvUp() error {
 	return deployDev(paths)
 }
 
-// devWorkPaths locates the scratch dev instance under ./work. Post-split
-// the tooling repo carries no project.yaml, so the local e2e flow targets a
-// scaffolded instance — the same bootstrap the CI e2e job performs in its
-// "Scaffold dev instance from the sample project" step.
-func devWorkPaths() (Paths, error) {
-	work := filepath.Join(repoRoot(), "work")
-	if _, err := os.Stat(filepath.Join(work, project.MarkerRelPath)); err != nil {
+// devInstancePaths locates the scratch dev instance under ./demo — the
+// workspace mage demo:bootstrap seeds, and the same one the CI e2e job
+// boots. Post-split the tooling repo carries no project.yaml, so the
+// local e2e flow targets a scaffolded instance.
+func devInstancePaths() (Paths, error) {
+	inst := demoDir()
+	if _, err := os.Stat(filepath.Join(inst, project.MarkerRelPath)); err != nil {
 		return Paths{}, fmt.Errorf(
-			"no dev instance under %s — scaffold one first (mirroring the CI e2e job):\n"+
-				"  mkdir -p work && cp project.sample.yaml work/project.yaml\n"+
-				"  go build -o domus ./cmd/domus\n"+
-				"  ./domus env generate -e dev --dir work\n"+
-				"  ./domus deploy setup -e dev --dir work", work)
+			"no dev instance under %s — scaffold it first (the CI e2e job runs the same bootstrap):\n"+
+				"  mage demo:bootstrap", inst)
 	}
-	return project.At(work), nil
+	return project.At(inst), nil
 }
 
 // deployDev runs the same deployment logic as `domus deploy up -e dev`.

@@ -26,7 +26,8 @@ sudo apt-get install -y \
 
 ## Prerequisites
 
-- Dev environment must be running: `mage deploy:up dev`
+- Dev instance scaffolded: `mage demo:bootstrap` — the CI e2e job runs this exact command, so local and CI share one bootstrap path
+- Dev environment running: `mage demo:up` (`mage test:e2e` also boots it on demand)
 - LLDAP users must be seeded: `docker compose exec lldap /app/bootstrap.sh`
 - Local DNS must resolve `.dev.home` domains (via `/etc/hosts` or router config):
 

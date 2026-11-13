@@ -42,8 +42,10 @@ jobs:
           restore-keys: |
             playwright-${{ runner.os }}-
 
-      - name: Build domus CLI
-        run: go build -o domus ./cmd/domus
+      - name: Install Mage
+        run: |
+          curl -sSL https://github.com/magefile/mage/releases/download/v1.17.2/mage_1.17.2_Linux-64bit.tar.gz \
+            | sudo tar -xz -C /usr/local/bin
 
       - name: Install SOPS
         run: |
@@ -54,19 +56,23 @@ jobs:
       - name: Install age
         run: |
           curl -sSL https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin age/age age/age-keygen
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
 
-      - name: Scaffold dev instance from the sample project
-        # The e2e suite owns its instance: bootstrapped from project.sample.yaml
-        # with an ephemeral age keypair, so no real dev secrets are needed.
+      # domus shells out to age-keygen (keypairs) and sops (sealing); a
+      # missing binary must fail here with a name, not as a bare exit 127
+      # inside the scaffold script.
+      - name: Verify toolchain on PATH
         run: |
-          mkdir -p work/.sops/dev
-          cp project.sample.yaml work/project.yaml
-          age-keygen -o work/.sops/dev/keys.txt 2> work/.sops/dev/pub.txt
-          PUBKEY=$(sed -n 's/^Public key: \(age1[^ ]*\).*$/\1/p' work/.sops/dev/pub.txt)
-          printf 'creation_rules:\n  - path_regex: secrets\\.dev\\.enc\\.(yaml|json)$\n    age: %s\n' "$PUBKEY" > work/.sops.yaml
-          ./domus env generate -e dev --dir work --plain
-          ./domus secrets encrypt -e dev --dir work
+          sops --version
+          age-keygen --version
+
+      - name: Scaffold demo instance from the sample project
+        # One code path with the local flow: `mage demo:bootstrap` builds the
+        # CLI, seeds demo/project.yaml from project.sample.yaml, renders the
+        # deploy tree, and runs `domus deploy setup` — which mints an
+        # ephemeral age keypair and seals the secrets under demo/ only, so
+        # the suite needs no real dev secrets.
+        run: mage demo:bootstrap
 
       - name: Add dev.home domains to /etc/hosts
         run: |
@@ -108,7 +114,7 @@ jobs:
           docker network inspect familycloud-edge >/dev/null 2>&1 || docker network create familycloud-edge
 
       - name: Start dev environment
-        run: ./domus deploy up -e dev --dir work
+        run: ./domus deploy up -e dev --dir demo
 
       - name: Run LLDAP bootstrap
         run: |
@@ -145,4 +151,4 @@ jobs:
 
       - name: Cleanup
         if: always()
-        run: ./domus deploy down -e dev --dir work
+        run: ./domus deploy down -e dev --dir demo
