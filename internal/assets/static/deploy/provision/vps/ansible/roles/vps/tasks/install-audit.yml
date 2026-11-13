@@ -1,0 +1,7 @@
+---
+- name: Install Lynis
+  ansible.builtin.apt:
+    name: lynis
+    state: present
+    update_cache: true
+  become: true

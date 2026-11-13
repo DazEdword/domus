@@ -1,0 +1,8 @@
+---
+- name: Install mage via go install
+  ansible.builtin.command:
+    cmd: "go install github.com/magefile/mage@v1.16.0"
+    creates: "/home/{{ admin_username }}/go/bin/mage"
+  environment:
+    HOME: "/home/{{ admin_username }}"
+    GOPATH: "/home/{{ admin_username }}/go"

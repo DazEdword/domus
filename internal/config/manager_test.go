@@ -1,0 +1,458 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func writeTestConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "project.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0644))
+	return path
+}
+
+func TestGetConfigReturnsEnvironment(t *testing.T) {
+	path := writeTestConfig(t, `environments:
+  dev:
+    name: dev
+  prod:
+    name: prod
+    remote_host: "192.0.2.1"
+    remote_user: "admin"
+    remote_port: "22"
+    remote_dir: "/opt/app"
+`)
+
+	m := &Manager{}
+
+	cfg, err := m.GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.Equal(t, "dev", cfg.Name)
+	assert.Empty(t, cfg.RemoteHost)
+
+	cfg, err = m.GetConfig("prod", path)
+	require.NoError(t, err)
+	assert.Equal(t, "prod", cfg.Name)
+	assert.Equal(t, "192.0.2.1", cfg.RemoteHost)
+	assert.Equal(t, "admin", cfg.RemoteUser)
+	assert.Equal(t, "22", cfg.RemotePort)
+	assert.Equal(t, "/opt/app", cfg.RemoteDir)
+}
+
+func TestGetConfigInvalidEnvironment(t *testing.T) {
+	path := writeTestConfig(t, `environments:
+  dev:
+    name: dev
+`)
+
+	m := &Manager{}
+
+	_, err := m.GetConfig("nonexistent", path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment")
+}
+
+func TestGetConfigEmptyEnvironment(t *testing.T) {
+	path := writeTestConfig(t, `environments:
+  dev:
+    name: dev
+`)
+
+	m := &Manager{}
+
+	_, err := m.GetConfig("", path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment")
+}
+
+func TestLoadConfigsFileNotFound(t *testing.T) {
+	m := &Manager{}
+
+	_, err := m.loadConfigs("/nonexistent/path/deploy.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read deploy config")
+}
+
+func TestLoadConfigsInvalidYAML(t *testing.T) {
+	path := writeTestConfig(t, `invalid: yaml: content: [`)
+
+	m := &Manager{}
+
+	_, err := m.loadConfigs(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to parse deploy config")
+}
+
+func TestLoadConfigsEmptyFile(t *testing.T) {
+	path := writeTestConfig(t, "")
+
+	m := &Manager{}
+
+	cfg, err := m.loadConfigs(path)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Environments)
+}
+
+func TestLoadConfigsMultipleEnvironments(t *testing.T) {
+	path := writeTestConfig(t, `environments:
+  dev:
+    name: dev
+  prod:
+    name: prod
+    remote_host: "10.0.0.1"
+  homelab:
+    name: homelab
+    remote_host: "192.0.2.100"
+    remote_user: "user"
+    remote_port: "2222"
+    remote_dir: "/home/user/fc"
+`)
+
+	m := &Manager{}
+
+	cfg, err := m.loadConfigs(path)
+	require.NoError(t, err)
+	assert.Len(t, cfg.Environments, 3)
+	assert.Equal(t, "dev", cfg.Environments["dev"].Name)
+	assert.Equal(t, "10.0.0.1", cfg.Environments["prod"].RemoteHost)
+	assert.Equal(t, "192.0.2.100", cfg.Environments["homelab"].RemoteHost)
+	assert.Equal(t, "user", cfg.Environments["homelab"].RemoteUser)
+	assert.Equal(t, "2222", cfg.Environments["homelab"].RemotePort)
+	assert.Equal(t, "/home/user/fc", cfg.Environments["homelab"].RemoteDir)
+}
+
+func TestGetConfigOmitEmptyFields(t *testing.T) {
+	path := writeTestConfig(t, `environments:
+  local:
+    name: local
+`)
+
+	m := &Manager{}
+
+	cfg, err := m.GetConfig("local", path)
+	require.NoError(t, err)
+	assert.Equal(t, "local", cfg.Name)
+	assert.Empty(t, cfg.RemoteHost)
+	assert.Empty(t, cfg.RemoteUser)
+	assert.Empty(t, cfg.RemotePort)
+	assert.Empty(t, cfg.RemoteDir)
+}
+
+func TestLoadSharedAndEnvBlocks(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  branding:
+    project_name: Akalule Drive
+    project_slug: testproject
+  images:
+    seafile: seafileltd/seafile-mc:13.0.21
+    seafile_db: mariadb:10.11
+    affine_revision: 0.27.1
+  timezone: Etc/UTC
+  postgres:
+    port: 5432
+  authelia:
+    internal_url: http://authelia:9091
+    theme: light
+  redis:
+    cache_provider: redis
+    host: valkey
+    port: 6379
+  seafile:
+    protocol: https
+    mysql_port: 3306
+    ccnet_db: ccnet_db
+    seafile_db: seafile_db
+    seahub_db: seahub_db
+    log_to_stdout: false
+    service_url: http://seafile:8000
+  subdomains:
+    auth: auth
+    drive: drive
+environments:
+  dev:
+    display_name: development
+    environment_label: development
+    domain: dev.test
+    tls: internal
+    acme_email: dev@local
+    log_level: debug
+    caddy_admin_enabled: true
+    authelia_notifier_disable_startup_check: true
+    debug_features: true
+    immich_workers: 1
+    seafile_http_port: 8000
+    seafile_debug: true
+    admin_email: admin@dev.test
+    smtp:
+      host: localhost
+      port: 1025
+      user: dev@example.com
+      from: dev@example.com
+      insecure: true
+    firefly:
+      app_env: local
+      app_debug: true
+      mail_from: noreply@dev.test
+      mail_encryption: "null"
+    restic:
+      enabled: false
+`)
+
+	m := &Manager{}
+	proj, err := m.Load(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "testproject", proj.Shared.Branding.ProjectSlug)
+	assert.Equal(t, 5432, proj.Shared.Postgres.Port)
+	assert.Equal(t, "valkey", proj.Shared.Redis.Host)
+	assert.Equal(t, 6379, proj.Shared.Redis.Port)
+	assert.Equal(t, "mariadb:10.11", proj.Shared.Images.SeafileDB)
+
+	dev := proj.Environments["dev"]
+	assert.Equal(t, "dev", dev.Name) // defaulted from the map key
+	assert.Equal(t, "dev.test", dev.Domain)
+	assert.Equal(t, "internal", dev.TLS)
+	assert.Equal(t, 1025, dev.SMTP.Port)
+	assert.True(t, dev.SMTP.Insecure)
+	assert.False(t, dev.Restic.Enabled)
+	assert.Equal(t, "null", dev.Firefly.MailEncryption)
+}
+
+func TestAccessURLsDerivedFromSubdomains(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+    drive: drive
+    accounting: accounting
+    vault: vault
+environments:
+  dev:
+    name: dev
+    domain: dev.test
+`)
+
+	m := &Manager{}
+	cfg, err := m.GetConfig("dev", path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "https://auth.dev.test", cfg.AccessURLs["Auth"])
+	assert.Equal(t, "https://drive.dev.test", cfg.AccessURLs["Drive"])
+	assert.Equal(t, "https://accounting.dev.test", cfg.AccessURLs["Accounting"])
+	// Every subdomains key appears automatically; the display label is
+	// simply the title-cased key.
+	assert.Equal(t, "https://vault.dev.test", cfg.AccessURLs["Vault"])
+	assert.Equal(t, "auth.dev.test", cfg.Host("auth"))
+	assert.Equal(t, "auth", cfg.Subdomain("auth"))
+	assert.Equal(t, "", cfg.Host("nope"))
+	assert.Equal(t, "", cfg.Subdomain("nope"))
+}
+
+func TestExplicitAccessURLsWin(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+environments:
+  dev:
+    name: dev
+    domain: dev.test
+    access_urls:
+      Authelia: https://custom.example
+`)
+
+	m := &Manager{}
+	cfg, err := m.GetConfig("dev", path)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{"Authelia": "https://custom.example"}, cfg.AccessURLs)
+}
+
+func TestExternalServicesFoldIntoAccessURLsPerEnv(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+environments:
+  homelab:
+    name: homelab
+    domain: cloud.test
+    external_services:
+      kibi:
+        subdomain: recipes
+        upstream: kibi-nginx:5999
+        description: recipes api
+  dev:
+    name: dev
+    domain: dev.test
+`)
+
+	m := &Manager{}
+	cfg, err := m.GetConfig("homelab", path)
+	require.NoError(t, err)
+
+	// Managed and external services share the access list, keyed by the
+	// title-cased entry name; the hostname derives from the entry's own
+	// subdomain, not the shared catalog.
+	assert.Equal(t, "https://auth.cloud.test", cfg.AccessURLs["Auth"])
+	assert.Equal(t, "https://recipes.cloud.test", cfg.AccessURLs["Kibi"])
+
+	// Host() stays the managed-catalog lookup: externals are deliberately
+	// not in shared.subdomains, per environment.
+	assert.Equal(t, "", cfg.Host("kibi"))
+	assert.Equal(t, "", cfg.Host("recipes"))
+
+	// And an environment that does not declare the service must not render
+	// its hostname at all (presence = exposed, absence = off).
+	dev, err := m.GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.NotContains(t, dev.AccessURLs, "Kibi")
+}
+
+func TestExternalServicesValidation(t *testing.T) {
+	loadErr := func(t *testing.T, body string) error {
+		path := writeTestConfig(t, "shared:\n  subdomains:\n    auth: auth\n    drive: drive\nenvironments:\n  dev:\n    name: dev\n    domain: dev.test\n"+body)
+		_, err := (&Manager{}).GetConfig("dev", path)
+		return err
+	}
+
+	require.ErrorContains(t, loadErr(t, `    external_services:
+      kibi:
+        upstream: kibi:5999
+`), "subdomain is required")
+	require.ErrorContains(t, loadErr(t, `    external_services:
+      kibi:
+        subdomain: recipes
+`), "upstream is required")
+	require.ErrorContains(t, loadErr(t, `    external_services:
+      kibi:
+        subdomain: auth
+        upstream: kibi:5999
+`), "collides with managed service")
+	require.ErrorContains(t, loadErr(t, `    external_services:
+      kibi:
+        subdomain: media
+        upstream: kibi:5999
+      jellyfin:
+        subdomain: media
+        upstream: jellyfin:8096
+`), `external services "jellyfin" and "kibi" both claim subdomain "media"`)
+}
+
+func TestExternalServicesAccessLabelCollisions(t *testing.T) {
+	loadErr := func(t *testing.T, body string) error {
+		path := writeTestConfig(t, "shared:\n  subdomains:\n    auth: auth\n    drive: drive\nenvironments:\n  dev:\n    name: dev\n    domain: dev.test\n"+body)
+		_, err := (&Manager{}).GetConfig("dev", path)
+		return err
+	}
+
+	// resolve() lists externals in AccessURLs under the title-cased entry
+	// name, so an external named after a managed key would silently
+	// shadow its managed entry even with a clean subdomain.
+	require.ErrorContains(t, loadErr(t, `    external_services:
+      auth:
+        subdomain: login
+        upstream: auth:9091
+`), `access label "Auth" collides with managed service "auth"`)
+
+	// Same class of bug among externals themselves: names differing only
+	// in case share one label. Sorted iteration makes the reported pair
+	// stable, so the full message is asserted.
+	require.ErrorContains(t, loadErr(t, `    external_services:
+      Kibi:
+        subdomain: food
+        upstream: kibi:5999
+      kibi:
+        subdomain: recipes
+        upstream: kibi:5999
+`), `external services "Kibi" and "kibi" both claim access label "Kibi"`)
+}
+
+func TestExternalServicesMergeIntoDeclaredAccessURLs(t *testing.T) {
+	// An explicit access_urls list replaces the managed catalog, but must
+	// not silence edge-hosted services: externals fold in either way.
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+environments:
+  homelab:
+    name: homelab
+    domain: cloud.test
+    access_urls:
+      Portal: https://portal.example
+    external_services:
+      kibi:
+        subdomain: recipes
+        upstream: kibi-nginx:5999
+`)
+
+	cfg, err := (&Manager{}).GetConfig("homelab", path)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"Portal": "https://portal.example",
+		"Kibi":   "https://recipes.cloud.test",
+	}, cfg.AccessURLs)
+}
+
+func TestSharedEdgeNetworkName(t *testing.T) {
+	// The naming contract external stacks rely on: docker network create
+	// <slug>-edge, rendered by the compose/Caddy templates.
+	s := Shared{Branding: Branding{ProjectSlug: "familycloud"}}
+	assert.Equal(t, "familycloud-edge", s.EdgeNetwork())
+}
+
+func TestLoadRepoProjectYAML(t *testing.T) {
+	// The real project.yaml at the repo root must always parse.
+	proj, err := (&Manager{}).Load(filepath.Join("..", "..", "project.yaml"))
+	require.NoError(t, err)
+
+	// House standard: infra/DB containers are UTC; only user-facing apps
+	// and their schedulers get a local timezone.
+	assert.Equal(t, "Etc/UTC", proj.Shared.Timezone)
+	assert.NotEmpty(t, proj.Shared.AppTimezone, "app_timezone must be set explicitly per project")
+}
+
+func TestSharedTimezoneDefaults(t *testing.T) {
+	cases := []struct {
+		name            string
+		yaml            string
+		wantTimezone    string
+		wantAppTimezone string
+	}{
+		{
+			name:            "unset falls back to UTC",
+			yaml:            "shared: {}\n",
+			wantTimezone:    "Etc/UTC",
+			wantAppTimezone: "Etc/UTC",
+		},
+		{
+			name:            "timezone seeds app_timezone",
+			yaml:            "shared:\n  timezone: America/New_York\n",
+			wantTimezone:    "America/New_York",
+			wantAppTimezone: "America/New_York",
+		},
+		{
+			name: "explicit app_timezone wins",
+			yaml: `shared:
+  timezone: Etc/UTC
+  app_timezone: Australia/Sydney
+`,
+			wantTimezone:    "Etc/UTC",
+			wantAppTimezone: "Australia/Sydney",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTestConfig(t, tc.yaml)
+
+			proj, err := (&Manager{}).Load(path)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantTimezone, proj.Shared.Timezone)
+			assert.Equal(t, tc.wantAppTimezone, proj.Shared.AppTimezone)
+		})
+	}
+}

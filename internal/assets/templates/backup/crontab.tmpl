@@ -1,0 +1,15 @@
+{{- $b := .Cfg.Backup -}}
+{{ if $b.DailySchedule -}}
+# {{ title .Cfg.DisplayName }} crontab - scheduled backups
+#
+# Daily full backup (database dumps + restic snapshot{{ if $b.LocalCopy }} + local unencrypted copy{{ end }})
+{{ $b.DailySchedule }} /usr/local/bin/run-backup.sh
+
+# Weekly retention cleanup (prunes old snapshots after the daily backup)
+{{ $b.WeeklySchedule }} restic forget --keep-daily {{ .Shared.Backup.KeepDaily }} --keep-weekly {{ .Shared.Backup.KeepWeekly }} --keep-monthly {{ .Shared.Backup.KeepMonthly }} --prune
+{{ else -}}
+# {{ title .Cfg.DisplayName }} crontab - backups disabled
+#
+# No scheduled jobs. To run a backup manually:
+#   docker compose exec restic-scheduler /usr/local/bin/run-backup.sh
+{{ end -}}

@@ -1,0 +1,277 @@
+package cli
+
+import (
+	"github.com/dazedword/akalule-cloud/internal/deploy"
+	"github.com/spf13/cobra"
+)
+
+func newDeployCommand(root *RootCommand) *cobra.Command {
+	cmd := groupCmd("deploy", "Deploy and manage Akalule Cloud environments")
+
+	var upForce bool
+	up := &cobra.Command{
+		Use:   "up",
+		Short: "Build/pull images and start the environment (local or remote)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			root.warnStaleScaffold(svc.Paths)
+			envName := root.envName()
+			cfg, err := svc.ConfigFor(envName)
+			if err != nil {
+				return err
+			}
+
+			ok, err := root.approve(upRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), upForce)
+			if err != nil || !ok {
+				return err
+			}
+
+			res, err := svc.Up(cmd.Context(), envName)
+			if err != nil {
+				return err
+			}
+
+			RenderDeployOutcome(root.render, res)
+
+			return nil
+		},
+	}
+	addForceFlag(up, &upForce, "skip the protected-environment confirmation")
+
+	var downForce bool
+	down := &cobra.Command{
+		Use:   "down",
+		Short: "Stop all services, preserving data",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			envName := root.envName()
+			cfg, err := svc.ConfigFor(envName)
+			if err != nil {
+				return err
+			}
+			ok, err := root.approve(downRisk(envName, cfg), downForce)
+			if err != nil || !ok {
+				return err
+			}
+			return svc.Down(cmd.Context(), envName)
+		},
+	}
+	addForceFlag(down, &downForce, "skip the protected-environment confirmation")
+
+	var destroyForce bool
+	destroy := &cobra.Command{
+		Use:   "destroy",
+		Short: "Stop and remove all services and data",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			envName := root.envName()
+			cfg, err := svc.ConfigFor(envName)
+			if err != nil {
+				return err
+			}
+			r := destroyRisk(envName, cfg)
+			root.render.Warn("This will delete all " + envName + " data!")
+			if destroyForce {
+				root.renderRiskDetails(r)
+				return svc.Destroy(cmd.Context(), envName)
+			}
+			ok, err := root.approve(r, false)
+			if err != nil || !ok {
+				return err
+			}
+			return svc.Destroy(cmd.Context(), envName)
+		},
+	}
+	addForceFlag(destroy, &destroyForce, "skip the confirmation prompt")
+
+	logs := &cobra.Command{
+		Use:   "logs [service]",
+		Short: "Follow logs for a service or all services",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			return svc.Logs(cmd.Context(), root.envName(), firstArg(args))
+		},
+	}
+
+	health := &cobra.Command{
+		Use:   "health",
+		Short: "Check the health status of all services",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			res, err := svc.Health(cmd.Context(), root.envName())
+			if err != nil {
+				return err
+			}
+			if !res.Remote {
+				renderContainers(root.render, res.Containers)
+			}
+			return nil
+		},
+	}
+
+	ps := &cobra.Command{
+		Use:   "ps",
+		Short: "Show the status of all services",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			res, err := svc.Ps(cmd.Context(), root.envName())
+			if err != nil {
+				return err
+			}
+			renderContainers(root.render, res.Containers)
+			return nil
+		},
+	}
+
+	shell := &cobra.Command{
+		Use:   "shell [service]",
+		Short: "Open an interactive shell in a service container",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			return svc.Shell(cmd.Context(), root.envName(), firstArg(args))
+		},
+	}
+
+	var restartForce bool
+	restart := &cobra.Command{
+		Use:   "restart",
+		Short: "Restart all services",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			envName := root.envName()
+			cfg, err := svc.ConfigFor(envName)
+			if err != nil {
+				return err
+			}
+			ok, err := root.approve(restartRisk(envName, cfg), restartForce)
+			if err != nil || !ok {
+				return err
+			}
+			return svc.Restart(cmd.Context(), envName)
+		},
+	}
+	addForceFlag(restart, &restartForce, "skip the protected-environment confirmation")
+
+	validate := &cobra.Command{
+		Use:   "validate",
+		Short: "Validate the docker-compose configuration",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			return svc.Validate(cmd.Context(), root.envName())
+		},
+	}
+
+	setup := &cobra.Command{
+		Use:   "setup",
+		Short: "Scaffold a new environment (directories, age keys, templates)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Explicit means the -e/--env flag OR AKALULE_ENV — the same
+			// contract envName applies everywhere else, so an operator who
+			// pins the env var is not failed for "not typing it".
+			if !root.envExplicit() {
+				return errEnvRequired
+			}
+			svc, err := root.setupService()
+			if err != nil {
+				return err
+			}
+			root.warnStaleScaffold(svc.Paths)
+			res, err := svc.Setup(cmd.Context(), root.envName())
+			if err != nil {
+				return err
+			}
+
+			root.render.Blank()
+			root.render.Success("Environment setup complete!")
+			root.render.Blank()
+			root.render.Note("Next steps:")
+			root.render.Note("  1. Edit secrets: akalule secrets edit -e " + res.EnvName)
+			root.render.Note("     - Fill in SMTP_PASSWORD, DESEC_TOKEN, B2 credentials")
+			root.render.Note("     - AUTHELIA_OIDC_KEY has been generated as an RSA key")
+			root.render.Note("  2. Edit env config: " + res.EnvFile)
+			root.render.Note("  3. Deploy: akalule deploy up -e " + res.EnvName)
+			root.render.Note("Tip: setting up on a fresh machine? Create your own")
+			root.render.Note("project.yaml first with 'akalule init', then 'akalule env generate --all'.")
+			return nil
+		},
+	}
+
+	cmd.AddCommand(up, down, destroy, logs, health, ps, shell, restart, validate, setup, newOtelCommand(root))
+	return cmd
+}
+
+// newOtelCommand builds the observability-stack subcommand group. The OTEL
+// stack shares the deploy service's transport but is a separate lifecycle
+// concern, so it owns its own group builder.
+func newOtelCommand(root *RootCommand) *cobra.Command {
+	otel := groupCmd("otel", "Manage the observability (OTEL) stack")
+
+	otelUp := &cobra.Command{
+		Use:   "up",
+		Short: "Start the OTEL stack",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			return svc.Otel().Up(cmd.Context(), root.envName())
+		},
+	}
+
+	otelDown := &cobra.Command{
+		Use:   "down",
+		Short: "Stop the OTEL stack",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			return svc.Otel().Down(cmd.Context(), root.envName())
+		},
+	}
+
+	otelLogs := &cobra.Command{
+		Use:   "logs [service]",
+		Short: "Follow OTEL stack logs (default: grafana)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svc, err := root.deployService()
+			if err != nil {
+				return err
+			}
+			return svc.Otel().Logs(cmd.Context(), root.envName(), firstArg(args))
+		},
+	}
+
+	otel.AddCommand(otelUp, otelDown, otelLogs)
+	return otel
+}

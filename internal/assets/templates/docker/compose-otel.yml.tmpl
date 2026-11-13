@@ -1,0 +1,165 @@
+# OTEL Observability Stack
+# - Self-hosted Grafana stack (OTEL Collector, Prometheus, Tempo, Loki, Alloy, Grafana)
+# - All ports bound to localhost only (access via SSH tunnel)
+# - Data stored in volumes, excluded from backups
+# - Not started by default in dev, auto-starts in homelab
+# - Uses same project name as main compose to share the default network
+
+name: {{ .Shared.Branding.ProjectSlug }}
+
+services:
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    container_name: cadvisor
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+      - /dev/disk/:/dev/disk:ro
+
+    devices:
+      - /dev/kmsg
+    command:
+      - --docker_only=true
+      - --store_container_labels=false
+      - --disable_metrics=advtcp,cpuLoad,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp
+      - --disable_root_cgroup_stats=true
+    ports:
+      - "127.0.0.1:8080:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.141.0
+    container_name: otel-collector
+    restart: unless-stopped
+    volumes:
+      - ../configs/otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317" # OTLP gRPC
+      - "127.0.0.1:4318:4318" # OTLP HTTP
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  prometheus:
+    image: prom/prometheus:v3.8.0
+    container_name: prometheus
+    restart: unless-stopped
+    volumes:
+      - otel_prometheus_data:/prometheus
+      - ../configs/otel/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+      - "--storage.tsdb.retention.size=15GB"
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - otel-collector
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+
+  tempo:
+    image: grafana/tempo:2.9.0
+    container_name: tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - otel_tempo_data:/var/tempo
+      - ../configs/otel/tempo.yaml:/etc/tempo.yaml:ro
+    ports:
+      - "127.0.0.1:3200:3200"
+    depends_on:
+      - otel-collector
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  loki:
+    image: grafana/loki:3.5.9
+    container_name: loki
+    restart: unless-stopped
+    volumes:
+      - otel_loki_data:/loki
+      - ../configs/otel/loki-config.yml:/etc/loki/loki-config.yml:ro
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    ports:
+      - "127.0.0.1:3100:3100"
+    depends_on:
+      - otel-collector
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  alloy:
+    # Successor of the deprecated promtail: ships Docker container logs to Loki
+    # via the Docker API (same labels as before: container/service/project).
+    # `docker compose logs` keeps working; no application changes needed.
+    image: grafana/alloy:v1.20.0
+    container_name: alloy
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+      - ../configs/otel/alloy-config.alloy:/etc/alloy/config.alloy:ro
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data", "--disable-reporting"]
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    container_name: grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      - GF_SMTP_ENABLED=${GRAFANA_SMTP_ENABLED:-false}
+      - GF_SMTP_HOST=${GRAFANA_SMTP_HOST:-}
+      - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
+      - GF_SMTP_PASSWORD=${GRAFANA_SMTP_PASSWORD:-}
+      - GF_SMTP_FROM_ADDRESS=${GRAFANA_SMTP_FROM:-}
+    volumes:
+      - otel_grafana_data:/var/lib/grafana
+      - ../configs/otel/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ../configs/otel/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+volumes:
+  otel_grafana_data:
+  otel_prometheus_data:
+  otel_tempo_data:
+  otel_loki_data:
+  alloy_data:

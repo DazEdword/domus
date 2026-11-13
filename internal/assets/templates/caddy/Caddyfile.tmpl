@@ -1,0 +1,275 @@
+{{- $dom := .Cfg.Domain -}}
+{{- $internal := eq .Cfg.TLS "internal" -}}
+{{- $desec := eq .Cfg.TLS "desec" -}}
+{{- $edge := .Shared.EdgeNetwork -}}
+{
+  email {{ .Cfg.ACMEEmail }}
+
+{{ if .Cfg.CaddyAdminEnabled }}  admin caddy:2019
+{{ else }}  admin off
+{{ end }}
+  metrics {
+    otlp
+  }
+
+  log {
+    output stdout
+    format console
+    level {{ .Cfg.LogLevel }}
+  }
+{{ if $desec }}
+  # Use DNS-01 challenge via deSEC for publicly accessible homelab
+  cert_issuer acme {
+    dns desec {
+      token {env.DESEC_TOKEN}
+    }
+    propagation_timeout 5m
+    propagation_delay 2m
+    resolvers ns1.desec.io ns2.desec.io
+  }
+{{ end }}}
+
+{{ if not $internal -}}
+# Global security headers
+(header_security) {
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  }
+}
+
+{{ end -}}
+# Redirect all HTTP to HTTPS
+http://{{ .Cfg.Subdomain "auth" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "photos" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "drive" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }}{{ range $name, $svc := .Cfg.ExternalServices }}, http://{{ $svc.Subdomain }}.{{ $dom }}{{ end }} {
+  redir https://{host}{uri} {{ if $internal }}302{{ else }}301{{ end }}
+}
+
+# Auth service (public access for login)
+https://{{ .Cfg.Subdomain "auth" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+  reverse_proxy authelia:9091 {
+    header_up X-Forwarded-Proto https
+    header_up X-Forwarded-Host {{ .Cfg.Subdomain "auth" }}.{{ $dom }}
+  }
+{{ else }}  import header_security
+  reverse_proxy authelia:9091
+{{ end }}}
+
+# Calendar service
+https://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  request_header X-Original-Authorization {http.request.header.Authorization}
+
+  reverse_proxy authelia:9091 {
+    method GET
+    rewrite /api/authz/basic-auth
+
+    header_up X-Original-Method {method}
+    header_up X-Original-URL https://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }}{uri}
+    header_up Proxy-Authorization {http.request.header.X-Original-Authorization}
+    header_up Content-Length 0
+    header_up -Content-Type
+
+    @good status 2xx
+    handle_response @good {
+      request_header Remote-User {http.reverse_proxy.header.Remote-User}
+      request_header Remote-Groups {http.reverse_proxy.header.Remote-Groups}
+      request_header Remote-Email {http.reverse_proxy.header.Remote-Email}
+      request_header Remote-Name {http.reverse_proxy.header.Remote-Name}
+    }
+
+    @unauth status 3xx 4xx
+    handle_response @unauth {
+      header Www-Authenticate "Basic realm=\"{{ .Cfg.Realm }}\""
+      respond 401
+    }
+  }
+
+  reverse_proxy radicale:5232 {
+    header_up -Authorization
+    header_up -X-Original-Authorization
+    header_up X-Remote-User {http.request.header.Remote-User}
+  }
+}
+
+# Contacts service
+https://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  request_header X-Original-Authorization {http.request.header.Authorization}
+
+  reverse_proxy authelia:9091 {
+    method GET
+    rewrite /api/authz/basic-auth
+
+    header_up X-Original-Method {method}
+    header_up X-Original-URL https://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }}{uri}
+    header_up Proxy-Authorization {http.request.header.X-Original-Authorization}
+    header_up Content-Length 0
+    header_up -Content-Type
+
+    @good status 2xx
+    handle_response @good {
+      request_header Remote-User {http.reverse_proxy.header.Remote-User}
+      request_header Remote-Groups {http.reverse_proxy.header.Remote-Groups}
+      request_header Remote-Email {http.reverse_proxy.header.Remote-Email}
+      request_header Remote-Name {http.reverse_proxy.header.Remote-Name}
+    }
+
+    @unauth status 3xx 4xx
+    handle_response @unauth {
+      header Www-Authenticate "Basic realm=\"{{ .Cfg.Realm }}\""
+      respond 401
+    }
+  }
+
+  reverse_proxy radicale:5232 {
+    header_up -Authorization
+    header_up -X-Original-Authorization
+    header_up X-Remote-User {http.request.header.Remote-User}
+  }
+}
+
+# Photos service
+https://{{ .Cfg.Subdomain "photos" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  @protected not path /api/* /_app/* /share/*
+  forward_auth @protected authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+
+  reverse_proxy immich-server:2283 {
+    header_up -Authorization
+  }
+}
+
+# Drive/file storage service
+https://{{ .Cfg.Subdomain "drive" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+
+  # Redirect the local login form to the SSO flow.
+  redir /accounts/login* /sso/ 302
+
+  # Desktop/mobile clients use Seafile token auth after OIDC login.
+  # Web UI is protected by Authelia forward_auth.
+  # SeaDoc has its own JWT auth — bypass forward_auth and preserve Authorization header.
+  @api path /api2/* /api/v2.1/* /seafhttp/*
+  @shared path /f/* /d/*
+  @web not path /api2/* /api/v2.1/* /seafhttp/* /f/* /d/*
+
+  forward_auth @web authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+  reverse_proxy @web seafile:80 {
+    header_up -Authorization
+  }
+  reverse_proxy @api seafile:80
+  reverse_proxy @shared seafile:80
+{{ else }}  import header_security
+
+  redir /accounts/login* /sso/ 302
+
+  @web not path /api2/* /api/v2.1/* /seafhttp/* /f/* /d/* /sso/* /oauth/*
+  @passthrough path /api2/* /api/v2.1/* /seafhttp/* /f/* /d/* /sso/* /oauth/*
+
+  forward_auth @web authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+
+  reverse_proxy @web seafile:80 {
+    header_up -Authorization
+    header_up X-Forwarded-Proto https
+  }
+
+  reverse_proxy @passthrough seafile:80 {
+    header_up X-Forwarded-Proto https
+  }
+{{ end }}}
+
+# Wiki service
+https://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  forward_auth authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+
+  # Block telemetry endpoints — no data leaves this environment
+  @telemetry path /api/telemetry/*
+  respond @telemetry 204
+
+  reverse_proxy affine:3010 {
+    header_up -Authorization
+  }
+}
+
+# Accounting/personal finances service
+https://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+
+  forward_auth authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+{{ else }}  import header_security
+
+  @protected not path /api/* /cron/*
+  forward_auth @protected authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+{{ end }}
+  reverse_proxy firefly-app:8080 {
+    header_up -Authorization
+  }
+}
+
+# Shopping list service (KitchenOwl)
+https://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  # KitchenOwl owns JWT auth for its API, WebSocket sync and the native-app
+  # MCP endpoint — mobile clients carry Authorization there, so those paths
+  # bypass forward_auth; the web UI (incl. the OIDC sign-in redirect) stays
+  # behind the Authelia gate for silent family SSO.
+  @api path /api/* /socket.io/* /mcp /mcp/*
+  @web not path /api/* /socket.io/* /mcp /mcp/*
+
+  forward_auth @web authelia:9091 {
+    uri /api/authz/forward-auth
+    copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+  }
+
+  reverse_proxy @web kitchenowl-web:80 {
+    header_up -Authorization
+  }
+  reverse_proxy @api kitchenowl-web:80
+}
+{{ range $name, $svc := .Cfg.ExternalServices }}
+# External service "{{ $name }}" at https://{{ $svc.Subdomain }}.{{ $dom }} —
+# NOT behind Authelia by design: the stack runs outside this compose project
+# (own repo, own compose), attached to the shared {{ $edge }} network. The
+# edge only terminates TLS and proxies the upstream; the service owns its
+# auth and is unknown to Authelia/LLDAP.
+{{ with $svc.Description }}# {{ . }}
+{{ end }}https://{{ $svc.Subdomain }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  reverse_proxy {{ $svc.Upstream }}
+}
+{{ end }}

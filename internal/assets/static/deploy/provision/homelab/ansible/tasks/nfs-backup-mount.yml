@@ -1,0 +1,35 @@
+- name: Install NFS client utilities
+  ansible.builtin.apt:
+    name: nfs-common
+    state: present
+    update_cache: true
+
+- name: Add NFS mount to fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^192\.168\.1\.100:/volume1/Backups/Homelab/family-cloud'
+    line: "192.168.1.100:/volume1/Backups/Homelab/family-cloud /media/backups/cloud nfs4 rw,user,noauto 0 0"
+    state: present
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  register: fstab_updated
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: fstab_updated.changed and not ansible_local.is_docker
+
+- name: Check if NFS share is mounted
+  ansible.builtin.command: mountpoint -q /media/backups/cloud
+  register: mount_check
+  failed_when: false
+  changed_when: false
+
+- name: Ensure backup mount point exists (only when not mounted)
+  ansible.builtin.file:
+    path: /media/backups/cloud
+    state: directory
+    mode: '0755'
+  when: mount_check.rc != 0

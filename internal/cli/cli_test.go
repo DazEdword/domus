@@ -1,0 +1,593 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dazedword/akalule-cloud/internal/backup"
+	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/akalule-cloud/internal/state"
+	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func fakeProject(t *testing.T) string {
+	t.Helper()
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"),
+		[]byte("environments:\n  dev:\n    name: dev\n  prod:\n    name: prod\n    display_name: production\n    remote_host: \"2001:db8::1\"\n    remote_user: testuser\n    remote_port: \"2222\"\n    remote_dir: "+testRemoteDir+"\n"), 0o600))
+	return root
+}
+
+func run(t *testing.T, in string, args ...string) (string, error) {
+	t.Helper()
+
+	var out bytes.Buffer
+	err := ExecuteWithArgs(context.Background(), args, strings.NewReader(in), &out)
+	return out.String(), err
+}
+
+func TestVersionCommand(t *testing.T) {
+	out, err := run(t, "", "version")
+	require.NoError(t, err)
+	assert.Contains(t, out, "akalule test")
+	assert.Contains(t, out, "commit:")
+}
+
+func TestGlobalFlagsRegistered(t *testing.T) {
+	out, err := run(t, "", "--help")
+	require.NoError(t, err)
+	for _, flag := range []string{"--dir", "--env", "--plain", "--local", "--config"} {
+		assert.Contains(t, out, flag)
+	}
+}
+
+func TestUnknownCommandFails(t *testing.T) {
+	_, err := run(t, "", "bogus")
+	require.Error(t, err)
+}
+
+func TestProjectDiscoveryError(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	_, err := run(t, "", "deploy", "ps")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no akalule project found")
+}
+
+func TestDeploySetupRequiresExplicitEnv(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "deploy", "setup", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--env is required")
+}
+
+// TestDeploySetupAcceptsAKALULEEnv pins the gate to the same explicit-env
+// contract every other command uses (root.envExplicit): the variable counts.
+// The scaffolder itself may still fail on missing age binaries or templates —
+// it must never fail with "required" once AKALULE_ENV names the env.
+func TestDeploySetupAcceptsAKALULEEnv(t *testing.T) {
+	root := fakeProject(t)
+	t.Setenv("AKALULE_ENV", "dev")
+
+	_, err := run(t, "", "deploy", "setup", "--dir", root)
+	if err != nil {
+		assert.NotContains(t, err.Error(), "--env is required")
+	}
+}
+
+func TestBrokenDefaultUserConfigFailsCommands(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	cfgDir := filepath.Join(dir, "akalule")
+	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"),
+		[]byte("env: [unclosed\nbroken: {\n"), 0o600))
+
+	// Commands surface the parse error instead of silently running on
+	// defaults.
+	_, err := run(t, "", "version")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read config file")
+
+	// Help stays useful even when the config is broken.
+	out, err := run(t, "", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Available Commands:")
+}
+
+func TestInvalidEnvironmentRejected(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "deploy", "ps", "--dir", root, "-e", "staging")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+}
+
+func TestEnvFlagDrivesConfigLookup(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "deploy", "ps", "--dir", root, "-e", "dev")
+	require.Error(t, err)
+	// Config lookup passed; env file is missing in the fake project.
+	assert.Contains(t, err.Error(), "failed to load env file")
+}
+
+func TestAKALULEEnvVarBinding(t *testing.T) {
+	root := fakeProject(t)
+	t.Setenv("AKALULE_ENV", "fromenv")
+
+	_, err := run(t, "", "deploy", "ps", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: fromenv")
+}
+
+func TestPlainFlagYieldsANSIFreeOutput(t *testing.T) {
+	out, err := run(t, "", "version", "--plain")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "\x1b[")
+}
+
+func TestProvisionDeclinesWithoutTTYInput(t *testing.T) {
+	root := fakeProject(t)
+
+	out, err := run(t, "n\n", "provision", "vps", "--dir", root)
+	require.NoError(t, err)
+	assert.Contains(t, out, "WARN: Aborted.")
+}
+
+func TestProvisionUnknownTargetFails(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "provision", "laptop", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unknown command "laptop" for "akalule provision"`)
+}
+
+func TestSecretsMissingFilesReported(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "secrets", "edit", "--dir", root, "-e", "dev")
+	require.Error(t, err)
+	// The plan validates prerequisites before any prompt can run, so the
+	// caller gets a typed error instead of a rendered error line.
+	assert.Contains(t, err.Error(), "Encrypted secrets not found")
+}
+
+func TestStyledHelpRendersSections(t *testing.T) {
+	var out bytes.Buffer
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
+	cmd := root.Command()
+
+	writeHelp(ui.NewStyled(&out, nil), cmd)
+
+	got := out.String()
+	assert.Contains(t, got, "Akalule Cloud operations")
+	assert.Contains(t, got, "Usage:")
+	assert.Contains(t, got, "Available Commands:")
+	assert.Contains(t, got, "Flags:")
+}
+
+func TestPlainHelpMatchesCobraDefault(t *testing.T) {
+	var out bytes.Buffer
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
+	cmd := root.Command()
+
+	writeHelp(ui.NewPlain(&out, nil), cmd)
+
+	got := out.String()
+	assert.NotContains(t, got, "\x1b[")
+	assert.Contains(t, got, "Akalule Cloud operations")
+	assert.Contains(t, got, "akalule [command]")
+	assert.Contains(t, got, "deploy")
+}
+
+func TestHelpFuncStyledViaExecute(t *testing.T) {
+	out, err := run(t, "", "deploy", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Available Commands:")
+	assert.Contains(t, out, "destroy")
+}
+
+func TestEnvList(t *testing.T) {
+	root := fakeProject(t)
+
+	out, err := run(t, "", "env", "list", "--dir", root)
+	require.NoError(t, err)
+	assert.Contains(t, out, "dev")
+	assert.Contains(t, out, "prod")
+	assert.Contains(t, out, "production")
+	assert.Contains(t, out, "testuser@2001:db8::1")
+	// dev is the default active environment.
+	assert.Contains(t, out, "*")
+}
+
+func TestEnvGetShowsDetails(t *testing.T) {
+	root := fakeProject(t)
+
+	out, err := run(t, "", "env", "get", "prod", "--dir", root)
+	require.NoError(t, err)
+	assert.Contains(t, out, "Environment: prod")
+	assert.Contains(t, out, "Display name:  production")
+	assert.Contains(t, out, "Protected:     yes")
+	assert.Contains(t, out, "Remote host:   2001:db8::1")
+	assert.Contains(t, out, "Remote port:   2222")
+}
+
+func TestEnvGetUnknownEnvironment(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "env", "get", "staging", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+}
+
+func TestEnvActivatePersistsDefaultEnv(t *testing.T) {
+	root := fakeProject(t)
+	cfgDir := t.TempDir()
+	cfgFile := filepath.Join(cfgDir, "config.yaml")
+	wsFile := filepath.Join(cfgDir, "workspaces.yaml")
+
+	out, err := run(t, "", "env", "activate", "prod", "--dir", root, "--config", cfgFile)
+	require.NoError(t, err)
+	assert.Contains(t, out, "OK: Active environment set to: prod")
+	assert.Contains(t, out, "Stored in: "+wsFile)
+
+	assert.NoFileExists(t, cfgFile, "activation writes only the workspaces file, never the config")
+	data, err := os.ReadFile(wsFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "env: prod")
+	assert.Contains(t, string(data), root)
+
+	// Subsequent commands resolve the activated environment from workspace
+	// memory beside the config file.
+	_, err = run(t, "", "deploy", "ps", "--dir", root, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to load env file")
+
+	// The flag still wins over the stored environment.
+	_, err = run(t, "", "deploy", "ps", "--dir", root, "--config", cfgFile, "-e", "staging")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+}
+
+func TestEnvActivateRejectsUnknownEnvironment(t *testing.T) {
+	root := fakeProject(t)
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+
+	_, err := run(t, "", "env", "activate", "staging", "--dir", root, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+	_, statErr := os.Stat(filepath.Join(filepath.Dir(cfgFile), "workspaces.yaml"))
+	assert.True(t, os.IsNotExist(statErr), "workspaces file must not be written on failure")
+}
+
+func TestEnvActivateRejectsCorruptConfigFile(t *testing.T) {
+	root := fakeProject(t)
+	cfgDir := t.TempDir()
+	cfgFile := filepath.Join(cfgDir, "config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte("env: [unclosed\nbroken: {\n"), 0o600))
+	original, err := os.ReadFile(cfgFile)
+	require.NoError(t, err)
+
+	_, err = run(t, "", "env", "activate", "prod", "--dir", root, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read config file")
+
+	data, err := os.ReadFile(cfgFile)
+	require.NoError(t, err)
+	assert.Equal(t, string(original), string(data), "corrupt config must not be overwritten")
+}
+
+// fakeProjectWith writes a minimal project.yaml containing exactly the
+// given environment names.
+func fakeProjectWith(t *testing.T, names ...string) string {
+	t.Helper()
+
+	root := t.TempDir()
+	var b strings.Builder
+	b.WriteString("environments:\n")
+	for _, n := range names {
+		b.WriteString("  " + n + ":\n    name: " + n + "\n")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(b.String()), 0o600))
+	return root
+}
+
+func TestEnvActivateIsProjectScoped(t *testing.T) {
+	withProd := fakeProject(t) // defines dev + prod
+	devOnly := fakeProjectWith(t, "dev")
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+
+	_, err := run(t, "", "env", "activate", "prod", "--dir", withProd, "--config", cfgFile)
+	require.NoError(t, err)
+
+	// The activated project resolves prod from the config file...
+	_, err = run(t, "", "deploy", "ps", "--dir", withProd, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".env.prod")
+
+	// ...and a sibling project keeps the flag default instead of leaking.
+	_, err = run(t, "", "deploy", "ps", "--dir", devOnly, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".env.dev")
+}
+
+func TestEnvFlagAndVarOutrankWorkspaceEnv(t *testing.T) {
+	root := fakeProject(t)
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+	_, err := run(t, "", "env", "activate", "prod", "--dir", root, "--config", cfgFile)
+	require.NoError(t, err)
+
+	_, err = run(t, "", "deploy", "ps", "--dir", root, "--config", cfgFile, "-e", "dev")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".env.dev")
+
+	t.Setenv("AKALULE_ENV", "dev")
+	_, err = run(t, "", "deploy", "ps", "--dir", root, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".env.dev")
+}
+
+func TestWorkspaceEnvBeatsGlobalEnvKey(t *testing.T) {
+	scoped := fakeProject(t) // defines dev + prod
+	unscoped := fakeProjectWith(t, "dev")
+	cfgDir := t.TempDir()
+	cfgFile := filepath.Join(cfgDir, "config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte("env: staging\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "workspaces.yaml"),
+		[]byte(scoped+":\n  env: prod\n"), 0o600))
+
+	_, err := run(t, "", "deploy", "ps", "--dir", scoped, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".env.prod")
+
+	// Checkouts without an entry still fall back to the global key.
+	_, err = run(t, "", "deploy", "ps", "--dir", unscoped, "--config", cfgFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+}
+
+func TestActivateReplacesExistingWorkspaceEntry(t *testing.T) {
+	root := fakeProject(t)
+	cfgDir := t.TempDir()
+	cfgFile := filepath.Join(cfgDir, "config.yaml")
+	wsFile := filepath.Join(cfgDir, "workspaces.yaml")
+
+	_, err := run(t, "", "env", "activate", "prod", "--dir", root, "--config", cfgFile)
+	require.NoError(t, err)
+	out, err := run(t, "", "env", "activate", "dev", "--dir", root, "--config", cfgFile)
+	require.NoError(t, err)
+	assert.Contains(t, out, "OK: Active environment set to: dev")
+
+	data, err := os.ReadFile(wsFile)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "env: prod")
+	assert.Equal(t, 1, strings.Count(string(data), "env:"), "one entry per workspace")
+
+	// Config settings are not just preserved by activation writes — they are
+	// never touched at all: different file, different owner.
+	preset := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(preset, []byte("theme: dark\nplain: true\n"), 0o600))
+	original, err := os.ReadFile(preset)
+	require.NoError(t, err)
+	_, err = run(t, "", "env", "activate", "prod", "--dir", root, "--config", preset)
+	require.NoError(t, err)
+	data, err = os.ReadFile(preset)
+	require.NoError(t, err)
+	assert.Equal(t, string(original), string(data), "activation never rewrites the config file")
+	data, err = os.ReadFile(filepath.Join(filepath.Dir(preset), "workspaces.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "env: prod")
+}
+
+// fakeProjectWithTemplates is retired: templates ship in the binary now,
+// so a plain fake project exercises the real embedded payload.
+
+func TestEnvGenerateWritesEnvFiles(t *testing.T) {
+	root := fakeProject(t)
+
+	out, err := run(t, "", "env", "generate", "--dir", root, "-e", "dev")
+	require.NoError(t, err)
+	assert.Contains(t, out, "OK: Generated deploy/env/.env.dev")
+
+	data, err := os.ReadFile(filepath.Join(root, "deploy", "env", ".env.dev"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "GENERATED")
+}
+
+func TestEnvGenerateCheckReportsDrift(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "env", "generate", "--dir", root, "-e", "dev")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", ".env.dev"), []byte("hand edited\n"), 0o600))
+
+	out, err := run(t, "", "env", "generate", "--check", "--dir", root, "-e", "dev")
+	require.Error(t, err)
+	assert.Contains(t, out, "drift: deploy/env/.env.dev")
+}
+
+func TestEnvGenerateCheckAllOnRepo(t *testing.T) {
+	// The committed deploy/ tree must match project.yaml + embedded payload
+	// (rendered entries and copied static files alike).
+	out, err := run(t, "", "env", "generate", "--check", "--all", "--dir", filepath.Join("..", ".."))
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "All generated files are up to date")
+}
+
+func TestRestoreIsEnvScoped(t *testing.T) {
+	root := fakeProject(t)
+
+	// --from/--to are gone: cross-env flags must no longer parse.
+	_, err := run(t, "", "restore", "--from", "homelab", "--to", "dev", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown flag: --from")
+
+	out, err := run(t, "", "restore", "--help", "--dir", root)
+	require.NoError(t, err)
+	assert.Contains(t, out, "restore [snapshot]")
+	assert.NotContains(t, out, "--to <env>")
+}
+
+func TestRestoreAcceptsEnvFlag(t *testing.T) {
+	root := fakeProject(t)
+
+	// -e is the restore contract now, so the command must run past flag
+	// parsing: it fails deeper (fake project has no compose stack), never
+	// with a "disabled" rejection.
+	_, err := run(t, "", "restore", "--dir", root, "-e", "homelab")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "disabled")
+}
+
+func TestRestoreVerifyRejectsEnvFlag(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "restore", "verify", "--from", "homelab", "--dir", root, "--env", "homelab")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled for 'restore verify'")
+
+	_, err = run(t, "", "restore", "verify", "destroy", "--dir", root, "--env", "homelab")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled for 'restore verify'")
+}
+
+func TestRestoreVerifyRejectsAKALULEEnv(t *testing.T) {
+	root := fakeProject(t)
+	t.Setenv("AKALULE_ENV", "homelab")
+
+	_, err := run(t, "", "restore", "verify", "--from", "homelab", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled for 'restore verify'")
+
+	_, err = run(t, "", "restore", "verify", "destroy", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled for 'restore verify'")
+}
+
+func TestRestoreVerifyRequiresFrom(t *testing.T) {
+	root := fakeProject(t)
+
+	_, err := run(t, "", "restore", "verify", "--dir", root)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `required flag(s) "from" not set`)
+}
+
+func TestRestoreVerifyConfigTargetsDevRestored(t *testing.T) {
+	cfg, err := verifyConfig("homelab", []string{"4f3a2b91"})
+	require.NoError(t, err)
+	assert.Equal(t, backup.VolumeSuffixRestored, cfg.VolumeSuffix)
+	assert.Equal(t, env.EnvDev, cfg.Destination)
+	assert.Equal(t, "4f3a2b91", cfg.SnapshotID)
+}
+
+func TestUpgradeSyncsAndStampsState(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "env", "generate", "--all", "--dir", root)
+	require.NoError(t, err)
+
+	// A managed copy file exists and carries the payload's bytes.
+	out, err := run(t, "", "upgrade", "--dir", root, "--force")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Upgrade complete")
+
+	st, err := state.Load(filepath.Join(root, ".akalule", "state.json"))
+	require.NoError(t, err)
+	assert.Equal(t, "test", st.AssetsVersion, "upgrade stamps the running binary's version")
+	assert.Contains(t, st.Managed, "deploy/configs/otel/loki-config.yml")
+
+	info, err := os.Stat(filepath.Join(root, "deploy/configs/backup/run-backup.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "copied exec bits survive the sync")
+}
+
+func TestUpgradeKeepsHandEditsAsConflicts(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "env", "generate", "--dir", root, "-e", "dev")
+	require.NoError(t, err)
+
+	edited := filepath.Join(root, "deploy", "env", ".env.dev")
+	require.NoError(t, os.WriteFile(edited, []byte("# my tuned settings\n"), 0o600))
+
+	out, err := run(t, "", "upgrade", "--dir", root, "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, out, "1 conflicted")
+
+	got, err := os.ReadFile(edited)
+	require.NoError(t, err)
+	assert.Equal(t, "# my tuned settings\n", string(got), "upgrade must not clobber the edit")
+	staged, err := os.ReadFile(edited + ".akalule-new")
+	require.NoError(t, err)
+	assert.Contains(t, string(staged), "GENERATED")
+}
+
+func TestUpgradeAdoptThenCheckIsClean(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "env", "generate", "--dir", root, "-e", "dev")
+	require.NoError(t, err)
+
+	edited := filepath.Join(root, "deploy", "env", ".env.dev")
+	require.NoError(t, os.WriteFile(edited, []byte("# adopted\n"), 0o600))
+
+	// adopt without force: the edit wins and the file leaves the managed
+	// set; --yes skips the version-control gate non-interactively.
+	out, err := run(t, "", "upgrade", "--dir", root, "--adopt-all", "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, out, "adopted")
+
+	// The adoption removed the file from the managed set, so the follow-up
+	// check no longer reports it as drift.
+	out, err = run(t, "", "upgrade", "--check", "--dir", root)
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "All managed files are up to date")
+
+	st, err := state.Load(filepath.Join(root, ".akalule", "state.json"))
+	require.NoError(t, err)
+	assert.True(t, st.IsOptedOut("deploy/env/.env.dev"))
+}
+
+func TestUpgradeCheckReportsStaleness(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "env", "generate", "--all", "--dir", root)
+	require.NoError(t, err)
+	// Simulate a project synced by an older release.
+	st, err := state.Load(filepath.Join(root, ".akalule", "state.json"))
+	require.NoError(t, err)
+	st.AssetsVersion = "v0.0.1"
+	require.NoError(t, st.Save(filepath.Join(root, ".akalule", "state.json")))
+
+	out, err := run(t, "", "upgrade", "--check", "--dir", root)
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Scaffold last synced by v0.0.1; this CLI is test")
+	assert.Contains(t, out, "All managed files are up to date")
+}
+
+func TestUpgradeVCSGateCancelsOnDecline(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "env", "generate", "--dir", root, "-e", "dev")
+	require.NoError(t, err)
+
+	// No git repo under the test fixture: the gate must surface the advice
+	// and a decline ("n") cancels before any sync.
+	out, err := run(t, "n\n", "upgrade", "--dir", root)
+	require.NoError(t, err)
+	assert.Contains(t, out, "not under version control")
+	assert.Contains(t, out, "WARN: Cancelled")
+	prodFile := filepath.Join(root, "deploy", "env", ".env.prod")
+	_, err = os.Stat(prodFile)
+	assert.True(t, os.IsNotExist(err), "declined upgrade must not have run the full sync")
+}
+
+func TestUpgradeForceAdoptAreMutuallyExclusive(t *testing.T) {
+	root := fakeProject(t)
+	_, err := run(t, "", "upgrade", "--dir", root, "--force", "--adopt-all")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mutually exclusive")
+}

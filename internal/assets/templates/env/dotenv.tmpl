@@ -1,0 +1,82 @@
+# {{ title .Cfg.DisplayName }} environment variables ({{ .Env }}).
+# No secrets here — all secrets come from SOPS (deploy/env/secrets.{{ .Env }}.enc.yaml).
+
+# Domain Configuration
+DOMAIN={{ .Cfg.Domain }}
+ENVIRONMENT={{ .Cfg.EnvironmentLabel }}
+
+# Caddy Settings
+# Access apps at: https://{{ .Cfg.Host "auth" }}, https://{{ .Cfg.Host "calendar" }}, etc.
+CADDY_LOG_LEVEL={{ .Cfg.LogLevel }}
+CADDY_ADMIN_ENABLED={{ boolStr .Cfg.CaddyAdminEnabled }}
+EMAIL={{ .Cfg.ACMEEmail }}
+
+# Authelia Settings
+AUTHELIA_LOG_LEVEL={{ .Cfg.LogLevel }}
+AUTHELIA_NOTIFIER_DISABLE_STARTUP_CHECK={{ boolStr .Cfg.AutheliaNotifierDisableStartupCheck }}
+AUTHELIA_THEME={{ .Shared.Authelia.Theme }}
+
+# Database Settings
+POSTGRES_PORT={{ .Shared.Postgres.Port }}
+POSTGRES_USER={{ or .Cfg.Compose.PostgresUser .Shared.Postgres.User }}
+
+# SMTP Settings
+SMTP_HOST={{ .Cfg.SMTP.Host }}
+SMTP_PORT={{ .Cfg.SMTP.Port }}
+SMTP_USER={{ .Cfg.SMTP.User }}
+SMTP_FROM={{ .Cfg.SMTP.From }}
+SMTP_INSECURE={{ boolStr .Cfg.SMTP.Insecure }}
+
+# Immich Settings
+IMMICH_LOG_LEVEL={{ .Cfg.LogLevel }}
+IMMICH_WORKERS_PREVIEW={{ .Cfg.ImmichWorkers }}
+IMMICH_WORKERS_THUMBNAIL={{ .Cfg.ImmichWorkers }}
+
+# Seafile Settings
+SEAFILE_IMAGE={{ .Shared.Images.Seafile }}
+SEAFILE_DB_IMAGE={{ .Shared.Images.SeafileDB }}
+SEAFILE_SERVER_HOSTNAME={{ .Cfg.Host "drive" }}
+SEAFILE_SERVER_PROTOCOL={{ .Shared.Seafile.Protocol }}
+SEAFILE_MYSQL_DB_PORT={{ .Shared.Seafile.MySQLPort }}
+SEAFILE_MYSQL_DB_CCNET_DB_NAME={{ .Shared.Seafile.CCNetDB }}
+SEAFILE_MYSQL_DB_SEAFILE_DB_NAME={{ .Shared.Seafile.SeafileDB }}
+SEAFILE_MYSQL_DB_SEAHUB_DB_NAME={{ .Shared.Seafile.SeahubDB }}
+INIT_SEAFILE_ADMIN_EMAIL={{ .Cfg.AdminEmail }}
+# Seafile app timezone (frontend/display; container TZ and the DB stay UTC)
+TIME_ZONE={{ .Shared.AppTimezone }}
+CACHE_PROVIDER={{ .Shared.Redis.CacheProvider }}
+REDIS_HOST={{ .Shared.Redis.Host }}
+REDIS_PORT={{ .Shared.Redis.Port }}
+AUTHELIA_HOSTNAME={{ .Cfg.Host "auth" }}
+AUTHELIA_INTERNAL_URL={{ .Shared.Authelia.InternalURL }}
+SEAFILE_LOG_TO_STDOUT={{ boolStr .Shared.Seafile.LogToStdout }}
+SEAFILE_LOG_LEVEL={{ boolStr .Cfg.SeafileDebug }}
+SEAFILE_HTTP_PORT={{ .Cfg.SeafileHTTPPort }}
+SEAHUB_SERVICE_URL={{ .Shared.Seafile.ServiceURL }}
+
+# AFFiNE Settings
+AFFINE_REVISION={{ .Shared.Images.AffineRevision }}
+
+# Restic Backup
+RESTIC_ENABLE={{ boolStr .Cfg.Restic.Enabled }}
+{{ if .Cfg.Restic.Repository -}}
+RESTIC_REPOSITORY={{ .Cfg.Restic.Repository }}
+{{ end }}
+# Firefly III Settings (uses shared PostgreSQL)
+FIREFLY_APP_ENV={{ .Cfg.Firefly.AppEnv }}
+FIREFLY_APP_DEBUG={{ boolStr .Cfg.Firefly.AppDebug }}
+FIREFLY_LOG_LEVEL={{ .Cfg.LogLevel }}
+FIREFLY_APP_URL={{ .Cfg.URL "accounting" }}
+FIREFLY_SITE_OWNER={{ .Cfg.AdminEmail }}
+FIREFLY_MAIL_MAILER=smtp
+FIREFLY_MAIL_FROM={{ .Cfg.Firefly.MailFrom }}
+FIREFLY_MAIL_ENCRYPTION={{ .Cfg.Firefly.MailEncryption }}
+
+# KitchenOwl Settings (Shopping — uses shared PostgreSQL)
+KITCHENOWL_FRONT_URL={{ .Cfg.URL "shopping" }}
+KITCHENOWL_OIDC_ISSUER={{ .Cfg.URL "auth" }}
+KITCHENOWL_OIDC_CLIENT_ID=kitchenowl
+
+# Feature Flags
+ENABLE_DIAGNOSTICS={{ boolStr .Cfg.DebugFeatures }}
+ENABLE_DEBUG_ENDPOINTS={{ boolStr .Cfg.DebugFeatures }}

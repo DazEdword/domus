@@ -1,0 +1,139 @@
+name: E2E Tests
+
+on:
+  workflow_call:
+    secrets:
+      SOPS_DEV_KEY:
+        required: true
+      # Optional: authenticated Docker Hub pulls tu guard against anonymous pull rate limits (429).
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "^1.26.3"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/e2e/package-lock.json') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Build akalule CLI
+        run: go build -o akalule ./cmd/akalule
+
+      - name: Install SOPS
+        run: |
+          curl -Lo sops https://github.com/getsops/sops/releases/download/v3.11.0/sops-v3.11.0.linux.amd64
+          chmod +x sops
+          sudo mv sops /usr/local/bin/
+
+      - name: Setup SOPS age key
+        run: |
+          mkdir -p .sops/dev
+          echo "${{ secrets.SOPS_DEV_KEY }}" > .sops/dev/keys.txt
+          chmod 600 .sops/dev/keys.txt
+
+      - name: Add dev.home domains to /etc/hosts
+        run: |
+          echo "127.0.0.1 auth.dev.home calendar.dev.home contacts.dev.home \
+            photos.dev.home drive.dev.home wiki.dev.home accounting.dev.home" \
+            | sudo tee -a /etc/hosts
+
+      - name: Install E2E dependencies
+        working-directory: tests/e2e
+        run: npm ci
+
+      - name: Install Playwright browser
+        working-directory: tests/e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Check Docker Hub credentials
+        id: hub-creds
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docker Hub secrets not set; pulls hit the anonymous per-IP bucket and may 429 on shared runners."
+          fi
+
+      - name: Docker Hub login (skips anonymous pull rate limits when configured)
+        if: steps.hub-creds.outputs.present == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create shared edge network
+        # One-time host setup for external services
+        run: |
+          docker network inspect familycloud-edge >/dev/null 2>&1 || docker network create familycloud-edge
+
+      - name: Start dev environment
+        run: ./akalule deploy up -e dev
+
+      - name: Run LLDAP bootstrap
+        run: |
+          echo "Running LLDAP bootstrap..."
+          docker exec lldap /app/bootstrap.sh
+          echo "Bootstrap complete"
+
+      - name: Restart Seafile after initial bootstrap
+        run: docker restart seafile
+
+      - name: Wait for service readiness
+        working-directory: tests/e2e
+        run: npm run wait-for-services
+
+      - name: Run E2E tests
+        working-directory: tests/e2e
+        run: npx playwright test
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: tests/e2e/playwright-report/
+          retention-days: 30
+
+      - name: Upload test traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: tests/e2e/test-results/
+          retention-days: 30
+
+      - name: Cleanup
+        if: always()
+        run: ./akalule deploy down -e dev

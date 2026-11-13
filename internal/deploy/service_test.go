@@ -1,0 +1,549 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dazedword/akalule-cloud/internal/command"
+	"github.com/dazedword/akalule-cloud/internal/compose"
+	"github.com/dazedword/akalule-cloud/internal/config"
+	"github.com/dazedword/akalule-cloud/internal/console"
+	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newTestEnvLoader(t *testing.T, root string) *env.Loader {
+	t.Helper()
+	return env.NewLoader(&command.Manager{Dir: root}, root)
+}
+
+type recordedCall struct {
+	Name string
+	Args []string
+	Env  map[string]string
+}
+
+type fakeExec struct {
+	calls []recordedCall
+	err   error
+}
+
+func (f *fakeExec) RunStream(_ context.Context, opts command.StreamOptions, name string, args ...string) error {
+	f.calls = append(f.calls, recordedCall{Name: name, Args: args, Env: opts.Env})
+	return f.err
+}
+
+func (f *fakeExec) find(name string) []recordedCall {
+	var out []recordedCall
+	for _, c := range f.calls {
+		if c.Name == name {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// remoteCall records one RemoteExecutor invocation for assertions.
+type remoteCall struct {
+	Kind   string // "ssh" or "rsync"
+	Target command.RemoteTarget
+	Script string
+	Src    string
+	Dst    string
+	Extra  []string
+}
+
+type fakeRemote struct {
+	calls []remoteCall
+	err   error
+}
+
+func (f *fakeRemote) Run(_ context.Context, t command.RemoteTarget, script string) error {
+	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
+	return f.err
+}
+
+func (f *fakeRemote) Output(_ context.Context, t command.RemoteTarget, script string) (string, error) {
+	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
+	return "", f.err
+}
+
+func (f *fakeRemote) RunStream(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
+	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
+	return f.err
+}
+
+func (f *fakeRemote) RsyncTo(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, src, dstDir string, extra ...string) error {
+	f.calls = append(f.calls, remoteCall{Kind: "rsync", Target: t, Src: src, Dst: dstDir, Extra: extra})
+	return f.err
+}
+
+func (f *fakeRemote) find(kind string) []remoteCall {
+	var out []remoteCall
+	for _, c := range f.calls {
+		if c.Kind == kind {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// prodTarget is the remote endpoint declared in remoteDeployYAML.
+var prodTarget = command.RemoteTarget{User: "testuser", Host: "2001:db8::1", Port: "2222"}
+
+type fakeCompose struct {
+	upCalls     []string
+	pullCalls   []string
+	downCalls   []bool
+	restartCall int
+	otelUp      int
+	otelDown    int
+	containers  []compose.ContainerSummary
+}
+
+func (f *fakeCompose) Up(_ context.Context, envName string, _ map[string]string, _ ...string) error {
+	f.upCalls = append(f.upCalls, envName)
+	return nil
+}
+
+func (f *fakeCompose) Pull(_ context.Context, envName string, _ map[string]string, _ ...string) error {
+	f.pullCalls = append(f.pullCalls, envName)
+	return nil
+}
+
+func (f *fakeCompose) Restart(_ context.Context, _ string, _ map[string]string, _ ...string) error {
+	f.restartCall++
+	return nil
+}
+
+func (f *fakeCompose) Down(_ context.Context, _ string, _ map[string]string, withVolumes bool, _ ...string) error {
+	f.downCalls = append(f.downCalls, withVolumes)
+	return nil
+}
+
+func (f *fakeCompose) Ps(_ context.Context, _ string, _ map[string]string, _ ...string) ([]compose.ContainerSummary, error) {
+	return f.containers, nil
+}
+
+func (f *fakeCompose) OtelUp(_ context.Context, _ string, _ map[string]string) error {
+	f.otelUp++
+	return nil
+}
+
+func (f *fakeCompose) OtelDown(_ context.Context, _ string, _ map[string]string, _ bool) error {
+	f.otelDown++
+	return nil
+}
+
+// newTestService builds a Service wired with fakes over a temp project layout.
+func newTestService(t *testing.T, deployYAML string) (*Service, *fakeExec, *fakeRemote, *fakeCompose, *console.Recorder) {
+	t.Helper()
+
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "deploy", "configs"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "deploy", "env"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(deployYAML), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", ".env.dev"), []byte("DOMAIN=dev.test\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", ".env.prod"), []byte("DOMAIN=example.com\n"), 0o600))
+
+	rec := &console.Recorder{}
+	exec := &fakeExec{}
+	remote := &fakeRemote{}
+	fc := &fakeCompose{containers: []compose.ContainerSummary{
+		{Name: "testproject-auth-1", Service: "authelia", Status: "running", Ports: "9091"},
+	}}
+
+	svc := &Service{
+		Paths:    project.At(root),
+		Progress: rec,
+		Exec:     exec,
+		Remote:   remote,
+		Env:      newTestEnvLoader(t, root),
+		Config:   &config.Manager{},
+		Compose:  func(_ string) (ComposeAPI, error) { return fc, nil },
+		Wait:     func(_ context.Context, _ time.Duration) {},
+	}
+	return svc, exec, remote, fc, rec
+}
+
+const localDeployYAML = `
+environments:
+  dev:
+    name: dev
+`
+
+// testRemoteDir is the remote_dir declared in remoteDeployYAML; assertions
+// build their expectations from it so fixture and checks can't drift apart.
+const testRemoteDir = "/opt/testproject"
+
+const remoteDeployYAML = `
+environments:
+  dev:
+    name: dev
+  prod:
+    name: prod
+    display_name: production
+    remote_host: "2001:db8::1"
+    remote_user: "testuser"
+    remote_port: "2222"
+    remote_dir: "` + testRemoteDir + `"
+`
+
+func TestUpLocal(t *testing.T) {
+	svc, _, _, fc, rec := newTestService(t, localDeployYAML)
+
+	res, err := svc.Up(context.Background(), "dev")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"dev"}, fc.pullCalls)
+	assert.Equal(t, []string{"dev"}, fc.upCalls)
+
+	// The container status comes back typed for the caller to present.
+	require.Len(t, res.Containers, 1)
+	assert.Equal(t, "testproject-auth-1", res.Containers[0].Name)
+	assert.Equal(t, "authelia", res.Containers[0].Service)
+	require.NotNil(t, res.Deployment)
+	assert.False(t, res.Remote)
+
+	got := rec.Output()
+	assert.Contains(t, got, "==> Deploying dev Environment")
+	assert.Contains(t, got, "OK: Services started")
+}
+
+func TestUpRemoteSyncsAndStarts(t *testing.T) {
+	svc, _, remote, _, rec := newTestService(t, remoteDeployYAML)
+
+	res, err := svc.Up(context.Background(), "prod")
+	require.NoError(t, err)
+	assert.True(t, res.Remote)
+
+	rsyncs := remote.find("rsync")
+	require.NotEmpty(t, rsyncs)
+
+	// Every remote call targets the configured endpoint, port included.
+	for _, c := range remote.calls {
+		assert.Equal(t, prodTarget, c.Target)
+	}
+
+	// First rsync syncs the project with excludes and --delete.
+	projectSync := rsyncs[0]
+	assert.Contains(t, projectSync.Extra, "--delete")
+	assert.Contains(t, projectSync.Extra, "--exclude=.git")
+	assert.Contains(t, projectSync.Extra, "--exclude=secrets")
+	assert.Equal(t, testRemoteDir+"/", projectSync.Dst)
+
+	sshs := remote.find("ssh")
+	require.NotEmpty(t, sshs)
+
+	var joined string
+	for _, c := range sshs {
+		joined += c.Script + "\n"
+	}
+	assert.Contains(t, joined, "mkdir -p "+testRemoteDir+"/deploy/env")
+	assert.NotContains(t, joined, "keys.txt")
+	assert.Contains(t, joined, "compose")
+	assert.Contains(t, joined, `'-d'`)
+	assert.Contains(t, joined, "ps")
+
+	// The age private key must never be synced to the remote; decryption is local.
+	for _, c := range remote.find("rsync") {
+		assert.NotContains(t, c.Src, ".sops")
+	}
+
+	got := rec.Output()
+	assert.Contains(t, got, "OK: Files synced")
+	assert.Contains(t, got, "OK: Encrypted secrets synced")
+	assert.Contains(t, got, "OK: Services started")
+}
+
+func TestDestroyRunsWhenCalled(t *testing.T) {
+	svc, _, _, fc, rec := newTestService(t, localDeployYAML)
+
+	require.NoError(t, svc.Destroy(context.Background(), "dev"))
+
+	assert.Equal(t, []bool{true}, fc.downCalls)
+	assert.Contains(t, rec.Output(), "OK: Environment destroyed")
+}
+
+func TestDownPreservesVolumes(t *testing.T) {
+	svc, _, _, fc, rec := newTestService(t, localDeployYAML)
+
+	require.NoError(t, svc.Down(context.Background(), "dev"))
+
+	assert.Equal(t, []bool{false}, fc.downCalls)
+	assert.Contains(t, rec.Output(), "OK: Environment brought down")
+}
+
+func TestPsRemoteUsesSSHHost(t *testing.T) {
+	var seenHost string
+	svc, _, _, _, _ := newTestService(t, remoteDeployYAML)
+	svc.Compose = func(host string) (ComposeAPI, error) {
+		seenHost = host
+		return &fakeCompose{}, nil
+	}
+
+	_, err := svc.Ps(context.Background(), "prod")
+	require.NoError(t, err)
+	assert.Equal(t, "ssh://testuser@2001:db8::1", seenHost)
+}
+
+func TestPsReturnsContainers(t *testing.T) {
+	svc, _, _, _, rec := newTestService(t, localDeployYAML)
+
+	res, err := svc.Ps(context.Background(), "dev")
+	require.NoError(t, err)
+	require.Len(t, res.Containers, 1)
+	assert.Equal(t, "running", res.Containers[0].Status)
+	assert.Contains(t, rec.Output(), "==> Service status: dev")
+}
+
+func TestHealthReturnsContainers(t *testing.T) {
+	svc, _, _, _, rec := newTestService(t, localDeployYAML)
+
+	res, err := svc.Health(context.Background(), "dev")
+	require.NoError(t, err)
+	require.Len(t, res.Containers, 1)
+	assert.False(t, res.Remote)
+	assert.Contains(t, rec.Output(), "==> Health Check - dev")
+}
+
+func TestRestartRemoteRunsOverSSH(t *testing.T) {
+	svc, _, remote, fc, _ := newTestService(t, remoteDeployYAML)
+
+	require.NoError(t, svc.Restart(context.Background(), "prod"))
+
+	assert.Zero(t, fc.restartCall)
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.Equal(t, "2222", sshs[0].Target.Port)
+	assert.Contains(t, sshs[0].Script, "restart")
+}
+
+func TestValidateRunsDockerCompose(t *testing.T) {
+	svc, exec, _, _, rec := newTestService(t, localDeployYAML)
+
+	require.NoError(t, svc.Validate(context.Background(), "dev"))
+
+	calls := exec.find("docker")
+	require.Len(t, calls, 1)
+	args := strings.Join(calls[0].Args, " ")
+	assert.Contains(t, args, "config --quiet")
+	assert.Contains(t, args, "docker-compose.dev.yml")
+	assert.Contains(t, rec.Output(), "OK: Validation successful")
+}
+
+func TestLogsLocalFollows(t *testing.T) {
+	svc, exec, _, _, _ := newTestService(t, localDeployYAML)
+
+	require.NoError(t, svc.Logs(context.Background(), "dev", "authelia"))
+
+	calls := exec.find("docker")
+	require.Len(t, calls, 1)
+	args := strings.Join(calls[0].Args, " ")
+	assert.Contains(t, args, "logs -f --tail=100 authelia")
+}
+
+func TestLogsLocalAllServicesOmitsArg(t *testing.T) {
+	svc, exec, _, _, _ := newTestService(t, localDeployYAML)
+
+	require.NoError(t, svc.Logs(context.Background(), "dev", ""))
+
+	calls := exec.find("docker")
+	require.Len(t, calls, 1)
+	assert.NotContains(t, calls[0].Args[len(calls[0].Args)-1], "authelia")
+}
+
+func TestUseRemoteRespectsPreferLocal(t *testing.T) {
+	svc, _, _, _, _ := newTestService(t, remoteDeployYAML)
+
+	cfg := &config.Deployment{Name: "prod", RemoteHost: "h"}
+	assert.True(t, svc.useRemote(cfg))
+
+	svc.PreferLocal = true
+	assert.False(t, svc.useRemote(cfg))
+
+	// PreferLocal is the single override; the removed DEPLOY_LOCAL env var has
+	// no effect anymore.
+	svc.PreferLocal = false
+	t.Setenv("DEPLOY_LOCAL", "1")
+	assert.True(t, svc.useRemote(cfg))
+}
+
+const protectedLocalDeployYAML = `
+environments:
+  prod:
+    name: prod
+    display_name: production
+`
+
+func TestConfigForExposesTypedFacts(t *testing.T) {
+	svc, _, _, _, _ := newTestService(t, remoteDeployYAML)
+
+	cfg, err := svc.ConfigFor("prod")
+	require.NoError(t, err)
+	assert.Equal(t, "production", cfg.DisplayName)
+	assert.Equal(t, "2001:db8::1", cfg.RemoteHost)
+	assert.Equal(t, "testuser", cfg.RemoteUser)
+	assert.Equal(t, testRemoteDir, cfg.RemoteDir)
+
+	assert.True(t, UsesRemote(cfg, false))
+	assert.False(t, UsesRemote(cfg, true))
+}
+
+func TestConfigForInvalidEnvironment(t *testing.T) {
+	svc, _, _, _, _ := newTestService(t, localDeployYAML)
+
+	_, err := svc.ConfigFor("staging")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+}
+
+func TestDownProtectedRunsWhenCalled(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, protectedLocalDeployYAML)
+
+	require.NoError(t, svc.Down(context.Background(), "prod"))
+	assert.Equal(t, []bool{false}, fc.downCalls)
+}
+
+func TestDestroyProtectedRunsWhenCalled(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, protectedLocalDeployYAML)
+
+	require.NoError(t, svc.Destroy(context.Background(), "prod"))
+	assert.Equal(t, []bool{true}, fc.downCalls)
+}
+
+func TestRestartProtectedRunsWhenCalled(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, protectedLocalDeployYAML)
+
+	require.NoError(t, svc.Restart(context.Background(), "prod"))
+	assert.Equal(t, 1, fc.restartCall)
+}
+
+// TestPreferLocalRoutesAllVerbsLocally guards the routing policy: with
+// PreferLocal set, no verb may touch the remote host — no remote executor
+// calls and no ssh:// compose endpoint.
+func TestPreferLocalRoutesAllVerbsLocally(t *testing.T) {
+	verbs := []struct {
+		name string
+		run  func(t *testing.T, svc *Service)
+	}{
+		{"up", func(t *testing.T, svc *Service) {
+			_, err := svc.Up(context.Background(), "prod")
+			require.NoError(t, err)
+		}},
+		{"down", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.Down(context.Background(), "prod"))
+		}},
+		{"destroy", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.Destroy(context.Background(), "prod"))
+		}},
+		{"health", func(t *testing.T, svc *Service) {
+			_, err := svc.Health(context.Background(), "prod")
+			require.NoError(t, err)
+		}},
+		{"ps", func(t *testing.T, svc *Service) {
+			_, err := svc.Ps(context.Background(), "prod")
+			require.NoError(t, err)
+		}},
+		{"restart", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.Restart(context.Background(), "prod"))
+		}},
+		{"logs", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.Logs(context.Background(), "prod", "authelia"))
+		}},
+		{"shell", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.Shell(context.Background(), "prod", "authelia"))
+		}},
+	}
+
+	for _, tc := range verbs {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+			svc.PreferLocal = true
+
+			var composeHosts []string
+			inner := svc.Compose
+			svc.Compose = func(host string) (ComposeAPI, error) {
+				composeHosts = append(composeHosts, host)
+				return inner(host)
+			}
+
+			tc.run(t, svc)
+
+			assert.Empty(t, remote.calls, "verb %q must not use remote transport", tc.name)
+			for _, h := range composeHosts {
+				assert.Empty(t, h, "verb %q must not target a remote compose host", tc.name)
+			}
+		})
+	}
+}
+
+// TestDownRemoteRunsOverSSH pins the unified remote path: down runs over
+// quoted compose args, never the local compose manager.
+func TestDownRemoteRunsOverSSH(t *testing.T) {
+	svc, _, remote, fc, rec := newTestService(t, remoteDeployYAML)
+
+	require.NoError(t, svc.Down(context.Background(), "prod"))
+
+	assert.Empty(t, fc.downCalls)
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.Equal(t, prodTarget, sshs[0].Target)
+	assert.Contains(t, sshs[0].Script, "'down'")
+	assert.Contains(t, sshs[0].Script, "docker-compose.prod.yml")
+	assert.Contains(t, rec.Output(), "OK: Environment brought down")
+}
+
+// TestDestroyRemoteRemovesVolumes pins the unified destroy path.
+func TestDestroyRemoteRemovesVolumes(t *testing.T) {
+	svc, _, remote, fc, _ := newTestService(t, remoteDeployYAML)
+
+	require.NoError(t, svc.Destroy(context.Background(), "prod"))
+
+	assert.Empty(t, fc.downCalls)
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.Contains(t, sshs[0].Script, "'down' '--volumes'")
+}
+
+// TestHealthRemoteStreamsCompose pins the unified health path: compose ps
+// runs over quoted SSH args and no containers are returned.
+func TestHealthRemoteStreamsCompose(t *testing.T) {
+	svc, _, remote, _, rec := newTestService(t, remoteDeployYAML)
+
+	res, err := svc.Health(context.Background(), "prod")
+	require.NoError(t, err)
+
+	assert.True(t, res.Remote)
+	assert.Empty(t, res.Containers)
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.Contains(t, sshs[0].Script, "'ps'")
+	assert.Contains(t, rec.Output(), "==> Health Check - prod")
+}
+
+// TestRemoteFailureRedactsScriptAndWrapsCause guards the secret-exposure
+// fix: the SSH script carries plaintext environment values (deployRemote
+// passes the loaded env as a quoted prefix), so the returned error and logs
+// must never contain it — while still wrapping the underlying cause.
+func TestRemoteFailureRedactsScriptAndWrapsCause(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+	svc.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	boom := errors.New("ssh: connection closed")
+	remote.err = boom
+
+	err := svc.Restart(context.Background(), "prod")
+	require.Error(t, err)
+
+	assert.ErrorIs(t, err, boom, "cause must survive via %w")
+	assert.NotContains(t, err.Error(), "compose", "the remote script must not leak into the error")
+}

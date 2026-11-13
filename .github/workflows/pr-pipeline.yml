@@ -1,0 +1,47 @@
+name: PR Pipeline
+on:
+  pull_request:
+
+jobs:
+  build-test:
+    uses: ./.github/workflows/build-and-test.yml
+
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+    secrets: inherit
+
+  release-check:
+    name: Check Release Version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      - name: Install svu
+        run: go install github.com/caarlos0/svu/v3@v3.4.1
+
+      - name: Calculate next version
+        run: |
+          CURRENT=$(svu current)
+          NEXT=$(svu next)
+          echo "Current version: ${CURRENT}"
+          echo "Next version:    ${NEXT}"
+          echo ""
+          echo "## Release Check" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Current | \`${CURRENT}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Next | \`${NEXT}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "This PR would trigger a release of **${NEXT}**." >> $GITHUB_STEP_SUMMARY

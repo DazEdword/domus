@@ -1,0 +1,34 @@
+- name: Copy SSH public key for admin user
+  ansible.posix.authorized_key:
+    user: "{{ admin_username }}"
+    state: present  # already idempotent, will add the file only if missing
+    key: "{{ lookup('file', lookup('env','HOME') + '/.ssh/id_ed25519.pub') }}"
+  ignore_errors: true
+
+- name: Ensure SSH host keys exist
+  command: ssh-keygen -A
+  args:
+    creates: /etc/ssh/ssh_host_rsa_key
+  register: hostkeys_generated
+
+- name: Set max authentication attempts
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?MaxAuthTries'
+    line: 'MaxAuthTries 3'
+    state: present
+
+- name: Check if running inside a Docker container
+  ansible.builtin.shell: |
+    if [ -f /.dockerenv ]; then
+      echo true
+    else
+      echo false
+    fi
+  register: docker_check
+  changed_when: false
+
+- name: Add docker detection fact
+  ansible.builtin.set_fact:
+    ansible_local:
+      is_docker: "{{ docker_check.stdout == 'true' }}"

@@ -1,0 +1,11 @@
+---
+# Homelab server variables
+ansible_host: "{{ .Cfg.RemoteHost }}"
+ansible_user: "{{ j2 "admin_username" }}"
+ansible_port: {{ .Cfg.RemotePort }}
+
+# Admin user (already exists on homelab)
+admin_username: "{{ .Cfg.RemoteUser }}"
+
+# SSH port (keep at 22 for homelab local network)
+ssh_port: {{ .Cfg.RemotePort }}

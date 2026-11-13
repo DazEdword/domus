@@ -1,0 +1,83 @@
+# Restore overlay — minimal volume swap on top of the dev stack.
+# Use with: docker-compose.yml + docker-compose.dev.yml + docker-compose.dev.restore.yml
+# Same ports and configuration as dev; only named data volumes are redirected
+# to their _restored-suffixed copies, so a snapshot can be exercised without
+# touching dev's primary volumes. valkey_data and immich_model_cache stay
+# shared on purpose: they are non-persistent caches, never backup targets.
+# The dev stack already parks restic-scheduler; this overlay only redirects
+# its mounts. postgres-init is neutered: the restored database needs no init.
+
+services:
+  caddy:
+    volumes:
+      - caddy_data_restored:/data
+      - caddy_config_restored:/config
+
+  authelia:
+    volumes:
+      - authelia_data_restored:/data
+
+  postgres:
+    volumes:
+      - postgres_data_restored:/var/lib/postgresql/data
+
+  postgres-init:
+    entrypoint: ["echo", "disabled in restore"]
+    command: []
+
+  immich-server:
+    volumes:
+      - immich_data_restored:/usr/src/app/upload
+
+  seafile-db:
+    volumes:
+      - seafile_db_data_restored:/var/lib/mysql
+
+  seafile:
+    volumes:
+      - seafile_data_restored:/shared
+      - caddy_data_restored:/caddy_data:ro
+
+  affine-migration:
+    volumes:
+      - affine_storage_restored:/root/.affine/storage
+      - affine_config_restored:/root/.affine/config
+
+  affine:
+    volumes:
+      - affine_storage_restored:/root/.affine/storage
+      - affine_config_restored:/root/.affine/config
+
+  radicale:
+    volumes:
+      - radicale_data_restored:/data
+
+  firefly-app:
+    volumes:
+      - firefly_upload_restored:/var/www/html/storage/upload
+
+  restic-scheduler:
+    volumes:
+      - immich_data_restored:/data/immich:ro
+      - radicale_data_restored:/data/radicale:ro
+      - seafile_data_restored:/data/seafile:ro
+      - affine_storage_restored:/data/affine:ro
+      - affine_config_restored:/data/affine_config:ro
+      - postgres_data_restored:/data/postgres:ro
+      - seafile_db_data_restored:/data/seafile_db:ro
+      - firefly_upload_restored:/data/firefly_upload:ro
+      - db_dumps_restored:/data/db_dumps
+
+volumes:
+  caddy_data_restored:
+  caddy_config_restored:
+  authelia_data_restored:
+  postgres_data_restored:
+  immich_data_restored:
+  seafile_data_restored:
+  seafile_db_data_restored:
+  radicale_data_restored:
+  affine_storage_restored:
+  affine_config_restored:
+  firefly_upload_restored:
+  db_dumps_restored:

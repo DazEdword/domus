@@ -1,0 +1,43 @@
+{{- $auth := .Cfg.URL "auth" -}}
+{
+  "$schema": "https://github.com/toeverything/affine/releases/latest/download/config.schema.json",
+  "auth": {
+    "allowSignup": false,
+    "allowSignupForOauth": true,
+    "requireEmailVerification": false
+  },
+  "flags": {
+    "allowGuestDemoWorkspace": false
+  },
+  "mailer": {
+{{ if .Cfg.Affine.SMTPName }}    "SMTP.name": "{{ .Cfg.Affine.SMTPName }}",
+{{ end }}    "SMTP.host": "{{ .Cfg.Affine.SMTPHost }}",
+    "SMTP.port": {{ .Cfg.Affine.SMTPPort }},
+    "SMTP.username": "{{ .Cfg.Affine.SMTPUsername }}",
+    "SMTP.password": "{{ .Cfg.Affine.SMTPPassword }}",
+    "SMTP.sender": "{{ .Cfg.Affine.SMTPSender }}",
+    "SMTP.ignoreTLS": {{ boolStr .Cfg.Affine.SMTPIgnoreTLS }}
+  },
+  "oauth": {
+    "providers.oidc": {
+      "clientId": "affine",
+      "clientSecret": "__OIDC_SECRET__",
+      "issuer": "{{ $auth }}",
+{{ if .Cfg.Affine.OIDCAllowPrivateNetwork }}      "allowPrivateNetwork": true,
+{{ end }}      "args": {
+        "authorization_endpoint": "{{ $auth }}/api/oidc/authorization",
+        "token_endpoint": "{{ $auth }}/api/oidc/token",
+        "userinfo_endpoint": "{{ $auth }}/api/oidc/userinfo",
+        "end_session_endpoint": "{{ $auth }}/api/oidc/end-session",
+        "jwks_uri": "{{ $auth }}/jwks.json"
+      }
+    }
+  },
+  "copilot": {
+    "enabled": false
+  },
+  "server": {
+    "https": true,
+    "host": "{{ .Cfg.Host "wiki" }}"
+  }
+}

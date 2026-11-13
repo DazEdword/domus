@@ -1,0 +1,66 @@
+// Alloy replaces the deprecated promtail: it collects Docker container logs
+// through the Docker API (no file tailing, no daemon config) and pushes them
+// to Loki, keeping the same label scheme the old promtail setup produced:
+// container (name), service/service_name (compose service), project, logstream.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "logstream"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  // Grafana's Logs (pattern) Explore app groups by `service_name`; promtail
+  // produced both labels, so keep emitting it alongside `service`.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service_name"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "project"
+  }
+}
+
+// Guard against Alloy re-sending stale batches from silent containers
+// (grafana/alloy#6954): anything older than Loki's ingestion window would be
+// rejected with a noisy 400 "timestamp too old", so drop it before the push.
+// Loki's reject_old_samples_max_age default is 1 week; keep this below it.
+loki.process "containers" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.drop {
+    older_than          = "144h" // 6 days; Go durations have no "d" unit
+    drop_counter_reason = "older_than_loki_window"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.containers.output
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.containers.receiver]
+}

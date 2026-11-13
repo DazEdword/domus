@@ -1,0 +1,275 @@
+//go:build mage
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/dazedword/akalule-cloud/internal/cli"
+	"github.com/dazedword/akalule-cloud/internal/command"
+	"github.com/dazedword/akalule-cloud/internal/compose"
+	"github.com/dazedword/akalule-cloud/internal/console"
+	"github.com/dazedword/akalule-cloud/internal/deploy"
+	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/magefile/mage/mg"
+	"github.com/magefile/mage/sh"
+)
+
+type Test mg.Namespace
+
+// Unit runs all unit tests.
+// Usage: mage test:unit
+func (Test) Unit() error {
+	println(headerStyle.Render("▸ Running unit tests..."))
+
+	pkgs := testPackages()
+	args := append([]string{"test", "-v"}, pkgs...)
+	if err := sh.RunV("go", args...); err != nil {
+		return fmt.Errorf("unit tests failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ Unit tests passed"))
+	return nil
+}
+
+// Coverage runs unit tests with coverage reporting.
+// Usage: mage test:coverage
+func (Test) Coverage() error {
+	println(headerStyle.Render("▸ Running unit tests with coverage..."))
+
+	pkgs := testPackages()
+	args := append([]string{"test", "-v", "-coverprofile=coverage.out", "-covermode=atomic"}, pkgs...)
+	if err := sh.RunV("go", args...); err != nil {
+		return fmt.Errorf("unit tests failed: %w", err)
+	}
+
+	println(headerStyle.Render("▸ Coverage report:"))
+	if err := sh.RunV("go", "tool", "cover", "-func=coverage.out"); err != nil {
+		return fmt.Errorf("coverage report failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ Coverage report generated"))
+	return nil
+}
+
+// Integration runs the sops/age-backed integration and CLI end-to-end tests.
+// These drive the real toolchain against throwaway temp sandboxes (never the
+// repository's own keys or secrets) and skip when sops/age/openssl are absent.
+// Usage: mage test:integration
+func (Test) Integration() error {
+	println(headerStyle.Render("▸ Running integration tests..."))
+
+	if err := sh.RunV("go", "test", "-tags=integration", "./tests/integration/..."); err != nil {
+		return fmt.Errorf("integration tests failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ Integration tests passed"))
+	return nil
+}
+
+func testPackages() []string {
+	out, err := exec.Command("go", "list", "./...").Output()
+	if err != nil {
+		return []string{"./..."}
+	}
+	var pkgs []string
+	for _, p := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if !strings.HasSuffix(p, "/tests") && !strings.Contains(p, "/tests/") {
+			pkgs = append(pkgs, p)
+		}
+	}
+	return pkgs
+}
+
+// Generate generates mock files using mockgen.
+// Usage: mage test:generate
+func (Test) Generate() error {
+	println(headerStyle.Render("▸ Generating mocks..."))
+
+	if err := sh.RunV("go", "generate", "./..."); err != nil {
+		return fmt.Errorf("mock generation failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ Mocks generated successfully"))
+	return nil
+}
+
+// ProvisionVPS tests VPS provisioning in a Docker container.
+// Usage: mage test:provisionvps
+func (Test) ProvisionVPS() error {
+	paths := GetPaths("")
+	ansibleDir := filepath.Join(paths.DeployDir, "provision", "vps", "ansible")
+	inventory := filepath.Join(ansibleDir, "test-inventory.ini")
+	playbook := filepath.Join(ansibleDir, "roles", "vps", "playbook.yml")
+
+	println(headerStyle.Render("▸ Building test container..."))
+	if err := sh.Run("docker", "build", "-t", "ubuntu-ssh-test", filepath.Join(paths.DeployDir, "provision", "vps")); err != nil {
+		return err
+	}
+
+	println(headerStyle.Render("▸ Starting test container..."))
+	if err := sh.Run("docker", "run", "-d", "--name", "ubuntu-ssh-test", "--rm", "-p", "2222:22", "-p", "7777:77", "--user", "root", "ubuntu-ssh-test:latest"); err != nil {
+		return err
+	}
+
+	println(headerStyle.Render("▸ Waiting for SSH to be ready..."))
+	if err := sh.Run("bash", "-c", "until ssh-keyscan -p 2222 localhost >/dev/null 2>&1; do sleep 1; done"); err != nil {
+		return err
+	}
+
+	println(headerStyle.Render("▸ Running playbook..."))
+	if err := sh.RunV("ansible-playbook", "-i", inventory, playbook, "--extra-vars", "ansible_ssh_pass=testpassword123"); err != nil {
+		sh.RunV("docker", "stop", "ubuntu-ssh-test") //nolint:errcheck
+		return err
+	}
+
+	println(headerStyle.Render("▸ Stopping test container..."))
+	return sh.Run("docker", "stop", "ubuntu-ssh-test")
+}
+
+// E2E runs Playwright integration tests.
+// Checks if dev env is running, deploys if not.
+// Usage: mage test:e2e
+func (Test) E2E() error {
+	if err := ensureDevEnvUp(); err != nil {
+		return err
+	}
+
+	paths := GetPaths("")
+	e2eDir := filepath.Join(paths.ProjectRoot, "tests", "e2e")
+	pwBin := filepath.Join(e2eDir, "node_modules", ".bin", "playwright")
+
+	println(headerStyle.Render("▸ Installing Playwright dependencies..."))
+	if err := sh.RunV("npm", "install", "--prefix", e2eDir); err != nil {
+		return fmt.Errorf("failed to install e2e dependencies: %w", err)
+	}
+
+	println(headerStyle.Render("▸ Installing Playwright browsers..."))
+	if err := sh.RunV(pwBin, "install", "chromium"); err != nil {
+		return fmt.Errorf("failed to install playwright browsers: %w", err)
+	}
+
+	println(headerStyle.Render("▸ Running Playwright integration tests..."))
+	if err := sh.RunV(pwBin, "test", "--config", filepath.Join(e2eDir, "playwright.config.ts")); err != nil {
+		return fmt.Errorf("e2e tests failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ E2E tests passed"))
+	return nil
+}
+
+// E2EHeaded runs Playwright integration tests with visible browser.
+// Checks if dev env is running, deploys if not.
+// Usage: mage test:e2eheaded
+func (Test) E2EHeaded() error {
+	if err := ensureDevEnvUp(); err != nil {
+		return err
+	}
+
+	paths := GetPaths("")
+	e2eDir := filepath.Join(paths.ProjectRoot, "tests", "e2e")
+	pwBin := filepath.Join(e2eDir, "node_modules", ".bin", "playwright")
+
+	println(headerStyle.Render("▸ Installing Playwright dependencies..."))
+	if err := sh.RunV("npm", "install", "--prefix", e2eDir); err != nil {
+		return fmt.Errorf("failed to install e2e dependencies: %w", err)
+	}
+
+	println(headerStyle.Render("▸ Running Playwright tests (headed mode)..."))
+	if err := sh.RunV(pwBin, "test", "--headed", "--config", filepath.Join(e2eDir, "playwright.config.ts")); err != nil {
+		return fmt.Errorf("e2e tests failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ E2E tests passed"))
+	return nil
+}
+
+func ensureDevEnvUp() error {
+	paths := GetPaths("")
+	ctx := context.Background()
+	cmdManager := &command.Manager{Dir: paths.ProjectRoot}
+	envLoader := env.NewLoader(cmdManager, paths.ProjectRoot)
+	envCfg, err := envLoader.Load(ctx, env.EnvName("dev"))
+	if err != nil {
+		return fmt.Errorf("failed to load dev env config: %w", err)
+	}
+
+	cm, err := compose.NewManager(paths.ProjectRoot)
+	if err != nil {
+		return fmt.Errorf("failed to create compose manager: %w", err)
+	}
+
+	running, err := cm.IsRunning(ctx, "dev", envCfg.ToEnvVars())
+	if err != nil {
+		println(warnStyle.Render("⚠ Could not check dev environment status, deploying..."))
+		return deployDev(paths)
+	}
+
+	if running {
+		println(successStyle.Render("✓ Dev environment is already running"))
+		return nil
+	}
+
+	println(warnStyle.Render("⚠ Dev environment not running, deploying..."))
+	return deployDev(paths)
+}
+
+// deployDev runs the same deployment logic as `akalule deploy up -e dev`.
+// Mage has no Viper, so honor the same AKALULE_LOCAL override the CLI exposes
+// as --local (dev has no remote host, so this is a no-op today but keeps the
+// two entrypoints behaviorally identical).
+func deployDev(paths Paths) error {
+	render := ui.NewStyled(os.Stdout, os.Stdin)
+	svc := deploy.NewService(paths, render, console.Streams{
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stdout,
+	})
+	if v := os.Getenv("AKALULE_LOCAL"); v != "" {
+		svc.PreferLocal, _ = strconv.ParseBool(v)
+	}
+	res, err := svc.Up(context.Background(), "dev")
+	if err != nil {
+		return err
+	}
+	cli.RenderDeployOutcome(render, res)
+	return nil
+}
+
+// ProvisionHomelab tests homelab provisioning in a Docker container.
+// Usage: mage test:provisionhomelab
+func (Test) ProvisionHomelab() error {
+	paths := GetPaths("")
+	ansibleDir := filepath.Join(paths.DeployDir, "provision", "homelab", "ansible")
+	inventory := filepath.Join(ansibleDir, "test-inventory.ini")
+	playbook := filepath.Join(ansibleDir, "playbook.yml")
+
+	println(headerStyle.Render("▸ Building test container..."))
+	if err := sh.Run("docker", "build", "-t", "ubuntu-ssh-test", filepath.Join(paths.DeployDir, "provision", "vps")); err != nil {
+		return err
+	}
+
+	println(headerStyle.Render("▸ Starting test container..."))
+	if err := sh.Run("docker", "run", "-d", "--name", "ubuntu-ssh-test", "--rm", "-p", "2222:22", "-p", "7777:77", "--user", "root", "ubuntu-ssh-test:latest"); err != nil {
+		return err
+	}
+
+	println(headerStyle.Render("▸ Waiting for SSH to be ready..."))
+	if err := sh.Run("bash", "-c", "until ssh-keyscan -p 2222 localhost >/dev/null 2>&1; do sleep 1; done"); err != nil {
+		return err
+	}
+
+	println(headerStyle.Render("▸ Running playbook..."))
+	if err := sh.RunV("ansible-playbook", "-i", inventory, playbook, "--extra-vars", "ansible_ssh_pass=testpassword123"); err != nil {
+		sh.RunV("docker", "stop", "ubuntu-ssh-test") //nolint:errcheck
+		return err
+	}
+
+	println(headerStyle.Render("▸ Stopping test container..."))
+	return sh.Run("docker", "stop", "ubuntu-ssh-test")
+}

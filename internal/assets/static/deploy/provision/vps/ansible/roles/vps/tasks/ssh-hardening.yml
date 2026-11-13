@@ -1,0 +1,124 @@
+---
+# ===========================================
+# SSH HARDENING
+# ===========================================
+
+- name: Copy SSH public key for admin user
+  ansible.posix.authorized_key:
+    user: "{{ admin_username }}"
+    state: present # already idempotent, will add the file only if missing
+    key: "{{ lookup('file', lookup('env','HOME') + '/.ssh/id_ed25519.pub') }}"
+  ignore_errors: true
+
+- name: Disable root login via SSH
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PermitRootLogin"
+    line: "PermitRootLogin no"
+    state: present
+
+- name: Disable password authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PasswordAuthentication"
+    line: "PasswordAuthentication no"
+    state: present
+
+- name: Install libpam-pwquality # pass authentication is disabled in a task above, however we're still enforcing pw quality in case it is enabled
+  ansible.builtin.apt:
+    name: libpam-pwquality
+    state: present
+    update_cache: true
+  when: ansible_os_family == "Debian"
+
+- name: Configure strong password policy
+  ansible.builtin.lineinfile:
+    path: /etc/security/pwquality.conf
+    regexp: "^{{ item.key }}\\s*="
+    line: "{{ item.key }} = {{ item.value }}"
+    create: true
+    mode: "0644"
+  loop:
+    - { key: "minlen", value: "12" } # Minimum password length
+    - { key: "dcredit", value: "-2" } # Require at least 2 digits
+    - { key: "ucredit", value: "-2" } # Require at least 2 uppercase
+    - { key: "lcredit", value: "-2" } # Require at least 2 lowercase
+    - { key: "ocredit", value: "-2" } # Require at least 2 special chars
+    - { key: "minclass", value: "4" } # Require all 4 character classes
+    - { key: "maxrepeat", value: "2" } # Max 2 consecutive identical chars
+    - { key: "maxsequence", value: "3" } # Reject sequences like "abc" or "123"
+    - { key: "gecoscheck", value: "1" } # Reject passwords containing user info
+    - { key: "dictcheck", value: "1" } # Check against dictionary words
+    - { key: "usercheck", value: "1" } # Reject passwords containing username
+    - { key: "enforcing", value: "1" } # Enforce for root too
+
+- name: Ensure SSH host keys exist
+  command: ssh-keygen -A
+  args:
+    creates: /etc/ssh/ssh_host_rsa_key
+  register: hostkeys_generated
+
+- name: Change SSH port
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?\\s*Port\\s+\\d+"
+    line: "Port {{ ssh_port }}"
+    state: present
+    backup: true
+
+- name: Disable X11 forwarding
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?X11Forwarding"
+    line: "X11Forwarding no"
+    state: present
+
+- name: Set max authentication attempts
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?MaxAuthTries"
+    line: "MaxAuthTries 3"
+    state: present
+
+- name: Check if running inside a Docker container
+  ansible.builtin.shell: |
+    if [ -f /.dockerenv ]; then
+      echo true
+    else
+      echo false
+    fi
+  register: docker_check
+  changed_when: false
+
+- name: Add docker detection fact
+  ansible.builtin.set_fact:
+    ansible_local:
+      is_docker: "{{ docker_check.stdout == 'true' }}"
+
+- name: Restart SSH service on real Ubuntu 25 machine
+  ansible.builtin.systemd:
+    name: ssh
+    state: restarted
+    enabled: true
+  when: not ansible_local.is_docker
+  async: 30 # Run task asynchronously
+  poll: 0 # Don't wait for the task to finish immediately, continue with other tasks
+
+- name: Restart SSH service in Ubuntu 25 Docker container
+  ansible.builtin.shell: kill -HUP $(cat /var/run/sshd.pid) && /usr/sbin/sshd
+  when: ansible_local.is_docker
+  async: 30 # Run task asynchronously
+  poll: 0 # Don't wait for the task to finish immediately, continue with other tasks
+
+- name: Wait for SSH service to be up on the new port
+  ansible.builtin.wait_for:
+    port: "{{ ssh_port }}"
+    host: "{{ ansible_host }}"
+    state: started
+    timeout: 12 # Wait for up to 60 seconds for the SSH service to be available on the new port
+  delay: 5 # Delay between each retry check (in seconds)
+  retries: 12 # Retry up to 12 times (total of 60 seconds)
+
+- name: Display SSH connection success message
+  ansible.builtin.debug:
+    msg: "SSH is successfully reachable on port {{ ssh_port }}."

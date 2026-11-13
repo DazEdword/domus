@@ -1,0 +1,11 @@
+---
+- name: Install Go
+  ansible.builtin.apt:
+    name: golang-go
+    state: present
+
+- name: Add GOPATH bin to PATH
+  ansible.builtin.lineinfile:
+    path: "/home/{{ admin_username }}/.profile"
+    line: 'export PATH="$HOME/go/bin:$PATH"'
+    create: true

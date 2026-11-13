@@ -1,0 +1,60 @@
+---
+# ===========================================
+# FIREWALL (UFW)
+# ===========================================
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: true
+  become: true
+
+- name: Check if running inside a Docker container
+  ansible.builtin.shell: |
+    if [ -f /.dockerenv ]; then
+      echo true
+    else
+      echo false
+    fi
+  register: docker_check
+  changed_when: false
+
+- name: Add docker detection fact
+  ansible.builtin.set_fact:
+    ansible_local:
+      is_docker: "{{ docker_check.stdout == 'true' }}"
+
+- name: Allow new SSH port through UFW before enabling
+  ufw:
+    rule: allow
+    port: "{{ ssh_port }}"
+    proto: tcp
+  become: true
+  when: not ansible_local.is_docker
+- name: Allow specified ports through UFW
+  ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+  loop:
+    - { port: "80", proto: "tcp" }
+    - { port: "443", proto: "tcp" }
+    - { port: "{{ ssh_port }}", proto: "tcp" }
+  become: true
+  when: not ansible_local.is_docker
+- name: Set UFW default policies
+  ufw:
+    direction: "{{ item.direction }}"
+    policy: "{{ item.policy }}"
+  loop:
+    - { direction: "incoming", policy: "deny" }
+    - { direction: "outgoing", policy: "allow" }
+    - { direction: "routed", policy: "deny" }
+  become: true
+  when: not ansible_local.is_docker
+
+- name: Enable UFW
+  ufw:
+    state: enabled
+  become: true
+  when: not ansible_local.is_docker

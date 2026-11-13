@@ -1,0 +1,29 @@
+{
+  "name": "akalule-cloud-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Playwright integration tests for Akalule Cloud services",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').rmSync('node_modules/flatted/golang',{recursive:true,force:true})\"",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:headed": "playwright test --headed",
+    "test:debug": "playwright test --debug",
+    "codegen": "playwright codegen",
+    "wait-for-services": "tsx scripts/wait-for-services.ts",
+    "lint": "eslint . && prettier --check .",
+    "lint:fix": "eslint --fix . && prettier --write ."
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@types/node": "^22.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^10.0.0",
+    "prettier": "^3.5.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.0"
+  }
+}
