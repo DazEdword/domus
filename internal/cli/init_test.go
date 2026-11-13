@@ -12,16 +12,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/akalule-cloud/internal/onboard"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/onboard"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui"
 )
 
 func copySample(t *testing.T) string {
 	t.Helper()
 	repo, err := filepath.Abs("../..")
 	require.NoError(t, err)
-	sample, err := os.ReadFile(filepath.Join(repo, project.MarkerRelPath))
+	sample, err := os.ReadFile(filepath.Join(repo, "project.sample.yaml"))
 	require.NoError(t, err)
 
 	dir := t.TempDir()
@@ -45,7 +45,7 @@ func TestInitWithoutTerminalPrintsHandEditInstructions(t *testing.T) {
 
 	assert.Contains(t, out.String(), "interactive terminal")
 	assert.Contains(t, out.String(), "by hand")
-	assert.Contains(t, out.String(), "akalule env generate --all")
+	assert.Contains(t, out.String(), "domus env generate --all")
 
 	after, err := os.ReadFile(filepath.Join(dir, project.MarkerRelPath))
 	require.NoError(t, err)

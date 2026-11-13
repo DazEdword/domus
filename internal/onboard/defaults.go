@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // ConfigLoader is the read seam for project.yaml. config.Manager satisfies
@@ -20,9 +20,9 @@ type ConfigLoader interface {
 // DefaultBase is the compiled-in counterpart of the shipped sample
 // project.yaml's shared block: the image pins and infra plumbing (postgres,
 // authelia, redis, seafile, backup retention) that personalization must not
-// re-guess. `akalule init` seeds itself from this when no project.yaml
+// re-guess. `domus init` seeds itself from this when no project.yaml
 // exists, so the wizard can create the template in any directory — an
-// akalule-cloud checkout is not required. The drift guard test
+// domus checkout is not required. The drift guard test
 // TestDefaultBaseMatchesShippedSample keeps these pins honest with the
 // sample; upgrading an image means editing both.
 //
@@ -74,7 +74,7 @@ func DefaultBase() config.Shared {
 // loadExistingOrDefaults resolves the wizard's starting project through the
 // injected loader: an existing project.yaml is an editable source of truth
 // (re-init keeps its values and pins); a missing one starts from the
-// built-in defaults so `akalule init` can create the template anywhere. An
+// built-in defaults so `domus init` can create the template anywhere. An
 // unparseable file is a hard error — never silently re-seed over user data.
 func loadExistingOrDefaults(cfg ConfigLoader, paths project.Paths) (*config.Project, error) {
 	existing, err := cfg.Load(paths.ProjectFile)

@@ -106,7 +106,7 @@ func TestFileWrapperMkdirTempEmptyParentUsesOSTempDir(t *testing.T) {
 
 	// MkdirTemp("") must resolve to os.TempDir() — the documented stdlib
 	// contract backup's restore relies on for its default TempRoot.
-	dir, err := fm.MkdirTemp("", "akalule-contract-*")
+	dir, err := fm.MkdirTemp("", "domus-contract-*")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = fm.RemoveAll(dir) })
 	assert.Equal(t, os.TempDir(), filepath.Dir(dir))

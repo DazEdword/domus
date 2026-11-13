@@ -8,11 +8,11 @@ import (
 	"io"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/backup"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/backup"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,11 +90,11 @@ func restorePlanFixture(suffix backup.VolumeSuffix, source, destination env.EnvN
 		Destination:  destination,
 		Snapshot:     backup.Snapshot{ID: "deadbeefcafe1234", Time: "2026-10-01T05:00:00Z", Size: "1.2 GiB"},
 		VolumeSuffix: suffix,
-		Project:      "akalule",
+		Project:      "domus",
 		DockerHost:   "ssh://testuser@2001:db8::1",
 		Volumes: []backup.VolumeState{
-			{Name: "akalule_postgres_data", Exists: true, UsedBytes: 2048},
-			{Name: "akalule_immich_data", Exists: false},
+			{Name: "domus_postgres_data", Exists: true, UsedBytes: 2048},
+			{Name: "domus_immich_data", Exists: false},
 		},
 	}
 }
@@ -102,13 +102,13 @@ func restorePlanFixture(suffix backup.VolumeSuffix, source, destination env.EnvN
 func destroyTargetFixture(volumes int) *backup.DestroyTarget {
 	target := &backup.DestroyTarget{
 		Suffix:     backup.VolumeSuffixRestored,
-		Project:    "akalule",
+		Project:    "domus",
 		Stack:      env.EnvDev,
 		DockerHost: "unix:///var/run/docker.sock",
 	}
 	for i := range volumes {
 		target.Volumes = append(target.Volumes, backup.VolumeState{
-			Name: fmt.Sprintf("akalule_vol_%d_restored", i), Exists: true, UsedBytes: 1024,
+			Name: fmt.Sprintf("domus_vol_%d_restored", i), Exists: true, UsedBytes: 1024,
 		})
 	}
 	return target
@@ -217,7 +217,7 @@ func TestRestoreDestroyConfirmation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := &stubRestoreService{
 				target:  destroyTargetFixture(tc.volumes),
-				removed: []string{"akalule_vol_0_restored", "akalule_vol_1_restored"},
+				removed: []string{"domus_vol_0_restored", "domus_vol_1_restored"},
 			}
 			var out bytes.Buffer
 			root := testRoot(t, tc.input, &out)

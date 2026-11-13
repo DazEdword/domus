@@ -37,8 +37,8 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 
 # --- App settings ---
-SITE_NAME = 'Akalule Drive'
-SITE_TITLE = 'Akalule Drive'
+SITE_NAME = 'Domus Drive'
+SITE_TITLE = 'Domus Drive'
 ENABLE_WIKI = False
 
 # --- Redis Cache ---

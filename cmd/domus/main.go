@@ -6,8 +6,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/dazedword/akalule-cloud/internal/cli"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/cli"
+	"github.com/dazedword/domus/internal/ui"
 )
 
 // Injected via -ldflags at build time (see .goreleaser.yaml).

@@ -10,17 +10,17 @@ import (
 )
 
 func TestAt(t *testing.T) {
-	p := At("/home/me/akalule")
+	p := At("/home/me/domus")
 
-	assert.Equal(t, "/home/me/akalule", p.ProjectRoot)
-	assert.Equal(t, filepath.Join("/home/me/akalule", "scripts"), p.ScriptsDir)
-	assert.Equal(t, filepath.Join("/home/me/akalule", "deploy"), p.DeployDir)
-	assert.Equal(t, filepath.Join("/home/me/akalule", "deploy", "docker"), p.DockerDir)
-	assert.Equal(t, filepath.Join("/home/me/akalule", "deploy", "configs"), p.ConfigDir)
-	assert.Equal(t, filepath.Join("/home/me/akalule", "project.yaml"), p.ProjectFile)
-	assert.Equal(t, filepath.Join("/home/me/akalule", ".akalule"), p.MetaDir)
-	assert.Equal(t, filepath.Join("/home/me/akalule", ".akalule", "state.json"), p.StateFile)
-	assert.Equal(t, filepath.Join("/home/me/akalule", "deploy", "env"), p.EnvDir)
+	assert.Equal(t, "/home/me/domus", p.ProjectRoot)
+	assert.Equal(t, filepath.Join("/home/me/domus", "scripts"), p.ScriptsDir)
+	assert.Equal(t, filepath.Join("/home/me/domus", "deploy"), p.DeployDir)
+	assert.Equal(t, filepath.Join("/home/me/domus", "deploy", "docker"), p.DockerDir)
+	assert.Equal(t, filepath.Join("/home/me/domus", "deploy", "configs"), p.ConfigDir)
+	assert.Equal(t, filepath.Join("/home/me/domus", "project.yaml"), p.ProjectFile)
+	assert.Equal(t, filepath.Join("/home/me/domus", ".domus"), p.MetaDir)
+	assert.Equal(t, filepath.Join("/home/me/domus", ".domus", "state.json"), p.StateFile)
+	assert.Equal(t, filepath.Join("/home/me/domus", "deploy", "env"), p.EnvDir)
 }
 
 func TestLayoutRelativePaths(t *testing.T) {
@@ -40,7 +40,7 @@ func TestLayoutRelativePaths(t *testing.T) {
 }
 
 func TestPathsAccessors(t *testing.T) {
-	root := "/home/me/akalule"
+	root := "/home/me/domus"
 	p := At(root)
 
 	assert.Equal(t, []string{
@@ -93,6 +93,6 @@ func TestDiscoverNotFound(t *testing.T) {
 
 	_, err := Discover(empty)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no akalule project found")
+	assert.Contains(t, err.Error(), "no domus project found")
 	assert.Contains(t, err.Error(), "--dir")
 }

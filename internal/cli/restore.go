@@ -5,14 +5,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dazedword/akalule-cloud/internal/backup"
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/file"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/backup"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/docker/go-units"
 	"github.com/spf13/cobra"
 )
@@ -245,14 +245,14 @@ func runRestoreDestroy(ctx context.Context, root *RootCommand, suffix backup.Vol
 	return nil
 }
 
-// rejectEnvFlag disables the global --env/-e flag (and its AKALULE_ENV
+// rejectEnvFlag disables the global --env/-e flag (and its DOMUS_ENV
 // binding) for 'restore verify' and 'restore verify destroy': the sandbox's
 // source is --from and its destination is fixed to dev's _restored volumes,
 // so a global env must never steer either. One predicate with the rest of
 // the CLI: root.envExplicit defines "was the env named by the caller?".
 func (c *RootCommand) rejectEnvFlag() error {
 	if c.envExplicit() {
-		return errors.New("--env/-e and AKALULE_ENV are disabled for 'restore verify' and 'restore verify destroy'; use --from (destination is always dev's _restored volumes)")
+		return errors.New("--env/-e and DOMUS_ENV are disabled for 'restore verify' and 'restore verify destroy'; use --from (destination is always dev's _restored volumes)")
 	}
 	return nil
 }

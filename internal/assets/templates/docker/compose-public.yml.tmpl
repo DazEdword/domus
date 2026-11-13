@@ -298,7 +298,7 @@ services:
           cpus: "{{ .CPUs }}"{{ end }}
 
   restic-scheduler:
-    hostname: akalule-{{ .Env }}
+    hostname: domus-{{ .Env }}
     restart: unless-stopped
     volumes:
       - immich_data:/data/immich:ro

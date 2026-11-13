@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
+	"github.com/dazedword/domus/internal/config"
 )
 
 func TestAnswersUseExistingHostingValues(t *testing.T) {

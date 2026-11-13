@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/env"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"

@@ -1,12 +1,11 @@
 # Project Structure
 
 ```
-akalule-cloud/
+domus/
 ├── README.md                          # Project overview and quick start
 ├── CONTRIBUTING.md                    # Contribution guidelines
 ├── LICENSE                            # GPL-3.0 license
-├── project.yaml                       # SOURCE OF TRUTH: all env-specific values; marks a checkout
-├── .akalule/state.json                # scaffold baseline: CLI version stamp + hashes of managed files
+├── project.sample.yaml                  # Sanitized sample manifest: seeds new instances + drift-test fixture
 ├── internal/assets/                   # the distribution payload, embedded into every release binary
 │   ├── assets.go                      # //go:embed all:templates all:static
 │   ├── templates/                     # Go text/templates that generate deploy/ artifacts
@@ -35,7 +34,6 @@ akalule-cloud/
 ├── tools.go                           # Go tooling imports (mockgen, etc.)
 ├── .golangci.yml                      # golangci-lint configuration
 ├── .goreleaser.yaml                   # GoReleaser build config
-├── .sops.yaml                         # SOPS encryption rules
 ├── .prettierrc / .prettierignore      # Prettier formatting config
 ├── .gitignore                         # Git ignore rules
 │
@@ -44,7 +42,7 @@ akalule-cloud/
 │   └── post-create.sh                 # Setup script
 │
 ├── cmd/                               # Go binaries
-│   └── akalule/                       # Operations CLI (Cobra + Viper + Lipgloss)
+│   └── domus/                       # Operations CLI (Cobra + Viper + Lipgloss)
 │       └── main.go                    # Entry point (version injected via ldflags)
 │
 ├── magefiles/                         # Mage task runner (development tasks only)
@@ -52,102 +50,6 @@ akalule-cloud/
 │   ├── lint.go                        # Linting tasks
 │   ├── format.go                      # Code formatting tasks
 │   └── test.go                        # Test tasks
-│
-├── deploy/                            # All deployment artifacts
-│   ├── docker/                        # Docker Compose configurations
-│   │   ├── docker-compose.yml         # Base (all services)
-│   │   ├── docker-compose.dev.yml     # Dev overrides
-│   │   ├── docker-compose.prod.yml    # Production overrides
-│   │   ├── docker-compose.homelab.yml # Homelab overrides
-│   │   ├── docker-compose.dev.restore.yml # Restore overlay (_restored volume swap on dev)
-│   │   └── docker-compose.otel.yml    # Observability stack
-│   │
-│   ├── env/                           # Environment variable files + encrypted secrets
-│   │   ├── .env.dev                   # GENERATED from project.yaml (safe to commit)
-│   │   ├── .env.prod                  # GENERATED from project.yaml (safe to commit)
-│   │   ├── .env.homelab               # GENERATED from project.yaml (safe to commit)
-│   │   ├── secrets.dev.enc.yaml       # Encrypted secrets (committed)
-│   │   ├── secrets.prod.enc.yaml
-│   │   └── secrets.homelab.enc.yaml
-│   │
-│   ├── configs/                       # Service configuration files
-│   │   ├── caddy/
-│   │   │   ├── Caddyfile.dev          # GENERATED: dev reverse proxy
-│   │   │   ├── Caddyfile.prod         # GENERATED: production reverse proxy
-│   │   │   └── Caddyfile.homelab      # GENERATED: homelab reverse proxy
-│   │   ├── authelia/
-│   │   │   ├── configuration.yml      # GENERATED: base/dev Authelia config
-│   │   │   ├── configuration.prod.yml # GENERATED: production Authelia config
-│   │   │   └── configuration.homelab.yml # GENERATED: homelab Authelia config
-│   │   ├── affine/
-│   │   │   ├── config.json            # Base AFFiNE config
-│   │   │   ├── config.dev.json
-│   │   │   ├── config.prod.json
-│   │   │   ├── config.homelab.json
-│   │   │   └── entrypoint.sh          # Injects config at runtime
-│   │   ├── immich/
-│   │   │   ├── immich.json            # Base OAuth config
-│   │   │   ├── immich.prod.json
-│   │   │   ├── immich.homelab.json
-│   │   │   └── entrypoint.sh          # Injects OIDC secret
-│   │   ├── seafile/
-│   │   │   ├── seahub_oauth.py        # OAuth settings template
-│   │   │   └── entrypoint.sh          # Patches seahub_settings.py
-│   │   ├── lldap/
-│   │   │   └── bootstrap/             # LLDAP user/group bootstrap configs
-│   │   │       ├── dev/
-│   │   │       ├── prod/
-│   │   │       └── homelab/
-│   │   ├── radicale/
-│   │   │   └── config                 # CalDAV/CardDAV server config
-│   │   ├── postgresql/
-│   │   │   └── init-databases.sh      # Creates DBs and users
-│   │   └── backup/
-│   │       ├── entrypoint.sh          # Container entrypoint (installs deps)
-│   │       ├── run-backup.sh          # Backup orchestration
-│   │       ├── pre-backup.sh          # Database dumps before backup
-│   │       ├── crontab.dev
-│   │       ├── crontab.prod
-│   │       └── crontab.homelab
-│   │
-│   └── provision/                     # Ansible infrastructure provisioning
-│       ├── homelab/
-│       │   └── ansible/
-│       │       ├── inventory.ini
-│       │       ├── test-inventory.ini
-│       │       ├── host_vars/
-│       │       │   └── homelab.yml
-│       │       └── playbook.yml
-│       │       └── tasks/
-│       │           ├── create-admin-user.yml
-│       │           ├── nfs-backup-mount.yml
-│       │           └── ssh-setup.yml
-│       │
-│       └── vps/
-│           ├── ansible/
-│           │   ├── inventory.ini
-│           │   ├── test-inventory.ini
-│           │   ├── group_vars/
-│           │   │   └── all.yml
-│           │   └── roles/
-│           │       └── vps/
-│           │           ├── playbook.yml
-│           │           └── tasks/
-│           │               ├── install-docker.yml
-│           │               ├── install-go.yml
-│           │               ├── install-sops-age.yml
-│           │               ├── install-fail2ban.yml
-│           │               ├── install-audit.yml
-│           │               ├── install-anti-malware.yml
-│           │               ├── install-deployment-tools.yml
-│           │               ├── ssh-hardening.yml
-│           │               ├── ufw.yml
-│           │               ├── system-updates.yml
-│           │               ├── create-admin-user.yml
-│           │               ├── security-wrap.yml
-│           │               └── show-logs.yml
-│           ├── Dockerfile             # VPS deploy container
-│           └── README.md
 │
 ├── internal/                          # Go application code (not importable externally)
 │   ├── backup/
@@ -158,7 +60,7 @@ akalule-cloud/
 │   │   ├── restore.go                 # RestoreService (Ephemeral, Cleanup)
 │   │   ├── restore_test.go
 │   │   └── types.go
-│   ├── cli/                           # akalule CLI command wiring (Cobra)
+│   ├── cli/                           # domus CLI command wiring (Cobra)
 │   │   ├── root.go                    # Root command, Viper config, plain/styled mode
 │   │   ├── config.go                  # config init|set|edit|remove (CLI user config file)
 │   │   ├── env.go                     # env list|get|activate|generate (gcloud-style)
@@ -243,6 +145,118 @@ akalule-cloud/
 └── .opencode/                         # OpenCode IDE config and skills
 ```
 
+## Instance layout
+
+A `domus` project checkout — created by `domus init`, or by copying
+`project.sample.yaml` to `project.yaml` and running `domus env generate
+--all`. This is the artifact side of the split: the tooling repo ships no
+`project.yaml`, `deploy/`, or `.sops.yaml`; the CLI manages them per
+instance, and `.domus/state.json` records the sync baseline.
+
+```
+my-cloud/
+├── project.yaml                       # SOURCE OF TRUTH: all env-specific values; marks a checkout
+├── .domus/state.json                  # scaffold baseline: CLI version stamp + hashes of managed files
+├── .sops.yaml                         # SOPS encryption rules
+├── .sops/<env>/keys.txt               # age identity keys (gitignored)
+└── deploy/                            # All deployment artifacts
+    ├── docker/                        # Docker Compose configurations
+    │   ├── docker-compose.yml         # Base (all services)
+    │   ├── docker-compose.dev.yml     # Dev overrides
+    │   ├── docker-compose.prod.yml    # Production overrides
+    │   ├── docker-compose.homelab.yml # Homelab overrides
+    │   ├── docker-compose.dev.restore.yml # Restore overlay (_restored volume swap on dev)
+    │   └── docker-compose.otel.yml    # Observability stack
+    │
+    ├── env/                           # Environment variable files + encrypted secrets
+    │   ├── .env.dev                   # GENERATED from project.yaml (safe to commit)
+    │   ├── .env.prod                  # GENERATED from project.yaml (safe to commit)
+    │   ├── .env.homelab               # GENERATED from project.yaml (safe to commit)
+    │   ├── secrets.dev.enc.yaml       # Encrypted secrets (committed)
+    │   ├── secrets.prod.enc.yaml
+    │   └── secrets.homelab.enc.yaml
+    │
+    ├── configs/                       # Service configuration files
+    │   ├── caddy/
+    │   │   ├── Caddyfile.dev          # GENERATED: dev reverse proxy
+    │   │   ├── Caddyfile.prod         # GENERATED: production reverse proxy
+    │   │   └── Caddyfile.homelab      # GENERATED: homelab reverse proxy
+    │   ├── authelia/
+    │   │   ├── configuration.yml      # GENERATED: base/dev Authelia config
+    │   │   ├── configuration.prod.yml # GENERATED: production Authelia config
+    │   │   └── configuration.homelab.yml # GENERATED: homelab Authelia config
+    │   ├── affine/
+    │   │   ├── config.json            # Base AFFiNE config
+    │   │   ├── config.dev.json
+    │   │   ├── config.prod.json
+    │   │   ├── config.homelab.json
+    │   │   └── entrypoint.sh          # Injects config at runtime
+    │   ├── immich/
+    │   │   ├── immich.json            # Base OAuth config
+    │   │   ├── immich.prod.json
+    │   │   ├── immich.homelab.json
+    │   │   └── entrypoint.sh          # Injects OIDC secret
+    │   ├── seafile/
+    │   │   ├── seahub_oauth.py        # OAuth settings template
+    │   │   └── entrypoint.sh          # Patches seahub_settings.py
+    │   ├── lldap/
+    │   │   └── bootstrap/             # LLDAP user/group bootstrap configs
+    │   │       ├── dev/
+    │   │       ├── prod/
+    │   │       └── homelab/
+    │   ├── radicale/
+    │   │   └── config                 # CalDAV/CardDAV server config
+    │   ├── postgresql/
+    │   │   └── init-databases.sh      # Creates DBs and users
+    │   └── backup/
+    │       ├── entrypoint.sh          # Container entrypoint (installs deps)
+    │       ├── run-backup.sh          # Backup orchestration
+    │       ├── pre-backup.sh          # Database dumps before backup
+    │       ├── crontab.dev
+    │       ├── crontab.prod
+    │       └── crontab.homelab
+    │
+    └── provision/                     # Ansible infrastructure provisioning
+        ├── homelab/
+        │   └── ansible/
+        │       ├── inventory.ini
+        │       ├── test-inventory.ini
+        │       ├── host_vars/
+        │       │   └── homelab.yml
+        │       └── playbook.yml
+        │       └── tasks/
+        │           ├── create-admin-user.yml
+        │           ├── nfs-backup-mount.yml
+        │           └── ssh-setup.yml
+        │
+        └── vps/
+            ├── ansible/
+            │   ├── inventory.ini
+            │   ├── test-inventory.ini
+            │   ├── group_vars/
+            │   │   └── all.yml
+            │   └── roles/
+            │       └── vps/
+            │           ├── playbook.yml
+            │           └── tasks/
+            │               ├── install-docker.yml
+            │               ├── install-go.yml
+            │               ├── install-sops-age.yml
+            │               ├── install-fail2ban.yml
+            │               ├── install-audit.yml
+            │               ├── install-anti-malware.yml
+            │               ├── install-deployment-tools.yml
+            │               ├── ssh-hardening.yml
+            │               ├── ufw.yml
+            │               ├── system-updates.yml
+            │               ├── create-admin-user.yml
+            │               ├── security-wrap.yml
+            │               └── show-logs.yml
+            ├── Dockerfile             # VPS deploy container
+            └── README.md
+│
+```
+
 ## Environments
 
 | Environment | Purpose | Protected |
@@ -272,7 +286,7 @@ This project uses **[SOPS](https://github.com/getsops/sops) + [age](https://age-
 ### Deploy Flow
 
 ```
-akalule deploy up -e dev
+domus deploy up -e dev
   1. Load .env.dev (non-secret config)
   2. Decrypt secrets.dev.enc.yaml → export as env vars
   3. Run docker compose up (containers receive secrets via env vars)
@@ -285,9 +299,9 @@ Edit the encrypted file in place — SOPS decrypts to a temp buffer, opens your
 `$EDITOR`, and re-encrypts on save. No plaintext is ever persisted:
 
 ```bash
-akalule secrets edit -e dev        # decrypt -> $EDITOR -> re-encrypt (recommended)
+domus secrets edit -e dev        # decrypt -> $EDITOR -> re-encrypt (recommended)
 sops edit deploy/env/secrets.dev.enc.yaml   # equivalent, raw SOPS
-akalule secrets decrypt -e dev     # print decrypted secrets to stdout
+domus secrets decrypt -e dev     # print decrypted secrets to stdout
 ```
 
 ### Adding a New Environment
@@ -297,11 +311,11 @@ The easiest way to add a new environment is using the setup command:
 ```bash
 # Automated: creates .sops/<env>/keys.txt, registers the recipient in
 # .sops.yaml, bootstraps deploy/env/secrets.<env>.enc.yaml, copies .env.<env>
-akalule deploy setup -e newenv
+domus deploy setup -e newenv
 
 # Then manually:
 # 1. Fill in real secret values (SMTP password, B2 credentials, etc.)
-akalule secrets edit -e newenv
+domus secrets edit -e newenv
 
 # 2. Edit the generated env file
 nano deploy/env/.env.newenv
@@ -320,10 +334,10 @@ age-keygen -o .sops/newenv/keys.txt
 #    (see existing creation_rules for the secrets.newenv.enc.yaml pattern)
 
 # 3. Bootstrap the encrypted secrets file from a freshly generated template
-akalule secrets encrypt -e newenv        # create-only; refuses to overwrite
+domus secrets encrypt -e newenv        # create-only; refuses to overwrite
 
 # 4. Fill in non-guessable values
-akalule secrets edit -e newenv
+domus secrets edit -e newenv
 
 # 5. Create .env.newenv (non-secret config)
 cp deploy/env/.env.dev deploy/env/.env.newenv
@@ -336,24 +350,24 @@ cp deploy/docker/docker-compose.dev.yml deploy/docker/docker-compose.newenv.yml
 
 ## Directory Purposes
 
-### `/cmd/akalule` + `/internal/cli`
+### `/cmd/domus` + `/internal/cli`
 
-The `akalule` operations CLI (Cobra + Viper + Lipgloss). All product-operations
+The `domus` operations CLI (Cobra + Viper + Lipgloss). All product-operations
 commands run through it, in styled (default) or plain (`--plain`) mode:
 
 ```bash
-akalule deploy setup -e dev       # Setup new environment (creates dirs + age keys)
-akalule deploy up -e dev          # Deploy dev environment
-akalule deploy down -e dev        # Stop dev environment
-akalule deploy health -e dev      # Check service health
-akalule deploy logs -e dev        # View logs
-akalule backup run -e dev         # Run backup for dev
-akalule restore -e dev                             # Restore dev's own backup into its primary volumes (overwrite)
-akalule restore verify --from homelab          # Restore into dev's _restored secondary volumes (verify a backup)
-akalule secrets edit -e dev       # Edit dev encrypted secrets in place (SOPS)
-akalule secrets encrypt -e dev    # Bootstrap dev encrypted secrets (create-only)
-akalule provision vps             # Provision VPS via Ansible
-akalule provision homelab         # Provision homelab via Ansible
+domus deploy setup -e dev       # Setup new environment (creates dirs + age keys)
+domus deploy up -e dev          # Deploy dev environment
+domus deploy down -e dev        # Stop dev environment
+domus deploy health -e dev      # Check service health
+domus deploy logs -e dev        # View logs
+domus backup run -e dev         # Run backup for dev
+domus restore -e dev                             # Restore dev's own backup into its primary volumes (overwrite)
+domus restore verify --from homelab          # Restore into dev's _restored secondary volumes (verify a backup)
+domus secrets edit -e dev       # Edit dev encrypted secrets in place (SOPS)
+domus secrets encrypt -e dev    # Bootstrap dev encrypted secrets (create-only)
+domus provision vps             # Provision VPS via Ansible
+domus provision homelab         # Provision homelab via Ansible
 ```
 
 ### `/magefiles`
@@ -378,7 +392,7 @@ Go application code organized into packages:
 
 ### `/deploy/docker`
 
-Docker Compose files. Base file defines all services; override files set environment-specific restart policies, ports, resource limits. The `dev.restore` variant is a minimal overlay that redirects data volumes to `_restored` copies; `akalule restore verify` uses it to exercise a backup in dev without touching live volumes.
+Docker Compose files. Base file defines all services; override files set environment-specific restart policies, ports, resource limits. The `dev.restore` variant is a minimal overlay that redirects data volumes to `_restored` copies; `domus restore verify` uses it to exercise a backup in dev without touching live volumes.
 
 ### `/deploy/env`
 
@@ -419,21 +433,21 @@ CI/CD pipelines:
 ### Quick Setup
 
 ```bash
-cd akalule-cloud
-akalule deploy setup -e dev     # Setup dev environment (creates dirs + age keys)
-akalule secrets edit -e dev     # Edit dev secrets
-akalule deploy up -e dev        # Deploy development
-akalule deploy health -e dev    # Check service status
+cd domus
+domus deploy setup -e dev     # Setup dev environment (creates dirs + age keys)
+domus secrets edit -e dev     # Edit dev secrets
+domus deploy up -e dev        # Deploy development
+domus deploy health -e dev    # Check service status
 ```
 
 ### Development Workflow
 
 ```bash
 # Start dev environment
-akalule deploy up -e dev
+domus deploy up -e dev
 
 # View logs
-akalule deploy logs -e dev
+domus deploy logs -e dev
 
 # Make changes to configs
 nano deploy/configs/authelia/configuration.yml
@@ -442,47 +456,47 @@ nano deploy/configs/authelia/configuration.yml
 docker compose restart authelia
 
 # Run health check
-akalule deploy health -e dev
+domus deploy health -e dev
 ```
 
 ### Backup and Restore
 
 ```bash
 # Run backup
-akalule backup dev
+domus backup dev
 
 # List snapshots
-akalule backup list -e dev
+domus backup list -e dev
 
 # Verify backup integrity (restic check + snapshot listing)
-akalule backup verify -e dev
+domus backup verify -e dev
 
 # Restore an environment's own snapshot into its PRIMARY volumes — overwrite.
 # Each env restores only itself: -e names both source and destination.
 # Validated: volume sizes are shown, typed confirmations required. The optional
 # [snapshot] positional pins the snapshot (exact ID or unambiguous prefix from
-# `akalule backup list`); omitted, the latest snapshot is restored.
-akalule restore -e homelab
-akalule restore -e homelab 4f3a2b91
+# `domus backup list`); omitted, the latest snapshot is restored.
+domus restore -e homelab
+domus restore -e homelab 4f3a2b91
 
 # Verify a backup functionally: restore it into dev's disposable _restored
 # volumes (dev's primary volumes stay untouched), then tear the sandbox down.
-akalule restore verify --from homelab
-akalule restore verify --from homelab 4f3a2b91
-akalule restore verify destroy
+domus restore verify --from homelab
+domus restore verify --from homelab 4f3a2b91
+domus restore verify destroy
 ```
 
 ### Production Deployment
 
 ```bash
 # Initial provisioning
-akalule provision vps
+domus provision vps
 
 # Deploy production
-akalule deploy up -e prod
+domus deploy up -e prod
 
 # Monitor
-akalule deploy health -e prod
+domus deploy health -e prod
 ```
 
 ## Environment-Specific Behavior
@@ -532,5 +546,5 @@ akalule deploy health -e prod
 1. Add service definition to `deploy/docker/docker-compose.yml`
 2. Create config directory: `mkdir -p deploy/configs/newservice/`
 3. Add environment-specific overrides in `.dev`, `.prod`, `.homelab` files
-4. Add secrets to `deploy/env/secrets.<env>.enc.yaml` via `akalule secrets edit -e <env>`
+4. Add secrets to `deploy/env/secrets.<env>.enc.yaml` via `domus secrets edit -e <env>`
 5. Test in dev first, then production

@@ -19,7 +19,7 @@ Then open `http://localhost:17170` in your browser.
 #### 2. Login to LLDAP
 
 - Username: `admin`
-- Password: `akalule secrets decrypt -e <env> -y | grep LLDAP_ADMIN_PASSWORD`
+- Password: `domus secrets decrypt -e <env> -y | grep LLDAP_ADMIN_PASSWORD`
 
 #### 3. Create User via Web UI
 
@@ -146,7 +146,7 @@ Access via the gear icon → **Administration** in the Immich UI. From here you 
 ## Deploying
 
 ```bash
-akalule deploy up -e prod
+domus deploy up -e prod
 ```
 
 ## DNS Requirements
@@ -163,8 +163,8 @@ drive.gottabegarabi.com
 
 ## Before First Deploy Checklist
 
-- [ ] `akalule secrets edit -e prod` — set `SMTP_PASSWORD` to the Zoho app password
-- [ ] `akalule secrets edit -e prod` — set `RESTIC_REPOSITORY` to the Backblaze B2 bucket URL
+- [ ] `domus secrets edit -e prod` — set `SMTP_PASSWORD` to the Zoho app password
+- [ ] `domus secrets edit -e prod` — set `RESTIC_REPOSITORY` to the Backblaze B2 bucket URL
 - [ ] Back up `.sops/prod/keys.txt` (and B2/restic credentials) out-of-band
 - [ ] Add at least one user to LLDAP (via web UI or bootstrap JSON)
 - [ ] Verify DNS records are propagating

@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // TestWriteAndReloadRoundTrip covers the disk-touching half of the wizard

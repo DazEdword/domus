@@ -1,6 +1,6 @@
-# Akalule Cloud Infra
+# Domus Infra
 
-Akalule Cloud's infrastructure, server configuration, and other ops utilities.
+Domus's infrastructure, server configuration, and other ops utilities.
 
 ## Prerequisites
 

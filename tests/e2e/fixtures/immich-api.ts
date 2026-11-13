@@ -68,7 +68,7 @@ export class ImmichApiClient {
     // then purges the asset another worker is still asserting on. Append a
     // nonce so every upload is a distinct checksum; decoders stop at the PNG
     // IEND chunk, so the trailing bytes don't affect EXIF/thumbnails.
-    const nonce = Buffer.from(`akalule-e2e ${name} ${createdAt.getTime()} ${Math.random()}\n`);
+    const nonce = Buffer.from(`domus-e2e ${name} ${createdAt.getTime()} ${Math.random()}\n`);
     const blob = new Blob([buffer, nonce]);
     formData.append("assetData", blob, name);
     formData.append("deviceAssetId", `${name}-${createdAt.getTime()}`);

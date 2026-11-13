@@ -3,8 +3,8 @@ package onboard
 import (
 	"strconv"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
 )
 
 // The presets below are the single home for per-knob defaults. They mirror

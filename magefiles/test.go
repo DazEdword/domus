@@ -11,13 +11,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/cli"
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/deploy"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/cli"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
 )
@@ -104,13 +105,12 @@ func (Test) Generate() error {
 // ProvisionVPS tests VPS provisioning in a Docker container.
 // Usage: mage test:provisionvps
 func (Test) ProvisionVPS() error {
-	paths := GetPaths("")
-	ansibleDir := filepath.Join(paths.DeployDir, "provision", "vps", "ansible")
+	ansibleDir := filepath.Join(staticDeployDir(), "provision", "vps", "ansible")
 	inventory := filepath.Join(ansibleDir, "test-inventory.ini")
 	playbook := filepath.Join(ansibleDir, "roles", "vps", "playbook.yml")
 
 	println(headerStyle.Render("▸ Building test container..."))
-	if err := sh.Run("docker", "build", "-t", "ubuntu-ssh-test", filepath.Join(paths.DeployDir, "provision", "vps")); err != nil {
+	if err := sh.Run("docker", "build", "-t", "ubuntu-ssh-test", filepath.Join(staticDeployDir(), "provision", "vps")); err != nil {
 		return err
 	}
 
@@ -192,7 +192,11 @@ func (Test) E2EHeaded() error {
 }
 
 func ensureDevEnvUp() error {
-	paths := GetPaths("")
+	paths, err := devWorkPaths()
+	if err != nil {
+		return err
+	}
+
 	ctx := context.Background()
 	cmdManager := &command.Manager{Dir: paths.ProjectRoot}
 	envLoader := env.NewLoader(cmdManager, paths.ProjectRoot)
@@ -221,8 +225,25 @@ func ensureDevEnvUp() error {
 	return deployDev(paths)
 }
 
-// deployDev runs the same deployment logic as `akalule deploy up -e dev`.
-// Mage has no Viper, so honor the same AKALULE_LOCAL override the CLI exposes
+// devWorkPaths locates the scratch dev instance under ./work. Post-split
+// the tooling repo carries no project.yaml, so the local e2e flow targets a
+// scaffolded instance — the same bootstrap the CI e2e job performs in its
+// "Scaffold dev instance from the sample project" step.
+func devWorkPaths() (Paths, error) {
+	work := filepath.Join(repoRoot(), "work")
+	if _, err := os.Stat(filepath.Join(work, project.MarkerRelPath)); err != nil {
+		return Paths{}, fmt.Errorf(
+			"no dev instance under %s — scaffold one first (mirroring the CI e2e job):\n"+
+				"  mkdir -p work && cp project.sample.yaml work/project.yaml\n"+
+				"  go build -o domus ./cmd/domus\n"+
+				"  ./domus env generate -e dev --dir work\n"+
+				"  ./domus deploy setup -e dev --dir work", work)
+	}
+	return project.At(work), nil
+}
+
+// deployDev runs the same deployment logic as `domus deploy up -e dev`.
+// Mage has no Viper, so honor the same DOMUS_LOCAL override the CLI exposes
 // as --local (dev has no remote host, so this is a no-op today but keeps the
 // two entrypoints behaviorally identical).
 func deployDev(paths Paths) error {
@@ -230,7 +251,7 @@ func deployDev(paths Paths) error {
 	svc := deploy.NewService(paths, render, console.Streams{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stdout,
 	})
-	if v := os.Getenv("AKALULE_LOCAL"); v != "" {
+	if v := os.Getenv("DOMUS_LOCAL"); v != "" {
 		svc.PreferLocal, _ = strconv.ParseBool(v)
 	}
 	res, err := svc.Up(context.Background(), "dev")
@@ -244,13 +265,12 @@ func deployDev(paths Paths) error {
 // ProvisionHomelab tests homelab provisioning in a Docker container.
 // Usage: mage test:provisionhomelab
 func (Test) ProvisionHomelab() error {
-	paths := GetPaths("")
-	ansibleDir := filepath.Join(paths.DeployDir, "provision", "homelab", "ansible")
+	ansibleDir := filepath.Join(staticDeployDir(), "provision", "homelab", "ansible")
 	inventory := filepath.Join(ansibleDir, "test-inventory.ini")
 	playbook := filepath.Join(ansibleDir, "playbook.yml")
 
 	println(headerStyle.Render("▸ Building test container..."))
-	if err := sh.Run("docker", "build", "-t", "ubuntu-ssh-test", filepath.Join(paths.DeployDir, "provision", "vps")); err != nil {
+	if err := sh.Run("docker", "build", "-t", "ubuntu-ssh-test", filepath.Join(staticDeployDir(), "provision", "vps")); err != nil {
 		return err
 	}
 

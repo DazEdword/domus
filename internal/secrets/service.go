@@ -9,11 +9,11 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/file"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // Executor runs local commands with streamed IO.
@@ -154,7 +154,7 @@ func (s *Service) Encrypt(ctx context.Context, envName string) error {
 		return fmt.Errorf("failed to generate secrets template: %w", err)
 	}
 
-	tmp, err := os.CreateTemp("", "akalule-secrets-*.yaml")
+	tmp, err := os.CreateTemp("", "domus-secrets-*.yaml")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
@@ -199,7 +199,7 @@ func (s *Service) Encrypt(ctx context.Context, envName string) error {
 	}
 
 	s.prog().Success("Encrypted secrets written to " + secretsEnc)
-	s.prog().Note("  Fill in real values with: akalule secrets edit -e " + envName)
+	s.prog().Note("  Fill in real values with: domus secrets edit -e " + envName)
 	return nil
 }
 
@@ -236,7 +236,7 @@ func (s *Service) Decrypt(ctx context.Context, envName string) error {
 func (s *Service) GenerateSecretsTemplate() (string, error) {
 	var buf strings.Builder
 	buf.WriteString("# Secrets for environment\n")
-	buf.WriteString("# Edit with: akalule secrets edit\n\n")
+	buf.WriteString("# Edit with: domus secrets edit\n\n")
 
 	emptyFields := map[string]bool{
 		"SMTP_PASSWORD":  true,

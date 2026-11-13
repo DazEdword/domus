@@ -1,11 +1,11 @@
 # Environment Profiles Guide
 
-Akalule Cloud supports three deployment profiles: **development**, **homelab**, and **production**. Each profile is optimized for its specific use case.
+Domus supports three deployment profiles: **development**, **homelab**, and **production**. Each profile is optimized for its specific use case.
 
 ## Choosing a hosting model — pick one
 
 A project hosts its family cloud in exactly one place: **at home** or **on a
-public VPS**. `akalule init` asks this on its second screen — right after
+public VPS**. `domus init` asks this on its second screen — right after
 **Your project** (project slug and name) — and generates `dev` plus that
 single hosting environment; two hosting envs in one project means two boxes
 pretending to be the same family cloud.
@@ -20,7 +20,7 @@ pretending to be the same family cloud.
 
 `dev` exists in both worlds: always localhost, self-signed TLS, mailpit, no
 backup schedules. Moving home → VPS (or back) later is just a re-run of
-`akalule init` choosing the other profile — the wizard pre-fills each prompt
+`domus init` choosing the other profile — the wizard pre-fills each prompt
 from the matching environment when project.yaml has one, else from another
 existing environment, and every kept or typed value is validated on the
 spot. One project, one home at a time.
@@ -29,13 +29,13 @@ spot. One project, one home at a time.
 
 ```bash
 # Development (local testing)
-akalule deploy up -e dev
+domus deploy up -e dev
 
 # Homelab (publicly accessible homelab)
-akalule deploy up -e homelab
+domus deploy up -e homelab
 
 # Production (live deployment)
-akalule deploy up -e prod
+domus deploy up -e prod
 ```
 
 ## Why HTTPS Everywhere (Even in Development)
@@ -120,8 +120,8 @@ echo "127.0.0.1   auth.dev.home calendar.dev.home contacts.dev.home photos.dev.h
 ```bash
 # Encrypted secrets are committed; edit them in place (SOPS decrypts to $EDITOR
 # and re-encrypts on save). Back up .sops/dev/keys.txt — losing it is unrecoverable.
-akalule secrets edit -e dev
-akalule deploy up -e dev
+domus secrets edit -e dev
+domus deploy up -e dev
 ```
 
 #### 3. Access Services
@@ -148,25 +148,25 @@ akalule deploy up -e dev
 
 ```bash
 # View all logs
-akalule deploy logs -e dev
+domus deploy logs -e dev
 
 # View specific service logs
-akalule deploy logs authelia -e dev
-akalule deploy logs immich-server -e dev
+domus deploy logs authelia -e dev
+domus deploy logs immich-server -e dev
 
 # Open shell in service
-akalule deploy shell authelia -e dev
+domus deploy shell authelia -e dev
 
 # Manually run backup
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
   exec restic-scheduler restic backup /data/immich
 
 # Stop services (preserves data)
-akalule deploy down -e dev
+domus deploy down -e dev
 
 # Destroy everything and start fresh
-akalule deploy destroy -e dev
-akalule deploy up -e dev
+domus deploy destroy -e dev
+domus deploy up -e dev
 ```
 
 ### Resource Usage
@@ -207,13 +207,13 @@ Expected resources on 2GB system:
 # 1. Configure deSEC DNS (see DEPLOYMENT.md)
 
 # 2. Generate secrets
-akalule secrets edit -e homelab
+domus secrets edit -e homelab
 
 # 3. Deploy
-akalule deploy up -e homelab
+domus deploy up -e homelab
 
 # 4. Monitor deployment
-akalule deploy health -e homelab
+domus deploy health -e homelab
 ```
 
 ### Access Services
@@ -268,30 +268,30 @@ akalule deploy health -e homelab
 # 1. Prepare VPS (see DEPLOYMENT.md)
 
 # 2. Generate secrets
-akalule secrets edit -e prod
+domus secrets edit -e prod
 
 # 3. Deploy to production
-akalule deploy up -e prod
+domus deploy up -e prod
 
 # 4. Monitor deployment
-akalule deploy health -e prod
-akalule deploy logs -e prod
+domus deploy health -e prod
+domus deploy logs -e prod
 ```
 
 ### Production Monitoring
 
 ```bash
 # Check all services
-akalule deploy health -e prod
+domus deploy health -e prod
 
 # Monitor resource usage
 docker stats --no-stream
 
 # View recent errors
-akalule deploy logs -e prod | grep -i error
+domus deploy logs -e prod | grep -i error
 
 # Check backup status
-akalule deploy logs restic-scheduler -e prod | tail -50
+domus deploy logs restic-scheduler -e prod | tail -50
 
 # Verify database connectivity
 docker compose exec immich-db pg_isready -U immich
@@ -327,7 +327,7 @@ docker compose exec seafile-db healthcheck.sh --connect
 
 ```bash
 # List all available backups
-akalule deploy shell restic-scheduler -e prod
+domus deploy shell restic-scheduler -e prod
 restic snapshots
 
 # Restore specific directory to specific date
@@ -335,14 +335,14 @@ restic restore 2024-01-15T14:30 --target /restore --path=/data/immich
 
 # Restore entire system (nuclear option)
 # Stop services
-akalule deploy down -e prod
+domus deploy down -e prod
 
 # Restore from backup
 docker compose -f docker-compose.yml -f docker-compose.prod.yml \
   exec restic-scheduler restic restore latest --target /
 
 # Restart services
-akalule deploy up -e prod
+domus deploy up -e prod
 ```
 
 ## Environment Switching
@@ -353,11 +353,11 @@ akalule deploy up -e prod
 # DO NOT directly move data. Instead:
 
 # 1. Deploy fresh production environment
-akalule deploy up -e prod
+domus deploy up -e prod
 
 # 2. Manually configure production users
 # (Start fresh with new passwords in production)
-akalule deploy shell authelia -e prod
+domus deploy shell authelia -e prod
 
 # 3. Test all services in production
 curl -I https://auth.yourdomain.com
@@ -405,7 +405,7 @@ caddy:
 
 ```bash
 # Dev services don't auto-restart
-akalule deploy logs -e dev <service>
+domus deploy logs -e dev <service>
 # Fix issue, then manually restart:
 docker compose restart <service>
 ```
@@ -434,7 +434,7 @@ docker inspect $(docker ps -q) | grep -A 2 Memory
 
 ```bash
 # Check B2 credentials (decrypted from the SOPS file)
-akalule secrets decrypt -e prod -y | grep B2_ACCOUNT_ID
+domus secrets decrypt -e prod -y | grep B2_ACCOUNT_ID
 # Verify bucket exists
 # Test connectivity:
 docker compose exec restic-scheduler restic snapshots

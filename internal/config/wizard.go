@@ -1,4 +1,4 @@
-// `akalule config set`: the interactive wizard that collects every key of
+// `domus config set`: the interactive wizard that collects every key of
 // the CLI user configuration file — existing values pre-filled, the
 // documented defaults suggested for anything unset, the whole file written
 // after one review — plus the single-key edit path. Per-project state
@@ -21,7 +21,7 @@ import (
 
 	"charm.land/huh/v2"
 
-	"github.com/dazedword/akalule-cloud/internal/forms"
+	"github.com/dazedword/domus/internal/forms"
 )
 
 // Result reports what the wizard wrote so the CLI can render next steps.
@@ -46,7 +46,7 @@ func Set(store *Store, path, key, value string) (Config, string, error) {
 	}
 	field, ok := lookupKey(key)
 	if !ok {
-		return Config{}, "", fmt.Errorf("unknown config key %q (known keys: %s — see 'akalule config --help')",
+		return Config{}, "", fmt.Errorf("unknown config key %q (known keys: %s — see 'domus config --help')",
 			key, strings.Join(schemaKeys(), ", "))
 	}
 	stored, err := parseValue(field, reflect.ValueOf(&cfg).Elem().FieldByName(field.Name), value)
@@ -108,7 +108,7 @@ func parseValue(field Field, target reflect.Value, raw string) (string, error) {
 		target.SetBool(b)
 		return strconv.FormatBool(b), nil
 	default:
-		return "", fmt.Errorf("%s cannot be set from one argument — edit it with the interactive 'akalule config set'; "+
+		return "", fmt.Errorf("%s cannot be set from one argument — edit it with the interactive 'domus config set'; "+
 			"a scalar argument cannot express it", field.Key)
 	}
 }
@@ -191,7 +191,7 @@ func Summary(cfg Config, existed bool, path string) string {
 	fmt.Fprintf(&b, "  theme:      %s\n", cfg.Theme)
 	fmt.Fprintf(&b, "  plain:      %t\n", cfg.Plain)
 	b.WriteString("  (per-project state lives beside it in workspaces.yaml,\n" +
-		"   maintained by 'akalule env activate')")
+		"   maintained by 'domus env activate')")
 	return b.String()
 }
 

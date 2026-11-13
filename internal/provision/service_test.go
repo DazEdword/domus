@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +24,7 @@ func (f *fakeExec) RunStream(_ context.Context, _ command.StreamOptions, name st
 func newTestService(t *testing.T) (*Service, *fakeExec) {
 	t.Helper()
 	fe := &fakeExec{}
-	svc := NewService(project.At("/home/me/akalule"), console.Streams{})
+	svc := NewService(project.At("/home/me/domus"), console.Streams{})
 	svc.Exec = fe
 	return svc, fe
 }
@@ -65,8 +65,8 @@ func TestRunVPSPlaybook(t *testing.T) {
 	require.Len(t, fe.calls, 1)
 	args := strings.Join(fe.calls[0], " ")
 	assert.Contains(t, args, "ansible-playbook")
-	assert.Contains(t, args, "-i /home/me/akalule/deploy/provision/vps/ansible/inventory.ini")
-	assert.Contains(t, args, "/home/me/akalule/deploy/provision/vps/ansible/roles/vps/playbook.yml")
+	assert.Contains(t, args, "-i /home/me/domus/deploy/provision/vps/ansible/inventory.ini")
+	assert.Contains(t, args, "/home/me/domus/deploy/provision/vps/ansible/roles/vps/playbook.yml")
 	assert.NotContains(t, args, "--extra-vars")
 }
 
@@ -77,7 +77,7 @@ func TestRunHomelabBootstrap(t *testing.T) {
 
 	require.Len(t, fe.calls, 1)
 	args := strings.Join(fe.calls[0], " ")
-	assert.Contains(t, args, "/home/me/akalule/deploy/provision/homelab/ansible/playbook.yml")
+	assert.Contains(t, args, "/home/me/domus/deploy/provision/homelab/ansible/playbook.yml")
 	assert.Contains(t, args, "--extra-vars ansible_user=ed ansible_port=22")
 }
 

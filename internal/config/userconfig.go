@@ -14,12 +14,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dazedword/akalule-cloud/internal/file"
+	"github.com/dazedword/domus/internal/file"
 	"github.com/spf13/viper"
 )
 
 const (
-	appDir         = "akalule"
+	appDir         = "domus"
 	fileName       = "config.yaml"
 	workspacesName = "workspaces.yaml"
 	configTypeY    = "yaml"
@@ -40,20 +40,20 @@ const DefaultTheme = "auto"
 var Themes = []string{"light", "dark", DefaultTheme}
 
 // Config is the full schema of the user config file. Every field is optional;
-// precedence is flag > AKALULE_* environment variable > file > built-in
+// precedence is flag > DOMUS_* environment variable > file > built-in
 // default, so an empty or missing key never hides a bound flag's value.
 //
 // The `desc` tags are documentation: they become the comments in the
-// generated file and the rows of `akalule config --help`. Keep them
+// generated file and the rows of `domus config --help`. Keep them
 // accurate; the command output regenerates from them on every build.
 type Config struct {
-	Env   string `yaml:"env" mapstructure:"env" desc:"Fallback environment for checkouts with no remembered workspace environment in workspaces.yaml (see 'akalule env activate'). The -e/--env flag and AKALULE_ENV always win."`
+	Env   string `yaml:"env" mapstructure:"env" desc:"Fallback environment for checkouts with no remembered workspace environment in workspaces.yaml (see 'domus env activate'). The -e/--env flag and DOMUS_ENV always win."`
 	Theme string `yaml:"theme" mapstructure:"theme" desc:"Color theme for styled output: light, dark, or auto. Auto detects the terminal background."`
-	Plain bool   `yaml:"plain" mapstructure:"plain" desc:"ANSI-free output for pipes and screen readers. --plain, AKALULE_PLAIN and NO_COLOR also turn it on."`
+	Plain bool   `yaml:"plain" mapstructure:"plain" desc:"ANSI-free output for pipes and screen readers. --plain, DOMUS_PLAIN and NO_COLOR also turn it on."`
 }
 
 // Dir returns the directory holding the user config file
-// ($XDG_CONFIG_HOME/akalule, or the OS equivalent).
+// ($XDG_CONFIG_HOME/domus, or the OS equivalent).
 func Dir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -119,7 +119,7 @@ func (s *Store) Exists(path string) bool {
 // documented defaults filled in for keys the file leaves unset — and the
 // full defaults when the file itself is absent, since every key is
 // optional. That is "what the CLI would actually do": callers (the
-// interactive wizard, `akalule config set`) prefill and merge from here.
+// interactive wizard, `domus config set`) prefill and merge from here.
 // A malformed file or unknown key is a hard error, never a silent fallback
 // (same contract as Validate).
 func (s *Store) Read(path string) (Config, error) {
@@ -163,7 +163,7 @@ func (s *Store) Write(path string, cfg Config) error {
 
 // EnsureAt creates the config file at path with documented defaults only
 // when it is absent, reporting whether this call created it. That is the
-// very first thing `akalule init` does.
+// very first thing `domus init` does.
 func (s *Store) EnsureAt(path string) (bool, error) {
 	if s.Exists(path) {
 		return false, nil
@@ -174,7 +174,7 @@ func (s *Store) EnsureAt(path string) (bool, error) {
 	return true, nil
 }
 
-// Remove deletes the config file ('akalule config remove').
+// Remove deletes the config file ('domus config remove').
 func (s *Store) Remove(path string) error {
 	if err := s.FS.RemoveAll(path); err != nil {
 		return fmt.Errorf("failed to remove config file: %w", err)
@@ -183,7 +183,7 @@ func (s *Store) Remove(path string) error {
 }
 
 // Validate parses the file strictly against Config: broken YAML or any key
-// the CLI does not read is an error. It backs `akalule config edit` so a
+// the CLI does not read is an error. It backs `domus config edit` so a
 // typo left in the editor surfaces then, not silently at the next deploy.
 // The bytes are read through the seam, then handed to Viper — the same
 // decoder the CLI loads config with at startup.

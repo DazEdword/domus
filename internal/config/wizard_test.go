@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/akalule-cloud/internal/forms"
+	"github.com/dazedword/domus/internal/forms"
 )
 
 // The real FileManager is deliberate here: file creation, modes and the

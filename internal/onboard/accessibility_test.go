@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/forms"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/forms"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // The shared form machinery (themes, line prompts, the await race, the

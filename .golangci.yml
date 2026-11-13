@@ -33,7 +33,7 @@ linters:
             - "!**/cmd/**"
             - "!**/magefiles/**"
           deny:
-            - pkg: github.com/dazedword/akalule-cloud/internal/ui
+            - pkg: github.com/dazedword/domus/internal/ui
               desc: internal services must not depend on the terminal presentation layer; use console.Progress/console.Streams and let internal/cli render
 
   exclusions:

@@ -1,6 +1,6 @@
 ---
 # VPS connection variables
-# Bootstrap: akalule provision vps --bootstrap (overrides ansible_user=root ansible_port=22)
+# Bootstrap: domus provision vps --bootstrap (overrides ansible_user=root ansible_port=22)
 ansible_host: "{{ .Cfg.RemoteHost }}"
 ansible_user: "{{ j2 "admin_username" }}"
 ansible_port: "{{ j2 "ssh_port" }}"

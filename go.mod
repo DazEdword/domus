@@ -1,4 +1,4 @@
-module github.com/dazedword/akalule-cloud
+module github.com/dazedword/domus
 
 go 1.26.3
 

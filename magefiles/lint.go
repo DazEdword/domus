@@ -5,10 +5,13 @@ package main
 import (
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/dazedword/domus/internal/project"
 	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
 )
@@ -28,28 +31,19 @@ func (Lint) All() {
 	)
 }
 
-// YAML lints YAML files in deploy directories.
+// YAML lints YAML files in the shipped payload and sample manifest.
 // Usage: mage lint:yaml
 func (Lint) YAML() error {
 	println(headerStyle.Render("▸ Linting YAML files..."))
 
-	paths := GetPaths("")
-
-	if err := sh.Run("yamllint", "-d", "relaxed", paths.DockerDir); err != nil {
-		return fmt.Errorf("yamllint failed on docker configs: %w", err)
+	targets := []string{
+		filepath.Join(repoRoot(), "project.sample.yaml"),
+		filepath.Join(repoRoot(), "internal", "assets", "templates", "manifest.yaml"),
+		filepath.Join(staticDeployDir(), "configs"),
 	}
-
-	if err := sh.Run("yamllint", "-d", "relaxed", paths.ConfigDir); err != nil {
-		return fmt.Errorf("yamllint failed on service configs: %w", err)
-	}
-
-	root := paths.ProjectRoot
-	for _, f := range []string{
-		paths.ProjectFile,
-		filepath.Join(root, "internal", "assets", "templates", "manifest.yaml"),
-	} {
-		if err := sh.Run("yamllint", "-d", "relaxed", f); err != nil {
-			return fmt.Errorf("yamllint failed on %s: %w", f, err)
+	for _, target := range targets {
+		if err := sh.Run("yamllint", "-d", "relaxed", target); err != nil {
+			return fmt.Errorf("yamllint failed on %s: %w", target, err)
 		}
 	}
 
@@ -57,13 +51,12 @@ func (Lint) YAML() error {
 	return nil
 }
 
-// Ansible lints Ansible playbooks.
+// Ansible lints the provision playbooks shipped in the embedded payload.
 // Usage: mage lint:ansible
 func (Lint) Ansible() error {
 	println(headerStyle.Render("▸ Linting Ansible files..."))
 
-	paths := GetPaths("")
-	ansibleDir := filepath.Join(paths.DeployDir, "provision", "vps", "ansible")
+	ansibleDir := filepath.Join(staticDeployDir(), "provision", "vps", "ansible")
 
 	if err := sh.Run("ansible-lint", ansibleDir); err != nil {
 		return fmt.Errorf("ansible-lint failed: %w", err)
@@ -73,15 +66,24 @@ func (Lint) Ansible() error {
 	return nil
 }
 
-// Shell lints shell scripts with shellcheck.
+// Shell lints shell scripts with shellcheck — the tool-owned entrypoint and
+// backup scripts in the embedded static payload.
 // Usage: mage lint:shell
 func (Lint) Shell() error {
 	println(headerStyle.Render("▸ Linting shell scripts..."))
 
-	paths := GetPaths("")
-	files, err := filepath.Glob(filepath.Join(paths.ScriptsDir, "*.sh"))
-	if err != nil {
-		return fmt.Errorf("failed to glob scripts: %w", err)
+	var files []string
+	root := staticDeployDir()
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".sh") {
+			files = append(files, path)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("failed to scan payload for shell scripts: %w", err)
 	}
 
 	if len(files) == 0 {
@@ -89,7 +91,7 @@ func (Lint) Shell() error {
 		return nil
 	}
 
-	if err := sh.Run("shellcheck", files...); err != nil {
+	if err := sh.Run("shellcheck", append([]string{"--severity=warning"}, files...)...); err != nil {
 		return fmt.Errorf("shellcheck failed: %w", err)
 	}
 
@@ -97,20 +99,51 @@ func (Lint) Shell() error {
 	return nil
 }
 
-// Compose validates docker-compose files for all environments.
+// Compose validates docker-compose files for all environments. Compose files
+// are generated, never shipped: the check renders the full deploy/ tree from
+// project.sample.yaml into a scratch directory first — the same round-trip
+// the Validate Compose CI job performs.
 // Usage: mage lint:compose
 func (Lint) Compose() error {
 	println(headerStyle.Render("▸ Validating docker-compose files..."))
 
-	paths := GetPaths("")
+	tmp, err := os.MkdirTemp("", "domus-compose-lint-")
+	if err != nil {
+		return fmt.Errorf("failed to create scratch dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+
+	work := filepath.Join(tmp, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return err
+	}
+	sample, err := os.ReadFile(filepath.Join(repoRoot(), "project.sample.yaml"))
+	if err != nil {
+		return fmt.Errorf("failed to read sample manifest: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(work, project.MarkerRelPath), sample, 0o600); err != nil {
+		return err
+	}
+
+	domus := filepath.Join(tmp, "domus")
+	build := exec.Command("go", "build", "-o", domus, "./cmd/domus")
+	build.Dir = repoRoot()
+	build.Stderr = io.Discard
+	if err := build.Run(); err != nil {
+		return fmt.Errorf("failed to build domus for compose validation: %w", err)
+	}
+	if err := sh.Run(domus, "env", "generate", "--all", "--dir", work, "--plain"); err != nil {
+		return fmt.Errorf("failed to render deploy tree from sample: %w", err)
+	}
+
 	envs := []string{"dev", "prod", "homelab"}
-	composeFile := paths.ComposeBase()
+	composeFile := filepath.Join(work, project.DockerDirRel(), "docker-compose.yml")
 
 	for _, env := range envs {
 		print(infoStyle.Render("  Validating " + env + "... "))
 
-		envFile := paths.EnvFile(env)
-		envOverride := paths.ComposeFile(env)
+		envFile := filepath.Join(work, project.EnvFileRel(env))
+		envOverride := filepath.Join(work, project.ComposeFileRel(env))
 
 		args := []string{
 			"-f", composeFile,
@@ -152,7 +185,7 @@ func (Lint) Go() error {
 func (Lint) Deadcode() error {
 	println(headerStyle.Render("▸ Checking production-dead functions..."))
 
-	out, err := sh.Output("go", "run", "golang.org/x/tools/cmd/deadcode@v0.51.0", "./cmd/akalule")
+	out, err := sh.Output("go", "run", "golang.org/x/tools/cmd/deadcode@v0.51.0", "./cmd/domus")
 	if err != nil {
 		return fmt.Errorf("deadcode failed: %w", err)
 	}

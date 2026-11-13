@@ -135,7 +135,7 @@ func TestDefaultPaletteMirrorsRendererDarkScheme(t *testing.T) {
 	assert.Equal(t, "#FF5555", defaultPalette.Error)
 	assert.Equal(t, "#6272A4", defaultPalette.Dim)
 
-	st := akaluleTheme.Theme(false)
+	st := domusTheme.Theme(false)
 	assertStyleColor(t, st.Focused.ErrorMessage, "#FF5555", "fallback error color")
 }
 

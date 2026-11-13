@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

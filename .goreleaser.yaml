@@ -1,11 +1,11 @@
 version: 2
 
-project_name: akalule-cloud
+project_name: domus
 
 builds:
-  - id: akalule
-    main: ./cmd/akalule
-    binary: akalule
+  - id: domus
+    main: ./cmd/domus
+    binary: domus
     env:
       - CGO_ENABLED=0
     goos:

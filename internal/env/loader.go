@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/project"
 )
 
 type Loader struct {

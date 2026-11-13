@@ -1,6 +1,6 @@
 # E2E Integration Tests
 
-Playwright-based integration tests for Akalule Cloud services.
+Playwright-based integration tests for Domus services.
 
 ## Dev Dependencies
 

@@ -7,7 +7,7 @@ import (
 
 	"charm.land/huh/v2"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
+	"github.com/dazedword/domus/internal/config"
 )
 
 // collectAnswers walks the wizard sections in order. Each section is a

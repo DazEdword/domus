@@ -1,6 +1,6 @@
-# Contributing to Akalule Cloud
+# Contributing to Domus
 
-Thank you for your interest in contributing to Akalule Cloud! This document provides guidelines and information for contributors.
+Thank you for your interest in contributing to Domus! This document provides guidelines and information for contributors.
 
 ## Code of Conduct
 
@@ -50,16 +50,16 @@ Please be respectful and constructive in all interactions. We're building softwa
 
 ```bash
 # Clone your fork
-git clone https://github.com/YOUR_USERNAME/akalule-cloud.git
-cd akalule-cloud
+git clone https://github.com/YOUR_USERNAME/domus.git
+cd domus
 
 # Setup development environment
 # (bootstraps .sops/dev/keys.txt + deploy/env/secrets.dev.enc.yaml;
-# edit secrets later with `akalule secrets edit -e dev`. Never commit .sops/ or plaintext.)
-akalule deploy setup -e dev
+# edit secrets later with `domus secrets edit -e dev`. Never commit .sops/ or plaintext.)
+domus deploy setup -e dev
 
 # Start development environment
-akalule deploy up -e dev
+domus deploy up -e dev
 
 # Run tests
 mage test:unit

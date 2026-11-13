@@ -1,4 +1,4 @@
-# Akalule Cloud Deployment Guide
+# Domus Deployment Guide
 
 ## Prerequisites
 
@@ -62,13 +62,13 @@ The Ansible playbook in `deploy/vps/ansible/` handles all server hardening:
 **Bootstrap a fresh VPS (root SSH on port 22):**
 
 ```bash
-akalule provision vps --bootstrap
+domus provision vps --bootstrap
 ```
 
 **Run playbook on an existing VPS:**
 
 ```bash
-akalule provision vps
+domus provision vps
 ```
 
 After provisioning, reconnect on the new SSH port:
@@ -87,8 +87,8 @@ cd my-homecloud
 # Edit the encrypted secrets in place (SOPS decrypts to $EDITOR, re-encrypts on
 # save). This machine needs the age identity key: either .sops/prod/keys.txt or
 # a path via SOPS_AGE_KEY_FILE. When deploying from the target server itself,
-# provision the key out-of-band and use `akalule deploy up -e prod --local`.
-akalule secrets edit -e prod
+# provision the key out-of-band and use `domus deploy up -e prod --local`.
+domus secrets edit -e prod
 ```
 
 ### 4. Configure Files
@@ -99,12 +99,12 @@ header and the payload sync treats edits as conflicts):
 
 ```bash
 $EDITOR project.yaml            # domain, SMTP, admin emails, users, backups
-akalule env generate -e prod    # re-render the prod deploy/ files
+domus env generate -e prod    # re-render the prod deploy/ files
 git diff && git commit          # review, then record
 ```
 
 Need an Authelia password hash? Generate it, then store the result via
-`akalule secrets edit` (or project.yaml where it belongs):
+`domus secrets edit` (or project.yaml where it belongs):
 
 ```bash
 docker run authelia/authelia:4.39.20 authelia crypto hash generate argon2 --password 'your-password'
@@ -155,7 +155,7 @@ Then open `http://localhost:17170` in your browser.
 #### 5.2 Login to LLDAP
 
 - Username: `admin`
-- Password: `akalule secrets decrypt -e homelab -y | grep LLDAP_ADMIN_PASSWORD`
+- Password: `domus secrets decrypt -e homelab -y | grep LLDAP_ADMIN_PASSWORD`
 
 #### 5.3 Seed Initial Users
 
@@ -200,7 +200,7 @@ deliberately deleting the Seafile volume.
 
 ### 7. OIDC Client Secrets (automatic)
 
-No manual step is required. `akalule deploy setup` already generated
+No manual step is required. `domus deploy setup` already generated
 `IMMICH_OIDC_SECRET`, `SEAFILE_OIDC_SECRET`, `AFFINE_OIDC_SECRET`, and
 `KITCHENOWL_OIDC_SECRET` and stored them (encrypted) in
 `deploy/env/secrets.prod.enc.yaml`. At deploy time the CLI decrypts them and
@@ -214,7 +214,7 @@ value:
   secret via their compose env vars / rendered config.
 
 So after `deploy up`, OIDC just works. To **rotate** a client secret: edit the
-encrypted file (`akalule secrets edit -e prod`), then `akalule deploy up -e prod`
+encrypted file (`domus secrets edit -e prod`), then `domus deploy up -e prod`
 so the new value propagates to both Authelia and the relying service. Use
 URL-safe base64 (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`) for
 POST-based clients to avoid `+`/`/` form-encoding issues.
@@ -228,7 +228,7 @@ POST-based clients to avoid `+`/`/` form-encoding issues.
 
 ```bash
 # Start all services
-akalule deploy up -e prod
+domus deploy up -e prod
 
 # Check status
 docker compose ps
@@ -273,7 +273,7 @@ curl -I https://drive.mydomain.com
 simplified nginx (no TLS, no certbot; the edge terminates it), its own Postgres, images volume, backup
 container, and secrets are all managed from Kibi's own repository. This project provides only the Caddy site.
 
-Before the first `akalule deploy up` on a host that should serve the hostname, create the shared network:
+Before the first `domus deploy up` on a host that should serve the hostname, create the shared network:
 
 ```bash
 docker network create familycloud-edge   # once per host: dev machine, VPS, homelab
@@ -309,16 +309,16 @@ docker compose exec restic-scheduler restic restore <snapshot-id> --target /rest
 ```
 
 For a full-stack restore through the CLI (gated confirmations, volume safety), use
-`akalule restore -e <env> [snapshot-id]` — restore is restricted to each environment:
+`domus restore -e <env> [snapshot-id]` — restore is restricted to each environment:
 the resolved env is both the backup source and the destination, and the snapshot ID is
-optional, defaulting to the latest snapshot; list IDs with `akalule backup list -e <env>`.
+optional, defaulting to the latest snapshot; list IDs with `domus backup list -e <env>`.
 This overwrites the env's primary volumes.
 
 To verify a backup end-to-end without touching live data, use
-`akalule restore verify --from <env> [snapshot-id]`: it goes one step past
-`akalule backup verify` (integrity only) and restores the snapshot into dev's disposable
+`domus restore verify --from <env> [snapshot-id]`: it goes one step past
+`domus backup verify` (integrity only) and restores the snapshot into dev's disposable
 `_restored` volumes, bringing the stack up for inspection. Tear the sandbox down with
-`akalule restore verify destroy`.
+`domus restore verify destroy`.
 
 ### Monitoring
 
@@ -345,17 +345,17 @@ _Note: At the time of writing, Seafile's metrics are quite underwhelming, and as
 **Deploy OTEL stack:**
 
 ```bash
-# Homelab (deployed automatically with akalule deploy up -e homelab)
-akalule deploy up -e homelab
+# Homelab (deployed automatically with domus deploy up -e homelab)
+domus deploy up -e homelab
 
 # Manual start in any environment
-akalule deploy otel up dev
+domus deploy otel up dev
 
 # Stop OTEL stack
-akalule deploy otel down dev
+domus deploy otel down dev
 
 # View OTEL logs
-akalule deploy otel logs dev grafana  # or prometheus, loki, alloy, tempo, otel-collector
+domus deploy otel logs dev grafana  # or prometheus, loki, alloy, tempo, otel-collector
 ```
 
 **Access Grafana:**
@@ -368,7 +368,7 @@ ssh -L 3000:localhost:3000 fc-admin@192.168.1.75
 
 # Then open http://localhost:3000
 # Login with credentials from the encrypted secrets file:
-#   akalule secrets decrypt -e <env> -y | grep -E 'GRAFANA_ADMIN_USER|GRAFANA_ADMIN_PASSWORD'
+#   domus secrets decrypt -e <env> -y | grep -E 'GRAFANA_ADMIN_USER|GRAFANA_ADMIN_PASSWORD'
 ```
 
 **Data Retention:**
@@ -446,9 +446,9 @@ should never paste a hash into the config.
 # Re-enter the affected secret as a clean, URL-safe plaintext value (no trailing
 # whitespace, no $argon2 hash) in the encrypted file, then redeploy so both
 # Authelia and the relying party pick it up:
-akalule secrets edit -e prod        # e.g. SEAFILE_OIDC_SECRET: <output of:
+domus secrets edit -e prod        # e.g. SEAFILE_OIDC_SECRET: <output of:
                                     #   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='>
-akalule deploy up -e prod
+domus deploy up -e prod
 ```
 
 ### Backup Issues
@@ -466,7 +466,7 @@ docker compose exec restic-scheduler restic check --read-data
 
 ## Security
 
-The Ansible playbook (`akalule provision vps`) handles server hardening:
+The Ansible playbook (`domus provision vps`) handles server hardening:
 
 | Task                              | Ansible Role               |
 | --------------------------------- | -------------------------- |

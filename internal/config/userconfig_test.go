@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/file"
+	"github.com/dazedword/domus/internal/file"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +26,7 @@ func TestPathAndDirHonourXDG(t *testing.T) {
 
 	d, err := Dir()
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dir, "akalule"), d)
+	assert.Equal(t, filepath.Join(dir, "domus"), d)
 
 	p, err := Path()
 	require.NoError(t, err)
@@ -43,7 +43,7 @@ func TestWriteRendersDocumentedDefaults(t *testing.T) {
 	require.NoError(t, err)
 	content := string(data)
 
-	assert.Contains(t, content, "# Akalule Cloud CLI user configuration.")
+	assert.Contains(t, content, "# Domus CLI user configuration.")
 	assert.Contains(t, content, "env: dev")    // the built-in default, stated not hidden
 	assert.Contains(t, content, "theme: auto") // explicit auto: no magic empty value
 	for _, key := range []string{"theme", "plain"} {

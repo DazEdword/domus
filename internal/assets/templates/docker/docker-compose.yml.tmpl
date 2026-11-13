@@ -421,7 +421,7 @@ services:
       postgres-init:
         condition: service_completed_successfully
     # mirrors the image's baked-in healthcheck (token path is an image constant);
-    # service_healthy gates the frontend and lets `akalule deploy` wait for
+    # service_healthy gates the frontend and lets `domus deploy` wait for
     # migrations (entrypoint runs `flask db upgrade` before serving).
     healthcheck:
       test: ["CMD", "uwsgi_curl", "localhost:5000", "/api/health/8M4F88S8ooi4sMbLBfkkV7ctWwgibW6V"]
@@ -450,7 +450,7 @@ services:
   restic-scheduler:
     image: {{ .Shared.Images.Restic }}
     container_name: restic-scheduler
-    hostname: akalule-backup
+    hostname: domus-backup
     restart: always
     volumes:
       - immich_data:/data/immich:ro

@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/file"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

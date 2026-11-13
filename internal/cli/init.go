@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dazedword/akalule-cloud/internal/forms"
-	"github.com/dazedword/akalule-cloud/internal/onboard"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/forms"
+	"github.com/dazedword/domus/internal/onboard"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +27,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			"re-running means review, not re-typing. Ctrl+C cancels anytime — nothing is\n" +
 			"written. Requires an interactive terminal; without one the command prints how to\n" +
 			"create project.yaml by hand instead of running the wizard.\n" +
-			"--plain (or AKALULE_PLAIN=1) switches to huh's accessibility mode: one\n" +
+			"--plain (or DOMUS_PLAIN=1) switches to huh's accessibility mode: one\n" +
 			"ANSI-free line prompt per question, screen-reader and dumb-terminal friendly.\n" +
 			"Runs anywhere: without an existing project.yaml it starts from the built-in\n" +
 			"defaults (image pins + shared infrastructure), and re-running edits the\n" +
@@ -61,8 +61,8 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 				root.render.Note("previous project), then render the deploy/ tree from the payload this")
 				root.render.Note("binary ships:")
 				root.render.Blank()
-				root.render.Note("  akalule env generate --all")
-				root.render.Note("  akalule deploy setup -e <env>")
+				root.render.Note("  domus env generate --all")
+				root.render.Note("  domus deploy setup -e <env>")
 				return nil
 			}
 
@@ -92,16 +92,16 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 
 			root.render.Blank()
 			root.render.Note("Next steps:")
-			root.render.Note("  1. akalule env generate --all    # render deploy/ from your answers")
+			root.render.Note("  1. domus env generate --all    # render deploy/ from your answers")
 			i := 2
 			for _, env := range res.Environments {
-				root.render.Note(fmt.Sprintf("  %d. akalule deploy setup -e %-3s        # age keys + encrypted secrets", i, env))
+				root.render.Note(fmt.Sprintf("  %d. domus deploy setup -e %-3s        # age keys + encrypted secrets", i, env))
 				i++
 			}
-			root.render.Note(fmt.Sprintf("  %d. akalule secrets edit -e <env>   # fill SMTP/DB/OIDC secrets", i))
-			root.render.Note(fmt.Sprintf("  %d. akalule deploy up -e <env>", i+1))
+			root.render.Note(fmt.Sprintf("  %d. domus secrets edit -e <env>   # fill SMTP/DB/OIDC secrets", i))
+			root.render.Note(fmt.Sprintf("  %d. domus deploy up -e <env>", i+1))
 			root.render.Blank()
-			root.render.Note("Track this project in git — 'akalule upgrade' refreshes managed")
+			root.render.Note("Track this project in git — 'domus upgrade' refreshes managed")
 			root.render.Note("files, and version control is how you review or revert that:")
 			root.render.Note("  git init && git add -A && git commit")
 			return nil
@@ -124,7 +124,7 @@ func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
 }
 
 // wizardOptions translates the CLI's presentation settings for the
-// wizard: the plain renderer (--plain flag, AKALULE_PLAIN, NO_COLOR, or
+// wizard: the plain renderer (--plain flag, DOMUS_PLAIN, NO_COLOR, or
 // piped stdout — all resolved by ui.New) opts into huh's accessibility
 // mode, and styled runs inherit the renderer's resolved palette so forms
 // and line output share one color scheme.
@@ -169,11 +169,11 @@ func (c *RootCommand) initPaths() (project.Paths, error) {
 // projectGitIgnore is the seed .gitignore for a new project: the rules that
 // keep a naive "track everything" from leaking age identities or plaintext
 // secrets. Encrypted secrets (deploy/env/secrets.*.enc.yaml) and the
-// scaffold baseline (.akalule/state.json) are deliberately NOT ignored —
+// scaffold baseline (.domus/state.json) are deliberately NOT ignored —
 // they are the things worth committing.
-const projectGitIgnore = `# Akalule Cloud — age identities and plaintext secrets must never be
+const projectGitIgnore = `# Domus — age identities and plaintext secrets must never be
 # committed. Encrypted deploy/env/secrets.*.enc.yaml and
-# .akalule/state.json ARE meant to be tracked; they are not ignored here.
+# .domus/state.json ARE meant to be tracked; they are not ignored here.
 .sops/
 /secrets/
 *.key

@@ -1,7 +1,7 @@
 // Reflection over the Config schema — the single source of truth driving
 // three outputs from the same struct tags: the documented YAML renderer
 // (what Store writes), the Field schema (what `config set` key matching and
-// the interactive wizard build on), and the help table (`akalule config
+// the interactive wizard build on), and the help table (`domus config
 // --help`). A new Config field appears in all of them without touching a
 // renderer, so none of them can go stale.
 
@@ -18,17 +18,17 @@ import (
 
 // fileHeader is the preamble above the generated keys. The per-key comments
 // come from the desc tags; this block explains the file itself.
-const fileHeader = `# Akalule Cloud CLI user configuration.
+const fileHeader = `# Domus CLI user configuration.
 #
 # Every setting is optional and resolves in this order:
-#   command-line flag > AKALULE_* environment variable > this file > default.
-# Create it with 'akalule config init', edit it with 'akalule config set'
-# (the whole file as a wizard) or 'akalule config set <key> <value>' (one
-# key), open it in your editor with 'akalule config edit', delete it with
-# 'akalule config remove' - or hand-edit it right now, the comments explain
+#   command-line flag > DOMUS_* environment variable > this file > default.
+# Create it with 'domus config init', edit it with 'domus config set'
+# (the whole file as a wizard) or 'domus config set <key> <value>' (one
+# key), open it in your editor with 'domus config edit', delete it with
+# 'domus config remove' - or hand-edit it right now, the comments explain
 # every key. Per-project memory (activated environments) lives beside this
-# file in workspaces.yaml, maintained by 'akalule env activate'; the
-# reference of all keys also prints in 'akalule config --help'.
+# file in workspaces.yaml, maintained by 'domus env activate'; the
+# reference of all keys also prints in 'domus config --help'.
 
 `
 
@@ -100,8 +100,8 @@ func Schema() []Field {
 	return out
 }
 
-// HelpText is the field reference printed by `akalule config --help` and
-// `akalule config init --help`: every key, its type and default, and the
+// HelpText is the field reference printed by `domus config --help` and
+// `domus config init --help`: every key, its type and default, and the
 // same description the generated file carries. Reflection over Config is
 // the whole implementation — the help cannot go stale.
 func HelpText() string {

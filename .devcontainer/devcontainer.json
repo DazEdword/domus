@@ -1,5 +1,5 @@
 {
-  "name": "Akalule Cloud Development",
+  "name": "Domus Development",
   "build": {
     "dockerfile": "Dockerfile",
     "context": "."

@@ -42,9 +42,6 @@ jobs:
       - name: Run lint checks
         run: mage lint:yaml lint:shell lint:typeScript
 
-      - name: Check generated deploy files match project.yaml/templates
-        run: go run ./cmd/akalule env generate --check --all --plain
-
   validate:
     name: Validate Compose
     runs-on: ubuntu-latest
@@ -55,11 +52,23 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "^1.26.3"
+
+      - name: Generate deploy files from the sample project
+        run: |
+          go build -o domus ./cmd/domus
+          mkdir work
+          cp project.sample.yaml work/project.yaml
+          ./domus env generate --all --dir work --plain
+
       - name: Validate compose
         run: |
-          docker compose -f deploy/docker/docker-compose.yml \
-            -f deploy/docker/docker-compose.${{ matrix.env }}.yml \
-            --env-file deploy/env/.env.${{ matrix.env }} \
+          docker compose -f work/deploy/docker/docker-compose.yml \
+            -f work/deploy/docker/docker-compose.${{ matrix.env }}.yml \
+            --env-file work/deploy/env/.env.${{ matrix.env }} \
             config --quiet
 
   test:

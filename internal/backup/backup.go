@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/project"
 )
 
 type BackupService struct {

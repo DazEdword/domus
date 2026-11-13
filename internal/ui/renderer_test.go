@@ -73,7 +73,7 @@ func TestPlainTable(t *testing.T) {
 		Headers: []string{"NAME", "STATUS"},
 		Rows: [][]string{
 			{"testproject-auth-1", "running"},
-			{"akalule-db-1", "exited"},
+			{"domus-db-1", "exited"},
 		},
 		StatusCol: 1,
 	})

@@ -2,7 +2,7 @@
 // binary: the templates/ tree (manifest + .tmpl files) and the static/ tree
 // of tool-owned deploy files copied verbatim into every project. Releases
 // ship content and code as one artifact, so a file can never disagree with
-// the code that interprets it — `akalule upgrade` refreshes a project by
+// the code that interprets it — `domus upgrade` refreshes a project by
 // updating the binary, nothing else.
 //
 // Layout contract (internal/assets/templates/manifest.yaml):

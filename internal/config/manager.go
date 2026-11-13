@@ -2,14 +2,14 @@
 //
 //   - manager.go — the project.yaml source of truth the CLI
 //     (deploy/backup/render commands) and `env generate` consume.
-//   - userconfig.go — the per-user file ($XDG_CONFIG_HOME/akalule/config.yaml):
+//   - userconfig.go — the per-user file ($XDG_CONFIG_HOME/domus/config.yaml):
 //     schema, location and the store that reads and writes it through the
 //     injectable internal/file.FileManager seam. The struct is the single
 //     source of truth — schema.go renders and documents from its tags.
 //   - workspaces.go — workspaces.yaml beside that file: the CLI's per-
 //     checkout memory (the activated environment), maintained by
 //     `env activate` through the same Store.
-//   - wizard.go — `akalule config set`: the interactive full-file wizard and
+//   - wizard.go — `domus config set`: the interactive full-file wizard and
 //     the single-key edit, presented through internal/forms.
 package config
 
@@ -134,7 +134,7 @@ type Images struct {
 }
 
 // PostgresBlock holds shared PostgreSQL settings. User is the canonical
-// superuser: the project.yaml generator (akalule init) writes it explicitly,
+// superuser: the project.yaml generator (domus init) writes it explicitly,
 // so the loader never defaults it. Per-environment renames live in
 // compose.postgres_user; templates fall back to this value with a visible
 // `or` at the render site, not hidden Go defaulting.

@@ -1,5 +1,5 @@
 // Package state is the CLI's record of what it wrote into a project: the
-// scaffold baseline kept in .akalule/state.json. Every file the sync engine
+// scaffold baseline kept in .domus/state.json. Every file the sync engine
 // manages (rendered or copied) is hashed at write time, so the next run can
 // tell "stale but untouched" (safe to refresh) from "hand-edited" (never
 // clobbered silently). AssetsVersion pins which CLI release last synced,

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
+	"github.com/dazedword/domus/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +17,7 @@ func xdgConfigFile(t *testing.T) string {
 
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	path := filepath.Join(dir, "akalule", "config.yaml")
+	path := filepath.Join(dir, "domus", "config.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	return path
 }
@@ -131,7 +131,7 @@ func TestConfigRemoveAsksFirst(t *testing.T) {
 }
 
 // TestInitCreatesUserConfigFirst pins the phase-4 contract: the very first
-// act of `akalule init` is creating the CLI config — before the
+// act of `domus init` is creating the CLI config — before the
 // interactive-terminal gate, so even a scripted no-tty run leaves the
 // settings home ready for later runs.
 func TestInitCreatesUserConfigFirst(t *testing.T) {

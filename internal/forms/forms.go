@@ -1,5 +1,5 @@
 // Package forms owns the interactive form machinery shared by the CLI's
-// wizards: `akalule init` (project.yaml) and `akalule config set` (the user
+// wizards: `domus init` (project.yaml) and `domus config set` (the user
 // config file). Both render through the same huh groups, the same palette
 // resolved from the CLI renderer, the same Enter-advances key map, and the
 // same accessibility line-prompt mode — one implementation, so neither
@@ -40,7 +40,7 @@ type Palette struct {
 type Options struct {
 	// Accessible switches every form to huh's line-prompt mode:
 	// one question per read, ANSI-free, screen-reader and
-	// AKALULE_PLAIN friendly.
+	// DOMUS_PLAIN friendly.
 	Accessible bool
 	// Palette holds the resolved theme colors; zero value falls back to
 	// the built-in dark defaults (ignored when Accessible).
@@ -68,7 +68,7 @@ type Session struct {
 }
 
 // New starts a session. Accessibility is requested by the caller
-// (--plain / AKALULE_PLAIN / NO_COLOR resolved into Options.Accessible by
+// (--plain / DOMUS_PLAIN / NO_COLOR resolved into Options.Accessible by
 // the CLI) or by the ACCESSIBLE environment variable — huh's documented
 // mechanism — whichever is set.
 func New(ctx context.Context, opts Options) *Session {
@@ -215,7 +215,7 @@ func (s *Session) theme() huh.ThemeFunc {
 			return paletteTheme(p)
 		}
 	}
-	return akaluleTheme
+	return domusTheme
 }
 
 // paletteTheme paints explicit role colors onto the base theme:
@@ -265,10 +265,10 @@ var defaultPalette = Palette{
 	Dim:     "#6272A4",
 }
 
-// akaluleTheme follows the CLI's Dracula-derived renderer palette: cyan
+// domusTheme follows the CLI's Dracula-derived renderer palette: cyan
 // headers, blue explanatory text, green success/selection, yellow warnings,
 // red errors, and muted blue descriptions.
-var akaluleTheme = huh.ThemeFunc(func(isDark bool) *huh.Styles {
+var domusTheme = huh.ThemeFunc(func(isDark bool) *huh.Styles {
 	return paletteTheme(defaultPalette)(isDark)
 })
 

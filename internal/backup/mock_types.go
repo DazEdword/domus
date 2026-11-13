@@ -13,8 +13,8 @@ import (
 	context "context"
 	reflect "reflect"
 
-	compose "github.com/dazedword/akalule-cloud/internal/compose"
-	env "github.com/dazedword/akalule-cloud/internal/env"
+	compose "github.com/dazedword/domus/internal/compose"
+	env "github.com/dazedword/domus/internal/env"
 	gomock "go.uber.org/mock/gomock"
 )
 

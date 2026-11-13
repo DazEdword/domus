@@ -3,11 +3,11 @@ package cli
 import (
 	"slices"
 
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/deploy"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/ui"
 )
 
 // RenderDeployOutcome presents the outcome of a deploy.Up call: the container

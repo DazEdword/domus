@@ -3,22 +3,22 @@
 ## Environments
 
 ```bash
-akalule env list            # List environments (dev, prod, homelab)
-akalule env get prod        # Show full details for one environment
-akalule env activate dev    # Set this project's default (per checkout)
-akalule env generate --all  # Render deploy/ from project.yaml
-akalule upgrade             # Re-sync managed deploy/ files to this binary (--check for drift)
+domus env list            # List environments (dev, prod, homelab)
+domus env get prod        # Show full details for one environment
+domus env activate dev    # Set this project's default (per checkout)
+domus env generate --all  # Render deploy/ from project.yaml
+domus upgrade             # Re-sync managed deploy/ files to this binary (--check for drift)
 ```
 
 ## CLI User Configuration
 
 ```bash
-akalule config init    # Create $XDG_CONFIG_HOME/akalule/config.yaml (documented defaults, never overwrites)
-akalule config set     # Edit every key through a wizard (shaped like akalule init; blanks keep pre-filled values)
-akalule config set theme dark   # ...or one key at a time; the whole file is rewritten
-akalule config edit    # Edit it live ($VISUAL/$EDITOR; validated on save)
-akalule config remove  # Delete it (asks first) - flags/env/defaults drive everything again
-akalule config --help  # Every key, its type, default and meaning (generated from the CLI itself)
+domus config init    # Create $XDG_CONFIG_HOME/domus/config.yaml (documented defaults, never overwrites)
+domus config set     # Edit every key through a wizard (shaped like domus init; blanks keep pre-filled values)
+domus config set theme dark   # ...or one key at a time; the whole file is rewritten
+domus config edit    # Edit it live ($VISUAL/$EDITOR; validated on save)
+domus config remove  # Delete it (asks first) - flags/env/defaults drive everything again
+domus config --help  # Every key, its type, default and meaning (generated from the CLI itself)
 ```
 
 `prod` and `homelab` are protected: destructive or disruptive commands
@@ -28,26 +28,26 @@ details and require confirmation. Use `--force` (`-y`) to skip in automation.
 ## First Time Setup
 
 ```bash
-# Install the CLI (release binary or: go install github.com/dazedword/akalule-cloud/cmd/akalule@latest)
+# Install the CLI (release binary or: go install github.com/dazedword/domus/cmd/domus@latest)
 mkdir ~/my-homecloud && cd ~/my-homecloud
-akalule init                   # wizard writes project.yaml (the source of truth)
-akalule env generate --all     # materializes deploy/ from the embedded payload
-akalule deploy setup -e dev    # age keys + encrypted secrets for dev
+domus init                   # wizard writes project.yaml (the source of truth)
+domus env generate --all     # materializes deploy/ from the embedded payload
+domus deploy setup -e dev    # age keys + encrypted secrets for dev
 ```
 
 ## Deployment
 
 ```bash
 # Quick deploy
-akalule deploy up -e dev       # Deploy development
-akalule deploy up -e prod      # Deploy production
+domus deploy up -e dev       # Deploy development
+domus deploy up -e prod      # Deploy production
 
 # Check status
-akalule deploy health -e dev
+domus deploy health -e dev
 
 # View logs
-akalule deploy logs -e dev
-akalule deploy logs immich-server -e dev
+domus deploy logs -e dev
+domus deploy logs immich-server -e dev
 ```
 
 ### External stacks (manual by design)
@@ -59,7 +59,7 @@ docker network create familycloud-edge
 ```
 
 The kibi stack itself (app, nginx, DB, secrets, backups) is deployed from its own
-repo and joins this network; `akalule-cloud` only routes the Caddy edge — see
+repo and joins this network; `domus` only routes the Caddy edge — see
 README "External services (edge-hosted, out-of-stack)".
 
 ## Common Tasks
@@ -67,10 +67,10 @@ README "External services (edge-hosted, out-of-stack)".
 ### Start/Stop Services
 
 ```bash
-akalule deploy up -e dev       # Start environment
-akalule deploy down -e dev     # Stop (preserve data)
-akalule deploy destroy -e dev  # Destroy (WARNING: deletes all data)
-akalule deploy restart -e dev  # Stop and redeploy
+domus deploy up -e dev       # Start environment
+domus deploy down -e dev     # Stop (preserve data)
+domus deploy destroy -e dev  # Destroy (WARNING: deletes all data)
+domus deploy restart -e dev  # Stop and redeploy
 ```
 
 ### Manage Users
@@ -84,16 +84,16 @@ akalule deploy restart -e dev  # Stop and redeploy
 
 ```bash
 # Check backup status
-akalule deploy logs restic-scheduler -e prod
+domus deploy logs restic-scheduler -e prod
 
 # List backups
-akalule backup list -e prod
+domus backup list -e prod
 
 # Verify backup
-akalule backup verify -e prod
+domus backup verify -e prod
 
 # Verify a prod backup in dev (restores into _restored volumes)
-akalule restore verify --from prod
+domus restore verify --from prod
 ```
 
 ### Access Services
@@ -116,15 +116,15 @@ nano deploy/env/.env.dev                         # Environment vars
 ### Monitoring
 
 ```bash
-akalule deploy health -e dev       # Health check
-akalule deploy ps -e dev           # Service status
+domus deploy health -e dev       # Health check
+domus deploy ps -e dev           # Service status
 docker stats --no-stream        # Resource usage
 ```
 
 ### Debugging
 
 ```bash
-akalule deploy shell authelia -e dev   # Open shell in service
+domus deploy shell authelia -e dev   # Open shell in service
 docker logs <container-name>        # Container logs
 docker inspect <service-name>       # Inspect service
 ```
@@ -149,36 +149,36 @@ secrets/                    # Plaintext secrets (never commit)
 mage -l                     # See all commands
 
 # Deployment
-akalule deploy up -e dev       # Deploy to environment
-akalule deploy down -e dev     # Stop services
-akalule deploy restart -e dev  # Restart services
-akalule deploy destroy -e dev  # Destroy (data loss!)
-akalule deploy health -e dev   # Check health
-akalule deploy logs -e dev     # View logs
-akalule deploy logs caddy -e dev  # Service-specific logs
-akalule deploy shell -e dev    # Open shell in service
-akalule deploy ps -e dev       # Show service status
-akalule deploy validate -e dev # Validate compose files
+domus deploy up -e dev       # Deploy to environment
+domus deploy down -e dev     # Stop services
+domus deploy restart -e dev  # Restart services
+domus deploy destroy -e dev  # Destroy (data loss!)
+domus deploy health -e dev   # Check health
+domus deploy logs -e dev     # View logs
+domus deploy logs caddy -e dev  # Service-specific logs
+domus deploy shell -e dev    # Open shell in service
+domus deploy ps -e dev       # Show service status
+domus deploy validate -e dev # Validate compose files
 
 # Secrets (SOPS)
-akalule secrets edit -e dev    # Edit encrypted secrets in place ($EDITOR)
-akalule secrets encrypt -e dev # Bootstrap encrypted secrets (create-only)
-akalule secrets decrypt -e dev # Decrypt SOPS -> stdout
+domus secrets edit -e dev    # Edit encrypted secrets in place ($EDITOR)
+domus secrets encrypt -e dev # Bootstrap encrypted secrets (create-only)
+domus secrets decrypt -e dev # Decrypt SOPS -> stdout
 
 # Backup & Restore
-akalule backup run -e dev      # Trigger backup
-akalule backup list -e dev     # List snapshots
-akalule backup verify -e dev   # Verify backup
-akalule restore -e homelab                        # Restore homelab's latest snapshot into homelab's PRIMARY volumes (overwrite; each env restores only itself)
-akalule restore -e homelab 4f3a2b91               # Pin a snapshot (ID/prefix from backup list)
-akalule restore verify --from homelab             # Restore homelab's backup into dev's _restored volumes (the one cross-env path; verify a backup)
-akalule restore verify destroy                    # Tear down the _restored volumes
+domus backup run -e dev      # Trigger backup
+domus backup list -e dev     # List snapshots
+domus backup verify -e dev   # Verify backup
+domus restore -e homelab                        # Restore homelab's latest snapshot into homelab's PRIMARY volumes (overwrite; each env restores only itself)
+domus restore -e homelab 4f3a2b91               # Pin a snapshot (ID/prefix from backup list)
+domus restore verify --from homelab             # Restore homelab's backup into dev's _restored volumes (the one cross-env path; verify a backup)
+domus restore verify destroy                    # Tear down the _restored volumes
 
 # Provisioning
-akalule provision vps --bootstrap  # Bootstrap fresh VPS
-akalule provision vps           # Run VPS playbook
-akalule provision homelab --bootstrap  # Bootstrap homelab
-akalule provision homelab       # Run homelab playbook
+domus provision vps --bootstrap  # Bootstrap fresh VPS
+domus provision vps           # Run VPS playbook
+domus provision homelab --bootstrap  # Bootstrap homelab
+domus provision homelab       # Run homelab playbook
 
 # Utilities
 mage format:run             # Format YAML files
@@ -191,33 +191,33 @@ mage test:unit              # Run unit tests
 ### Services Won't Start
 
 ```bash
-akalule deploy logs -e dev
-akalule deploy logs caddy -e dev
+domus deploy logs -e dev
+domus deploy logs caddy -e dev
 docker stats --no-stream
 ```
 
 ### Can't Login
 
 ```bash
-akalule deploy logs authelia -e dev | grep -i error
-akalule deploy shell authelia -e dev
+domus deploy logs authelia -e dev | grep -i error
+domus deploy shell authelia -e dev
 docker compose restart authelia
 ```
 
 ### Backup Issues
 
 ```bash
-akalule secrets decrypt -e prod -y | grep B2_ACCOUNT
-akalule backup list -e prod
-akalule deploy logs restic-scheduler -e prod | tail -50
+domus secrets decrypt -e prod -y | grep B2_ACCOUNT
+domus backup list -e prod
+domus deploy logs restic-scheduler -e prod | tail -50
 ```
 
 ### Memory Issues
 
 ```bash
 docker stats --no-stream
-akalule deploy down -e dev
-akalule deploy up -e dev
+domus deploy down -e dev
+domus deploy up -e dev
 ```
 
 ## Secrets Management
@@ -227,8 +227,8 @@ akalule deploy up -e dev
 # Age keys live in .sops/<env>/keys.txt (gitignored) — BACK THESE UP
 
 # Rotate a secret: edit in place, then restart the consuming service
-akalule secrets edit -e dev          # change AUTHELIA_JWT_SECRET to `openssl rand -hex 32` output
-akalule deploy restart -e dev
+domus secrets edit -e dev          # change AUTHELIA_JWT_SECRET to `openssl rand -hex 32` output
+domus deploy restart -e dev
 ```
 
 ## Helpful Links
@@ -240,7 +240,7 @@ akalule deploy restart -e dev
 
 ## Getting Help
 
-1. Check logs: `akalule deploy logs -e dev`
-2. Check health: `akalule deploy health -e dev`
+1. Check logs: `domus deploy logs -e dev`
+2. Check health: `domus deploy health -e dev`
 3. Review documentation: `README.md`, `docs/DEPLOYMENT.md`, `docs/ENVIRONMENTS.md`
 4. Test in dev environment first

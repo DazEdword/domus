@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/env"
 )
 
 //go:generate mockgen -source=types.go -destination=mock_types.go -package=backup ComposeManager,EnvLoader

@@ -10,12 +10,12 @@ import (
 
 // ErrNotFound reports that no project marker exists in the start directory
 // or any parent. Callers that can legitimately operate OUTSIDE a project
-// (only `akalule init`, seeding a fresh directory) branch on this sentinel;
+// (only `domus init`, seeding a fresh directory) branch on this sentinel;
 // every other failure must surface.
-var ErrNotFound = errors.New("no akalule project found")
+var ErrNotFound = errors.New("no domus project found")
 
-// MarkerRelPath identifies an Akalule Cloud project checkout. It is also the
-// source-of-truth config that `akalule env generate` renders deploy/ from.
+// MarkerRelPath identifies a Domus project checkout. It is also the
+// source-of-truth config that `domus env generate` renders deploy/ from.
 var MarkerRelPath = "project.yaml"
 
 // Well-known names within the project layout. They live here because the
@@ -37,7 +37,7 @@ const (
 	// metaDirName is the CLI bookkeeping directory in every project;
 	// stateFileName records the scaffold baseline inside it (see
 	// internal/state).
-	metaDirName   = ".akalule"
+	metaDirName   = ".domus"
 	stateFileName = "state.json"
 )
 
@@ -85,7 +85,7 @@ func SopsKeysFileRel(envName string) string {
 	return filepath.Join(".sops", envName, ageKeysName)
 }
 
-// Paths holds the well-known directories of an Akalule Cloud checkout.
+// Paths holds the well-known directories of a Domus checkout.
 type Paths struct {
 	ProjectRoot string
 	ProjectFile string
@@ -94,7 +94,7 @@ type Paths struct {
 	DockerDir   string
 	EnvDir      string
 	ConfigDir   string
-	// MetaDir is the CLI's bookkeeping directory (.akalule/); StateFile is
+	// MetaDir is the CLI's bookkeeping directory (.domus/); StateFile is
 	// the scaffold baseline record it holds. The templates and static files
 	// a project renders from ship embedded in the binary (internal/assets),
 	// so a checkout carries no templates/ tree of its own.
@@ -207,7 +207,7 @@ func Discover(start string) (Paths, error) {
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return Paths{}, fmt.Errorf(
-				"%w: %s not found in %s or any parent directory (use --dir or AKALULE_DIR)",
+				"%w: %s not found in %s or any parent directory (use --dir or DOMUS_DIR)",
 				ErrNotFound, MarkerRelPath, start)
 		}
 		dir = parent

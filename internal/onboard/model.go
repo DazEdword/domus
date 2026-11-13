@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
+	"github.com/dazedword/domus/internal/config"
 )
 
 // MaxUsers caps the per-user prompts. Families beyond this edit

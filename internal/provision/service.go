@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // Executor runs local commands with streamed IO.

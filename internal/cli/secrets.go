@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"github.com/dazedword/akalule-cloud/internal/secrets"
+	"github.com/dazedword/domus/internal/secrets"
 	"github.com/spf13/cobra"
 )
 

@@ -28,8 +28,8 @@ type Workspace struct {
 // workspacesHeader documents the file for whoever opens it. Static text
 // because the content is generated: there are no per-key descriptions to
 // reflect over here.
-const workspacesHeader = `# Akalule workspaces — what the CLI remembers about each checkout on
-# this machine. One entry per absolute project root; 'akalule env
+const workspacesHeader = `# Domus workspaces — what the CLI remembers about each checkout on
+# this machine. One entry per absolute project root; 'domus env
 # activate' maintains it and commands inside a checkout fall back to
 # the config file's env key when an entry is absent. Deleting a stale
 # entry is always safe: it just forgets that workspace.

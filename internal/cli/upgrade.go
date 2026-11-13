@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/render"
-	"github.com/dazedword/akalule-cloud/internal/state"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/render"
+	"github.com/dazedword/domus/internal/state"
 	"github.com/spf13/cobra"
 )
 
-// newUpgradeCommand builds `akalule upgrade`: the payload in the running
+// newUpgradeCommand builds `domus upgrade`: the payload in the running
 // binary is the newest version of every managed deploy file, so upgrading a
 // project is just re-applying the full plan (render + copy) through the sync
 // protocol. Hand-edited managed files are never clobbered silently — they
@@ -33,12 +33,12 @@ func newUpgradeCommand(root *RootCommand) *cobra.Command {
 		Short: "Refresh tool-managed deploy files",
 		Long: "Sync the project tree against the embedded payload of this CLI build:\n" +
 			"re-render every environment, re-copy the static assets, retire files the\n" +
-			"payload dropped, and record the new baseline in .akalule/state.json.\n" +
+			"payload dropped, and record the new baseline in .domus/state.json.\n" +
 			"Templates and payload files ship with the binary, so upgrading the CLI\n" +
 			"and upgrading the project are the same act — run this after installing\n" +
 			"a new release.\n" +
 			"Managed files you hand-edited are KEPT: the incoming version is staged\n" +
-			"as <file>.akalule-new for diffing, and nothing else on disk moves.\n" +
+			"as <file>.domus-new for diffing, and nothing else on disk moves.\n" +
 			"--adopt-all records your edits as the baseline (you own those files\n" +
 			"now); --force overwrites them with the payload (pair it with a git\n" +
 			"commit — see the version-control warning, settable off via the\n" +
@@ -64,7 +64,7 @@ func newUpgradeCommand(root *RootCommand) *cobra.Command {
 
 			if check {
 				if st.AssetsVersion == "" {
-					root.render.Note("No scaffold baseline yet — run 'akalule upgrade' to record one.")
+					root.render.Note("No scaffold baseline yet — run 'domus upgrade' to record one.")
 				} else if stale {
 					root.render.Warn("Scaffold last synced by " + st.AssetsVersion + "; this CLI is " + root.version.Version)
 				} else {
@@ -100,7 +100,7 @@ func newUpgradeCommand(root *RootCommand) *cobra.Command {
 			root.render.Success("Upgrade complete: " + summarizeApply(res))
 			reportConflicts(root, res.Conflicts)
 			if firstRun {
-				root.render.Note("Baseline recorded in .akalule/state.json — commit it with the tree.")
+				root.render.Note("Baseline recorded in .domus/state.json — commit it with the tree.")
 			}
 			if vcs := detectVCS(cmd.Context(), paths.ProjectRoot); vcs.repo {
 				root.render.Note("Review the refreshed files with 'git diff' before committing.")
@@ -146,7 +146,7 @@ func reportConflicts(root *RootCommand, conflicts []render.Conflict) {
 		root.render.Warn("Kept your edits: " + cf.Path)
 		root.render.Note("  incoming version staged at " + cf.NewFile)
 	}
-	root.render.Note("Diff each pair, delete the .akalule-new files when done — or rerun with --force/--adopt-all.")
+	root.render.Note("Diff each pair, delete the .domus-new files when done — or rerun with --force/--adopt-all.")
 }
 
 // vcsAdvisory reports whether the version-control gate is active (user
@@ -226,5 +226,5 @@ func (c *RootCommand) warnStaleScaffold(paths project.Paths) {
 	if st.AssetsVersion == "" || st.AssetsVersion == c.version.Version || c.version.Version == "" {
 		return
 	}
-	c.render.Warn("Scaffold last synced by " + st.AssetsVersion + ", this CLI is " + c.version.Version + " — run 'akalule upgrade'.")
+	c.render.Warn("Scaffold last synced by " + st.AssetsVersion + ", this CLI is " + c.version.Version + " — run 'domus upgrade'.")
 }

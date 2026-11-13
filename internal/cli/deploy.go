@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"github.com/dazedword/akalule-cloud/internal/deploy"
+	"github.com/dazedword/domus/internal/deploy"
 	"github.com/spf13/cobra"
 )
 
 func newDeployCommand(root *RootCommand) *cobra.Command {
-	cmd := groupCmd("deploy", "Deploy and manage Akalule Cloud environments")
+	cmd := groupCmd("deploy", "Deploy and manage Domus environments")
 
 	var upForce bool
 	up := &cobra.Command{
@@ -194,7 +194,7 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 		Use:   "setup",
 		Short: "Scaffold a new environment (directories, age keys, templates)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Explicit means the -e/--env flag OR AKALULE_ENV — the same
+			// Explicit means the -e/--env flag OR DOMUS_ENV — the same
 			// contract envName applies everywhere else, so an operator who
 			// pins the env var is not failed for "not typing it".
 			if !root.envExplicit() {
@@ -214,13 +214,13 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 			root.render.Success("Environment setup complete!")
 			root.render.Blank()
 			root.render.Note("Next steps:")
-			root.render.Note("  1. Edit secrets: akalule secrets edit -e " + res.EnvName)
+			root.render.Note("  1. Edit secrets: domus secrets edit -e " + res.EnvName)
 			root.render.Note("     - Fill in SMTP_PASSWORD, DESEC_TOKEN, B2 credentials")
 			root.render.Note("     - AUTHELIA_OIDC_KEY has been generated as an RSA key")
 			root.render.Note("  2. Edit env config: " + res.EnvFile)
-			root.render.Note("  3. Deploy: akalule deploy up -e " + res.EnvName)
+			root.render.Note("  3. Deploy: domus deploy up -e " + res.EnvName)
 			root.render.Note("Tip: setting up on a fresh machine? Create your own")
-			root.render.Note("project.yaml first with 'akalule init', then 'akalule env generate --all'.")
+			root.render.Note("project.yaml first with 'domus init', then 'domus env generate --all'.")
 			return nil
 		},
 	}

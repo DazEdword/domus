@@ -7,9 +7,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/state"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -146,7 +146,7 @@ func TestGenerateWritesAllEntries(t *testing.T) {
 
 	got, err := os.ReadFile(filepath.Join(paths.ProjectRoot, "deploy/out/dev.txt"))
 	require.NoError(t, err)
-	assert.Equal(t, "# GENERATED from project.yaml by `akalule env generate` — do not edit.\n"+
+	assert.Equal(t, "# GENERATED from project.yaml by `domus env generate` — do not edit.\n"+
 		"env=dev\ndomain=dev.test\ndebug=true\n", string(got))
 
 	got, err = os.ReadFile(filepath.Join(paths.ProjectRoot, "deploy/out/dev.json"))
@@ -220,7 +220,7 @@ func TestCheckDetectsDriftAndMissing(t *testing.T) {
 	edited, err := os.ReadFile(drifted)
 	require.NoError(t, err)
 	assert.Equal(t, "hand edited\n", string(edited), "conflicted files must keep the local content")
-	staged, err := os.ReadFile(drifted + ".akalule-new")
+	staged, err := os.ReadFile(drifted + ".domus-new")
 	require.NoError(t, err)
 	assert.Contains(t, string(staged), "env=dev")
 
@@ -309,14 +309,10 @@ environments:
 	assert.True(t, os.IsNotExist(statErr), "nothing must be written outside the project root")
 }
 
-// TestRepoTemplatesUpToDate is the drift guard: the committed deploy/env files
-// must match what project.yaml + templates/ render, byte for byte.
-func TestRepoTemplatesUpToDate(t *testing.T) {
-	svc := NewService(project.At("../.."), &console.Recorder{})
-	drift, err := svc.Check(nil)
-	require.NoError(t, err)
-	require.Empty(t, drift)
-}
+// The committed-tree drift guard (formerly TestRepoTemplatesUpToDate) moved
+// with the instance split: the tooling-side equivalent is the sample
+// round-trip in internal/cli (TestEnvGenerateSampleRoundTrip), and real
+// projects self-check with `domus env generate --check --all`.
 
 // TestAutheliaConfigPerEnvironment locks the authelia template's per-env
 // shapes and the envRef escape (Authelia's `{{ env ... }}` filters must pass

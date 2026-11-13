@@ -5,7 +5,7 @@
 // drift. Every file the plan covers is applied through the scaffold sync
 // protocol (see apply): content we wrote before is refreshed, content the
 // user edited is never clobbered silently, and each run records a baseline
-// in .akalule/state.json so the next run can tell the two apart.
+// in .domus/state.json so the next run can tell the two apart.
 package render
 
 import (
@@ -20,21 +20,21 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/dazedword/akalule-cloud/internal/assets"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/state"
+	"github.com/dazedword/domus/internal/assets"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/state"
 	"gopkg.in/yaml.v3"
 )
 
 // GeneratedMarker is prepended as a comment to every generated file that
 // supports comments (manifest `header` field).
-const GeneratedMarker = "GENERATED from project.yaml by `akalule env generate` — do not edit."
+const GeneratedMarker = "GENERATED from project.yaml by `domus env generate` — do not edit."
 
 // ConflictSuffix tags the staged copy of a conflicted managed file:
-// deploy/x/y.yml → deploy/x/y.yml.akalule-new.
-const ConflictSuffix = ".akalule-new"
+// deploy/x/y.yml → deploy/x/y.yml.domus-new.
+const ConflictSuffix = ".domus-new"
 
 // entry is one payload-to-output mapping in templates/manifest.yaml. A
 // entry renders (template), copies verbatim (copy), or only prepares the
@@ -129,7 +129,7 @@ type ApplyResult struct {
 	Unmanaged []string // retired files kept because the user edited them
 }
 
-// Service renders templates into deploy files for an Akalule project. It
+// Service renders templates into deploy files for a Domus project. It
 // emits progress through console.Progress and returns typed results, so it
 // carries no dependency on any presentation layer.
 type Service struct {
@@ -243,7 +243,7 @@ type itemData struct {
 func (s *Service) renderEnv(proj *config.Project, m *manifest, envName string) ([]planned, error) {
 	cfg, ok := proj.Environments[envName]
 	if !ok {
-		return nil, fmt.Errorf("invalid environment: %s (run 'akalule env list' to see options)", envName)
+		return nil, fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", envName)
 	}
 	data := Data{
 		Env:         envName,
@@ -601,14 +601,14 @@ func hasGeneratedMarker(content []byte) bool {
 }
 
 // apply runs the sync protocol over a planned tree and refreshes the
-// .akalule/state.json baseline:
+// .domus/state.json baseline:
 //
 //   - missing on disk            → write
 //   - matches the plan           → unchanged (exec bits repaired if needed)
 //   - stale but untouched (disk equals our recorded baseline, or the file
 //     carries the GENERATED marker with no baseline yet) → refresh
 //   - hand-edited by the user    → keep the edit, stage the new content at
-//     <path>.akalule-new, and report a conflict; opts.Force overwrites,
+//     <path>.domus-new, and report a conflict; opts.Force overwrites,
 //     opts.Adopt hands the file to the operator (state.optedOut) instead
 //
 // full additionally retires recorded files the plan no longer contains:
@@ -833,7 +833,7 @@ func (s *Service) Check(envNames []string) ([]DriftEntry, error) {
 	}
 
 	if len(drifted) > 0 {
-		return drifted, fmt.Errorf("%d generated file(s) differ from project.yaml/payload (run 'akalule env generate')", len(drifted))
+		return drifted, fmt.Errorf("%d generated file(s) differ from project.yaml/payload (run 'domus env generate')", len(drifted))
 	}
 	return nil, nil
 }

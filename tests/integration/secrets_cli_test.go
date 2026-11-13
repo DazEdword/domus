@@ -23,23 +23,23 @@ var (
 	cliErr    error
 )
 
-// cliBinary builds the akalule CLI once for the package into a temp dir that is
+// cliBinary builds the domus CLI once for the package into a temp dir that is
 // removed in TestMain. Building the real binary (rather than calling into the
 // packages) makes these true end-to-end tests of the commands users run.
 func cliBinary(t *testing.T) string {
 	t.Helper()
 	cliOnce.Do(func() {
-		cliBinDir, cliErr = os.MkdirTemp("", "akalule-cli-e2e-")
+		cliBinDir, cliErr = os.MkdirTemp("", "domus-cli-e2e-")
 		if cliErr != nil {
 			return
 		}
-		cliBin = filepath.Join(cliBinDir, "akalule")
+		cliBin = filepath.Join(cliBinDir, "domus")
 		cmd := exec.Command("go", "build", "-o", cliBin,
-			"github.com/dazedword/akalule-cloud/cmd/akalule")
+			"github.com/dazedword/domus/cmd/domus")
 		var b bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &b, &b
 		if err := cmd.Run(); err != nil {
-			cliErr = fmt.Errorf("build akalule for e2e failed: %w\n%s", err, b.String())
+			cliErr = fmt.Errorf("build domus for e2e failed: %w\n%s", err, b.String())
 		}
 	})
 	require.NoError(t, cliErr)

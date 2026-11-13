@@ -1,9 +1,9 @@
 {
-  "name": "akalule-cloud-e2e",
+  "name": "domus-e2e",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Playwright integration tests for Akalule Cloud services",
+  "description": "Playwright integration tests for Domus services",
   "scripts": {
     "postinstall": "node -e \"require('fs').rmSync('node_modules/flatted/golang',{recursive:true,force:true})\"",
     "test": "playwright test",

@@ -12,7 +12,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
-	"github.com/dazedword/akalule-cloud/internal/console"
+	"github.com/dazedword/domus/internal/console"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
 )
@@ -94,7 +94,7 @@ func New(cfg *viper.Viper, out io.Writer, in io.Reader) Renderer {
 
 // IsInteractive reports whether BOTH streams are attached to a terminal.
 // It gates interactive-only UIs: the init wizard (huh forms) needs a real
-// input file for raw keypresses, so without one `akalule init` refuses to
+// input file for raw keypresses, so without one `domus init` refuses to
 // run and points at hand-editing project.yaml instead.
 func IsInteractive(in io.Reader, out io.Writer) bool {
 	inf, ok := in.(*os.File)

@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // fakeLoader is the ConfigLoader double: canned responses in call order
@@ -38,7 +38,7 @@ func (f *fakeLoader) Load(path string) (*config.Project, error) {
 // built-in defaults (see DefaultBase).
 func repoSample(t *testing.T) project.Paths {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "project.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "project.sample.yaml"))
 	require.NoError(t, err)
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), data, 0o644))
@@ -46,14 +46,14 @@ func repoSample(t *testing.T) project.Paths {
 }
 
 // TestDefaultBaseMatchesShippedSample is the drift guard: DefaultBase is the
-// compiled-in copy of the sample's shared block, so `akalule init` renders
+// compiled-in copy of the sample's shared block, so `domus init` renders
 // identically inside a checkout and in an empty directory. Upgrading an
 // image tag means editing BOTH the sample and DefaultBase — this test fails
 // the moment one moves without the other. Branding and app_timezone are
 // deliberately excluded: they are personalization the wizard asks for, not
 // repo-owned pins.
 func TestDefaultBaseMatchesShippedSample(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "project.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "project.sample.yaml"))
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), project.MarkerRelPath)
 	require.NoError(t, os.WriteFile(path, data, 0o600))

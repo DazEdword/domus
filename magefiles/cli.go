@@ -12,14 +12,14 @@ import (
 
 type CLI mg.Namespace
 
-// Build compiles the akalule CLI binary to ./akalule in the project root.
+// Build compiles the domus CLI binary to ./domus in the project root.
 // Usage: mage cli:build
 func (CLI) Build() error {
 	paths := GetPaths("")
-	out := filepath.Join(paths.ProjectRoot, "akalule")
+	out := filepath.Join(paths.ProjectRoot, "domus")
 
-	println(headerStyle.Render("▸ Building akalule CLI..."))
-	if err := sh.Run("go", "build", "-o", out, "./cmd/akalule"); err != nil {
+	println(headerStyle.Render("▸ Building domus CLI..."))
+	if err := sh.Run("go", "build", "-o", out, "./cmd/domus"); err != nil {
 		return fmt.Errorf("cli build failed: %w", err)
 	}
 

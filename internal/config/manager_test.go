@@ -146,7 +146,7 @@ func TestGetConfigOmitEmptyFields(t *testing.T) {
 func TestLoadSharedAndEnvBlocks(t *testing.T) {
 	path := writeTestConfig(t, `shared:
   branding:
-    project_name: Akalule Drive
+    project_name: Domus Drive
     project_slug: testproject
   images:
     seafile: seafileltd/seafile-mc:13.0.21
@@ -404,8 +404,8 @@ func TestSharedEdgeNetworkName(t *testing.T) {
 }
 
 func TestLoadRepoProjectYAML(t *testing.T) {
-	// The real project.yaml at the repo root must always parse.
-	proj, err := (&Manager{}).Load(filepath.Join("..", "..", "project.yaml"))
+	// The shipped sample project.yaml must always parse.
+	proj, err := (&Manager{}).Load(filepath.Join("..", "..", "project.sample.yaml"))
 	require.NoError(t, err)
 
 	// House standard: infra/DB containers are UTC; only user-facing apps

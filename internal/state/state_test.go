@@ -26,7 +26,7 @@ func TestLoadMalformedSurfaces(t *testing.T) {
 }
 
 func TestSaveLoadRoundTripAndAtomicity(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".akalule", "state.json")
+	path := filepath.Join(t.TempDir(), ".domus", "state.json")
 	st := &State{
 		AssetsVersion: "v1.0.0",
 		Managed:       map[string]string{"deploy/x.yml": Hash([]byte("hi"))},

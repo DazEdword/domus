@@ -90,7 +90,7 @@ entries:
   # Static, tool-owned deploy files, copied verbatim from the embedded
   # payload (internal/assets/static/). `copy` paths live under static/,
   # which mirrors the deploy/ layout, so output defaults to the same path.
-  # These are managed: `akalule upgrade` refreshes them with the binary, and
+  # These are managed: `domus upgrade` refreshes them with the binary, and
   # hand edits surface as conflicts instead of silent overwrites. `mode`
   # carries the on-disk permission bits (embed storage is read-only); it is
   # only needed where a mounted script must keep its exec bit.

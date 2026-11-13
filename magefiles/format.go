@@ -27,13 +27,13 @@ func (Format) Run() error {
 	e2eDir := filepath.Join(paths.ProjectRoot, "tests", "e2e")
 
 	println(headerStyle.Render("▸ Formatting Ansible files..."))
-	ansibleDir := filepath.Join(paths.DeployDir, "provision", "vps", "ansible")
+	ansibleDir := filepath.Join(staticDeployDir(), "provision", "vps", "ansible")
 	cmd := exec.Command("ansible-lint", "--fix", ansibleDir)
 	cmd.Stderr = io.Discard
 	cmd.Run() //nolint:errcheck // ansible-lint may exit non-zero for unfixable issues
 
 	println(headerStyle.Render("▸ Formatting YAML and Markdown files..."))
-	yamlDirs := []string{paths.DockerDir, paths.ConfigDir}
+	yamlDirs := []string{staticDeployDir(), filepath.Join(repoRoot(), "project.sample.yaml")}
 	for _, dir := range yamlDirs {
 		if err := sh.Run("npx", "prettier", "--write", dir); err != nil {
 			return fmt.Errorf("prettier formatting failed for %s: %w", dir, err)

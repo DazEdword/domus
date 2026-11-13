@@ -6,36 +6,36 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/forms"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/spf13/cobra"
 )
 
 // configGroupLong explains how the user config works; the field reference
 // appended to the group and init help below is generated from the Config
 // struct, so this help can never drift from the schema the CLI reads.
-const configGroupLong = `Manage the akalule CLI user configuration file
-($XDG_CONFIG_HOME/akalule/config.yaml, overridable per-invocation with
---config). It is optional: every key has a flag and an AKALULE_* environment
+const configGroupLong = `Manage the domus CLI user configuration file
+($XDG_CONFIG_HOME/domus/config.yaml, overridable per-invocation with
+--config). It is optional: every key has a flag and an DOMUS_* environment
 variable, and precedence is flag > environment variable > file > built-in
 default. init creates it with documented defaults, set edits it — the whole
-file through a wizard shaped like 'akalule init', or one key with
+file through a wizard shaped like 'domus init', or one key with
 'set <key> <value>' —, edit opens it in $VISUAL/$EDITOR and validates what
-you saved, remove deletes it (a fresh 'init' brings it back). 'akalule init'
+you saved, remove deletes it (a fresh 'init' brings it back). 'domus init'
 maintains it too; unknown keys are rejected by edit, and a file that fails
 to parse breaks every command loudly rather than silently falling back to
 defaults.`
 
 func newConfigCommand(root *RootCommand) *cobra.Command {
-	cmd := groupCmd("config", "Manage the akalule CLI user configuration file")
+	cmd := groupCmd("config", "Manage the domus CLI user configuration file")
 	cmd.Long = configGroupLong + "\n\n" + config.HelpText()
 
 	var initOverwrite bool
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the user config file with documented defaults",
-		Long: "Writes $XDG_CONFIG_HOME/akalule/config.yaml with every supported\n" +
+		Long: "Writes $XDG_CONFIG_HOME/domus/config.yaml with every supported\n" +
 			"key, its default, and a comment explaining it — the file documents\n" +
 			"itself. An existing file is never overwritten (exit stays clean);\n" +
 			"use --force to trade your current settings for a fresh documented\n" +
@@ -63,9 +63,9 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 			"written; without a terminal the command prints the non-interactive\n" +
 			"paths instead of half-running the wizard.\n\n" +
 			"With 'key value', edits just that one key and rewrites the file:\n" +
-			"  akalule config set theme dark\n" +
-			"  akalule config set plain true\n" +
-			"Per-project environment memory is not a config key — 'akalule env\n" +
+			"  domus config set theme dark\n" +
+			"  domus config set plain true\n" +
+			"Per-project environment memory is not a config key — 'domus env\n" +
 			"activate' maintains workspaces.yaml beside the file.\n\n" +
 			config.HelpText(),
 		Args: cobra.RangeArgs(0, 2),
@@ -110,7 +110,7 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 		Use:   "remove",
 		Short: "Delete the user config file (asks first)",
 		Long: "Deletes the user config file. The CLI keeps working without it:\n" +
-			"flags, AKALULE_* environment variables and built-in defaults drive\n" +
+			"flags, DOMUS_* environment variables and built-in defaults drive\n" +
 			"everything again. Workspaces remembered in workspaces.yaml beside\n" +
 			"the file are not touched. Removal asks for confirmation unless\n" +
 			"--force (-y) is given.",
@@ -142,7 +142,7 @@ func runConfigInit(root *RootCommand, path string, force bool) error {
 		return err
 	}
 	root.render.Success("Wrote " + path)
-	root.render.Note("Every key is commented in the file; 'akalule config edit' opens it.")
+	root.render.Note("Every key is commented in the file; 'domus config edit' opens it.")
 	return nil
 }
 
@@ -169,8 +169,8 @@ func runConfigSetWizard(cmd *cobra.Command, root *RootCommand, path string) erro
 		root.render.Warn("config set needs an interactive terminal — nothing was written.")
 		root.render.Note("Without one, set a single key:")
 		root.render.Blank()
-		root.render.Note("  akalule config set <key> <value>   # e.g. 'config set theme dark'")
-		root.render.Note("  akalule config edit                # or edit the whole file")
+		root.render.Note("  domus config set <key> <value>   # e.g. 'config set theme dark'")
+		root.render.Note("  domus config edit                # or edit the whole file")
 		return nil
 	}
 
@@ -213,7 +213,7 @@ func runConfigEdit(cmd *cobra.Command, root *RootCommand, path string) error {
 
 	if err := root.userCfg.Validate(path); err != nil {
 		root.render.Warn("Saved config does not validate: " + err.Error())
-		root.render.Note("Run 'akalule config edit' again to fix it, or 'akalule config remove' to start over.")
+		root.render.Note("Run 'domus config edit' again to fix it, or 'domus config remove' to start over.")
 		return fmt.Errorf("config file %s is invalid: %w", path, err)
 	}
 	root.render.Success("Saved " + path)
@@ -240,7 +240,7 @@ func runConfigRemove(root *RootCommand, path string, force bool) error {
 		return err
 	}
 	root.render.Success("Removed " + path)
-	root.render.Note("Settings fall back to flags, AKALULE_* variables and defaults; 'akalule config init' recreates the file.")
+	root.render.Note("Settings fall back to flags, DOMUS_* variables and defaults; 'domus config init' recreates the file.")
 	return nil
 }
 

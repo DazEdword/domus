@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/render"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/render"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 func newEnvCommand(root *RootCommand) *cobra.Command {
-	cmd := groupCmd("env", "Manage akalule target environments")
+	cmd := groupCmd("env", "Manage domus target environments")
 
 	allConfigs := func() (*config.Project, error) {
 		paths, err := root.requireProject()
@@ -71,7 +71,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 			}
 			cfg, ok := cfgs.Environments[name]
 			if !ok {
-				return fmt.Errorf("invalid environment: %s (run 'akalule env list' to see options)", name)
+				return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
 			}
 
 			display := cfg.DisplayName
@@ -137,7 +137,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 			if _, ok := cfgs.Environments[name]; !ok {
-				return fmt.Errorf("invalid environment: %s (run 'akalule env list' to see options)", name)
+				return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
 			}
 
 			target, err := root.setActiveEnv(paths.ProjectRoot, name)
@@ -148,7 +148,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 			root.render.Success("Active environment set to: " + name)
 			root.render.Note("  Stored in: " + target)
 			root.render.Note("  For project: " + paths.ProjectRoot)
-			root.render.Note("  Override per-command with -e/--env or AKALULE_ENV")
+			root.render.Note("  Override per-command with -e/--env or DOMUS_ENV")
 			return nil
 		},
 	}

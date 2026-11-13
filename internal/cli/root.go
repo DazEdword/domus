@@ -9,10 +9,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/deploy"
-	"github.com/dazedword/akalule-cloud/internal/project"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -28,7 +28,7 @@ type VersionInfo struct {
 	Date    string
 }
 
-// RootCommand owns the root akalule command, its Viper config, the CLI user
+// RootCommand owns the root domus command, its Viper config, the CLI user
 // config store, and the active renderer (styled or plain).
 type RootCommand struct {
 	cfg     *viper.Viper
@@ -80,12 +80,12 @@ func ExecuteWithArgs(ctx context.Context, args []string, in io.Reader, out io.Wr
 	return cmd.ExecuteContext(ctx)
 }
 
-// NewViper creates a Viper instance configured with the AKALULE_ env prefix.
+// NewViper creates a Viper instance configured with the DOMUS_ env prefix.
 // The replacer covers both separator styles — "-" for today's flat keys,
 // "." for any nested key — so AutomaticEnv never looks for a literal dot.
 func NewViper() *viper.Viper {
 	v := viper.New()
-	v.SetEnvPrefix("AKALULE")
+	v.SetEnvPrefix("DOMUS")
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "_"))
 	return v
@@ -96,9 +96,9 @@ func (c *RootCommand) Command() *cobra.Command {
 	var configFile string
 
 	rootCmd := &cobra.Command{
-		Use:           "akalule",
-		Short:         "Operational CLI for Akalule Cloud",
-		Long:          "Akalule Cloud operations: deploy, backup, restore, secrets, provisioning.\nStyled output by default; use --plain (or pipe output) for ANSI-free text.",
+		Use:           "domus",
+		Short:         "Operational CLI for Domus",
+		Long:          "Domus operations: deploy, backup, restore, secrets, provisioning.\nStyled output by default; use --plain (or pipe output) for ANSI-free text.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       c.version.Version,
@@ -118,10 +118,10 @@ func (c *RootCommand) Command() *cobra.Command {
 	}
 
 	pf := rootCmd.PersistentFlags()
-	pf.StringVar(&configFile, "config", "", "user config file path (default $XDG_CONFIG_HOME/akalule/config.yaml; see 'akalule config init')")
-	pf.String("dir", "", "akalule project root (default: search upward from the current directory)")
+	pf.StringVar(&configFile, "config", "", "user config file path (default $XDG_CONFIG_HOME/domus/config.yaml; see 'domus config init')")
+	pf.String("dir", "", "domus project root (default: search upward from the current directory)")
 	pf.StringP("env", "e", "dev", "target environment")
-	pf.Bool("plain", false, "plain ANSI-free output (also: AKALULE_PLAIN=1, NO_COLOR, non-TTY stdout)")
+	pf.Bool("plain", false, "plain ANSI-free output (also: DOMUS_PLAIN=1, NO_COLOR, non-TTY stdout)")
 	pf.String("theme", config.DefaultTheme, "color theme for styled output: light|dark|auto")
 	pf.Bool("local", false, "force local execution even for environments with a remote host")
 
@@ -255,7 +255,7 @@ func configIsAbsent(err error) bool {
 }
 
 // envName returns the resolved target environment. Precedence: an explicit
-// --env flag or AKALULE_ENV, then the workspace file's remembered
+// --env flag or DOMUS_ENV, then the workspace file's remembered
 // environment for the current project, then the global env key in the user
 // config file (legacy form, still honored), then the --env default (dev).
 func (c *RootCommand) envName() string {
@@ -268,10 +268,10 @@ func (c *RootCommand) envName() string {
 	return c.cfg.GetString("env")
 }
 
-// envExplicit reports whether --env or AKALULE_ENV was set for this
+// envExplicit reports whether --env or DOMUS_ENV was set for this
 // invocation: either one outranks every stored activation.
 func (c *RootCommand) envExplicit() bool {
-	return (c.pflags != nil && c.pflags.Changed("env")) || os.Getenv("AKALULE_ENV") != ""
+	return (c.pflags != nil && c.pflags.Changed("env")) || os.Getenv("DOMUS_ENV") != ""
 }
 
 // projectScopedEnv returns the environment remembered for the current
@@ -290,7 +290,7 @@ func (c *RootCommand) projectScopedEnv() string {
 	return c.userCfg.WorkspaceEnv(wsPath, paths.ProjectRoot)
 }
 
-// projectPaths resolves the akalule project root: --dir flag, AKALULE_DIR,
+// projectPaths resolves the domus project root: --dir flag, DOMUS_DIR,
 // then an upward search from the current directory.
 func (c *RootCommand) projectPaths() (project.Paths, error) {
 	if d := c.cfg.GetString("dir"); d != "" {

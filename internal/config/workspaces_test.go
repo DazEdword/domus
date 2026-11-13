@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/file"
+	"github.com/dazedword/domus/internal/file"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +32,7 @@ func TestWorkspacePathPairsWithTheUsedConfigFile(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", dir)
 		p, err := WorkspacePath("")
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(dir, "akalule", "workspaces.yaml"), p)
+		assert.Equal(t, filepath.Join(dir, "domus", "workspaces.yaml"), p)
 	})
 }
 
@@ -47,7 +47,7 @@ func TestSetWorkspaceEnvCreatesAndUpserts(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	content := string(data)
-	assert.Contains(t, content, "# Akalule workspaces")
+	assert.Contains(t, content, "# Domus workspaces")
 	assert.Equal(t, 2, strings.Count(content, "env:"),
 		"re-activating a checkout replaces its entry, never appends")
 	assert.NotContains(t, content, "prod", "the stale environment is gone")

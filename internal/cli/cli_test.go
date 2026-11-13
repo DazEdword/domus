@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/backup"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/state"
-	"github.com/dazedword/akalule-cloud/internal/ui"
+	"github.com/dazedword/domus/internal/backup"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/state"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +36,7 @@ func run(t *testing.T, in string, args ...string) (string, error) {
 func TestVersionCommand(t *testing.T) {
 	out, err := run(t, "", "version")
 	require.NoError(t, err)
-	assert.Contains(t, out, "akalule test")
+	assert.Contains(t, out, "domus test")
 	assert.Contains(t, out, "commit:")
 }
 
@@ -58,7 +58,7 @@ func TestProjectDiscoveryError(t *testing.T) {
 
 	_, err := run(t, "", "deploy", "ps")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no akalule project found")
+	assert.Contains(t, err.Error(), "no domus project found")
 }
 
 func TestDeploySetupRequiresExplicitEnv(t *testing.T) {
@@ -69,13 +69,13 @@ func TestDeploySetupRequiresExplicitEnv(t *testing.T) {
 	assert.Contains(t, err.Error(), "--env is required")
 }
 
-// TestDeploySetupAcceptsAKALULEEnv pins the gate to the same explicit-env
+// TestDeploySetupAcceptsDOMUSEnv pins the gate to the same explicit-env
 // contract every other command uses (root.envExplicit): the variable counts.
 // The scaffolder itself may still fail on missing age binaries or templates —
-// it must never fail with "required" once AKALULE_ENV names the env.
-func TestDeploySetupAcceptsAKALULEEnv(t *testing.T) {
+// it must never fail with "required" once DOMUS_ENV names the env.
+func TestDeploySetupAcceptsDOMUSEnv(t *testing.T) {
 	root := fakeProject(t)
-	t.Setenv("AKALULE_ENV", "dev")
+	t.Setenv("DOMUS_ENV", "dev")
 
 	_, err := run(t, "", "deploy", "setup", "--dir", root)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestDeploySetupAcceptsAKALULEEnv(t *testing.T) {
 func TestBrokenDefaultUserConfigFailsCommands(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	cfgDir := filepath.Join(dir, "akalule")
+	cfgDir := filepath.Join(dir, "domus")
 	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"),
 		[]byte("env: [unclosed\nbroken: {\n"), 0o600))
@@ -120,9 +120,9 @@ func TestEnvFlagDrivesConfigLookup(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to load env file")
 }
 
-func TestAKALULEEnvVarBinding(t *testing.T) {
+func TestDOMUSEnvVarBinding(t *testing.T) {
 	root := fakeProject(t)
-	t.Setenv("AKALULE_ENV", "fromenv")
+	t.Setenv("DOMUS_ENV", "fromenv")
 
 	_, err := run(t, "", "deploy", "ps", "--dir", root)
 	require.Error(t, err)
@@ -148,7 +148,7 @@ func TestProvisionUnknownTargetFails(t *testing.T) {
 
 	_, err := run(t, "", "provision", "laptop", "--dir", root)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unknown command "laptop" for "akalule provision"`)
+	assert.Contains(t, err.Error(), `unknown command "laptop" for "domus provision"`)
 }
 
 func TestSecretsMissingFilesReported(t *testing.T) {
@@ -169,7 +169,7 @@ func TestStyledHelpRendersSections(t *testing.T) {
 	writeHelp(ui.NewStyled(&out, nil), cmd)
 
 	got := out.String()
-	assert.Contains(t, got, "Akalule Cloud operations")
+	assert.Contains(t, got, "Domus operations")
 	assert.Contains(t, got, "Usage:")
 	assert.Contains(t, got, "Available Commands:")
 	assert.Contains(t, got, "Flags:")
@@ -184,8 +184,8 @@ func TestPlainHelpMatchesCobraDefault(t *testing.T) {
 
 	got := out.String()
 	assert.NotContains(t, got, "\x1b[")
-	assert.Contains(t, got, "Akalule Cloud operations")
-	assert.Contains(t, got, "akalule [command]")
+	assert.Contains(t, got, "Domus operations")
+	assert.Contains(t, got, "domus [command]")
 	assert.Contains(t, got, "deploy")
 }
 
@@ -330,7 +330,7 @@ func TestEnvFlagAndVarOutrankWorkspaceEnv(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), ".env.dev")
 
-	t.Setenv("AKALULE_ENV", "dev")
+	t.Setenv("DOMUS_ENV", "dev")
 	_, err = run(t, "", "deploy", "ps", "--dir", root, "--config", cfgFile)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), ".env.dev")
@@ -414,10 +414,22 @@ func TestEnvGenerateCheckReportsDrift(t *testing.T) {
 	assert.Contains(t, out, "drift: deploy/env/.env.dev")
 }
 
-func TestEnvGenerateCheckAllOnRepo(t *testing.T) {
-	// The committed deploy/ tree must match project.yaml + embedded payload
-	// (rendered entries and copied static files alike).
-	out, err := run(t, "", "env", "generate", "--check", "--all", "--dir", filepath.Join("..", ".."))
+func TestEnvGenerateSampleRoundTrip(t *testing.T) {
+	// The shipped sample project must generate a complete instance tree and
+	// then report itself drift-free — the tooling-side counterpart of the
+	// instance check (`domus env generate --check --all` in a real project).
+	repo, err := filepath.Abs("../..")
+	require.NoError(t, err)
+	sample, err := os.ReadFile(filepath.Join(repo, "project.sample.yaml"))
+	require.NoError(t, err)
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), sample, 0o600))
+
+	_, err = run(t, "", "env", "generate", "--all", "--dir", root)
+	require.NoError(t, err)
+
+	out, err := run(t, "", "env", "generate", "--check", "--all", "--dir", root)
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "All generated files are up to date")
 }
@@ -459,9 +471,9 @@ func TestRestoreVerifyRejectsEnvFlag(t *testing.T) {
 	assert.Contains(t, err.Error(), "disabled for 'restore verify'")
 }
 
-func TestRestoreVerifyRejectsAKALULEEnv(t *testing.T) {
+func TestRestoreVerifyRejectsDOMUSEnv(t *testing.T) {
 	root := fakeProject(t)
-	t.Setenv("AKALULE_ENV", "homelab")
+	t.Setenv("DOMUS_ENV", "homelab")
 
 	_, err := run(t, "", "restore", "verify", "--from", "homelab", "--dir", root)
 	require.Error(t, err)
@@ -498,7 +510,7 @@ func TestUpgradeSyncsAndStampsState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Upgrade complete")
 
-	st, err := state.Load(filepath.Join(root, ".akalule", "state.json"))
+	st, err := state.Load(filepath.Join(root, ".domus", "state.json"))
 	require.NoError(t, err)
 	assert.Equal(t, "test", st.AssetsVersion, "upgrade stamps the running binary's version")
 	assert.Contains(t, st.Managed, "deploy/configs/otel/loki-config.yml")
@@ -523,7 +535,7 @@ func TestUpgradeKeepsHandEditsAsConflicts(t *testing.T) {
 	got, err := os.ReadFile(edited)
 	require.NoError(t, err)
 	assert.Equal(t, "# my tuned settings\n", string(got), "upgrade must not clobber the edit")
-	staged, err := os.ReadFile(edited + ".akalule-new")
+	staged, err := os.ReadFile(edited + ".domus-new")
 	require.NoError(t, err)
 	assert.Contains(t, string(staged), "GENERATED")
 }
@@ -548,7 +560,7 @@ func TestUpgradeAdoptThenCheckIsClean(t *testing.T) {
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "All managed files are up to date")
 
-	st, err := state.Load(filepath.Join(root, ".akalule", "state.json"))
+	st, err := state.Load(filepath.Join(root, ".domus", "state.json"))
 	require.NoError(t, err)
 	assert.True(t, st.IsOptedOut("deploy/env/.env.dev"))
 }
@@ -558,10 +570,10 @@ func TestUpgradeCheckReportsStaleness(t *testing.T) {
 	_, err := run(t, "", "env", "generate", "--all", "--dir", root)
 	require.NoError(t, err)
 	// Simulate a project synced by an older release.
-	st, err := state.Load(filepath.Join(root, ".akalule", "state.json"))
+	st, err := state.Load(filepath.Join(root, ".domus", "state.json"))
 	require.NoError(t, err)
 	st.AssetsVersion = "v0.0.1"
-	require.NoError(t, st.Save(filepath.Join(root, ".akalule", "state.json")))
+	require.NoError(t, st.Save(filepath.Join(root, ".domus", "state.json")))
 
 	out, err := run(t, "", "upgrade", "--check", "--dir", root)
 	require.NoError(t, err, out)

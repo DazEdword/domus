@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
+	"github.com/dazedword/domus/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,8 +88,8 @@ func TestConfigSetWizardNeedsTerminal(t *testing.T) {
 	out, err := run(t, "\n\n\n\ny\n", "config", "set")
 	require.NoError(t, err) // the instruction path is a soft exit, never an ERROR
 	assert.Contains(t, out, "interactive terminal")
-	assert.Contains(t, out, "akalule config set <key> <value>")
-	assert.Contains(t, out, "akalule config edit")
+	assert.Contains(t, out, "domus config set <key> <value>")
+	assert.Contains(t, out, "domus config edit")
 
 	assert.NoFileExists(t, path, "no-tty config set must write nothing")
 }

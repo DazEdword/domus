@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/file"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/project"
 )
 
 type Snapshot struct {
@@ -260,7 +260,7 @@ func (s *RestoreService) Restore(ctx context.Context, cfg RestoreConfig) (*confi
 	// Per-run temp dir: unique (concurrent or stale restores can't collide)
 	// and cleaned on EVERY path — failure included — so restored private
 	// data never lingers in a predictable location.
-	tmpDir, err := s.Files.MkdirTemp(s.TempRoot, "akalule-restore-*")
+	tmpDir, err := s.Files.MkdirTemp(s.TempRoot, "domus-restore-*")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp restore dir: %w", err)
 	}

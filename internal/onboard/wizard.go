@@ -9,9 +9,9 @@ import (
 
 	"charm.land/huh/v2"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/forms"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/forms"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // The wizard vocabulary — the abort sentinel, the presentation options,

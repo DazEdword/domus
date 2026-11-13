@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,7 +79,7 @@ func TestEncryptBootstrapsEncryptedFile(t *testing.T) {
 
 	// The plaintext template is written to a temp file that must be cleaned up.
 	tmpArg := fe.calls[0].Args[len(fe.calls[0].Args)-1]
-	assert.True(t, strings.HasPrefix(filepath.Base(tmpArg), "akalule-secrets-"), tmpArg)
+	assert.True(t, strings.HasPrefix(filepath.Base(tmpArg), "domus-secrets-"), tmpArg)
 	_, statErr := os.Stat(tmpArg)
 	assert.True(t, os.IsNotExist(statErr), "temp plaintext should be removed after encryption")
 }

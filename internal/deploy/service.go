@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dazedword/akalule-cloud/internal/command"
-	"github.com/dazedword/akalule-cloud/internal/compose"
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/console"
-	"github.com/dazedword/akalule-cloud/internal/env"
-	"github.com/dazedword/akalule-cloud/internal/project"
+	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // ComposeAPI abstracts the subset of compose.Manager used by the service.
@@ -117,13 +117,13 @@ func (s *Service) logger() *slog.Logger {
 
 // useRemote reports whether operations for this environment should run on the
 // remote host. The single override is PreferLocal, which the CLI sets from the
-// --local flag / AKALULE_LOCAL (Viper-managed).
+// --local flag / DOMUS_LOCAL (Viper-managed).
 func (s *Service) useRemote(cfg *config.Deployment) bool {
 	return UsesRemote(cfg, s.PreferLocal)
 }
 
 // UsesRemote reports whether operations targeting cfg should run on its
-// remote host. preferLocal (the CLI's --local flag / AKALULE_LOCAL) is the
+// remote host. preferLocal (the CLI's --local flag / DOMUS_LOCAL) is the
 // single override. Exposed as a pure domain predicate so callers that decide
 // operation labels never reimplement the policy.
 func UsesRemote(cfg *config.Deployment, preferLocal bool) bool {
@@ -276,7 +276,7 @@ func (s *Service) syncArgs() []string {
 		"--exclude=.git",
 		"--exclude=.venv",
 		"--exclude=.opencode",
-		"--exclude=.akalule",
+		"--exclude=.domus",
 		"--exclude=deploy/vps",
 		"--exclude=secrets",
 		"--exclude=.sops",

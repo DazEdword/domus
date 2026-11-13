@@ -25,7 +25,7 @@ func requireTools(t *testing.T, names ...string) {
 	}
 }
 
-// sandbox is a self-contained akalule project checkout living entirely under a
+// sandbox is a self-contained domus project checkout living entirely under a
 // temporary directory. Nothing in it is shared with, or derived from, the real
 // repository.
 type sandbox struct {

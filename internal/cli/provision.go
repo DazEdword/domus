@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/dazedword/akalule-cloud/internal/provision"
+	"github.com/dazedword/domus/internal/provision"
 	"github.com/spf13/cobra"
 )
 
@@ -35,7 +35,7 @@ func newProvisionCommand(root *RootCommand) *cobra.Command {
 					root.render.Header("▸ Bootstrap fresh " + plan.DisplayName)
 					root.render.Note("  " + plan.Hint)
 				} else {
-					root.render.Header("▸ Run Akalule Cloud playbook for " + plan.DisplayName)
+					root.render.Header("▸ Run Domus playbook for " + plan.DisplayName)
 				}
 
 				if !force {

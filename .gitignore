@@ -1,0 +1,42 @@
+# Local CLI build (mage cli:build)
+/domus
+
+# Release artifacts (goreleaser)
+dist/
+
+# Secrets and sensitive files (never belong in the tooling repo)
+.env
+.env.local
+.env.*.local
+
+# Coverage reports
+coverage.out
+
+# Node modules (e2e harness)
+node_modules/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.ruff_cache/
+
+# IDE and editor files
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Backup files
+*.bak
+*.backup

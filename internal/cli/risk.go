@@ -3,8 +3,8 @@ package cli
 import (
 	"fmt"
 
-	"github.com/dazedword/akalule-cloud/internal/config"
-	"github.com/dazedword/akalule-cloud/internal/env"
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
 	"github.com/spf13/cobra"
 )
 
