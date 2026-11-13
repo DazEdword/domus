@@ -194,10 +194,10 @@ type FireflyConfig struct {
 // their own auth). Presence of the entry is the enable switch; removing it is
 // the off switch. There is no per-service authentication knob on purpose.
 type ExternalService struct {
-	// Subdomain is the public hostname label (e.g. "recipes"), rendered as
+	// Subdomain is the public hostname label (e.g. "sample"), rendered as
 	// <subdomain>.<domain>. It must not collide with a managed service label.
 	Subdomain string `yaml:"subdomain"`
-	// Upstream is the raw Caddy reverse_proxy target, e.g. "kibi-nginx:5999"
+	// Upstream is the raw Caddy reverse_proxy target, e.g. "sample-nginx:5999"
 	// (a name resolvable on the shared edge network).
 	Upstream string `yaml:"upstream"`
 	// Description optionally documents the service in the generated Caddyfile

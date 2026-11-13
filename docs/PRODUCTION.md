@@ -84,10 +84,10 @@ Then deploy and re-run the bootstrap script.
 
 ### Accessing System Admin
 
-1. Log in to `https://drive.gottabegarabi.com` via Authelia
-2. Navigate to `https://drive.gottabegarabi.com/sys/`
+1. Log in to `https://drive.cloud.example.net` via Authelia
+2. Navigate to `https://drive.cloud.example.net/sys/`
 
-You must be a Seafile **staff user** to access `/sys/`. The local `admin@gottabegarabi.com` account has `is_staff=1` set in the database.
+You must be a Seafile **staff user** to access `/sys/`. The local `admin@example.net` account has `is_staff=1` set in the database.
 
 ### OAuth Users and `@auth.local`
 
@@ -113,7 +113,7 @@ If you lose admin access to Seafile:
 ```bash
 ssh fc-admin@<server> -p 77
 docker exec seafile-db mysql -u root -p$(cat /run/secrets/seafile_db_root_password) \
-  -e "UPDATE ccnet_db.EmailUser SET is_staff=1 WHERE Email='<your-email>@gottabegarabi.com';"
+  -e "UPDATE ccnet_db.EmailUser SET is_staff=1 WHERE Email='<your-email>@example.net';"
 ```
 
 ## Immich Admin
@@ -124,7 +124,7 @@ Immich does **not** use Authelia for admin privileges. The **first user to log i
 
 Since Immich is behind Authelia forward-auth, the workflow is:
 
-1. Navigate to `https://photos.gottabegarabi.com`
+1. Navigate to `https://photos.cloud.example.net`
 2. Authelia authenticates you (must be in `group:admin` or `group:family`)
 3. Immich creates the account from the OIDC claims
 4. The first account created is automatically the **admin**
@@ -154,11 +154,11 @@ domus deploy up -e prod
 Point these records to your server IP:
 
 ```
-auth.gottabegarabi.com
-calendar.gottabegarabi.com
-contacts.gottabegarabi.com
-photos.gottabegarabi.com
-drive.gottabegarabi.com
+auth.cloud.example.net
+calendar.cloud.example.net
+contacts.cloud.example.net
+photos.cloud.example.net
+drive.cloud.example.net
 ```
 
 ## Before First Deploy Checklist

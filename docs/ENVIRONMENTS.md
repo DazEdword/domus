@@ -79,7 +79,7 @@ HTTP-only is not viable because Authelia would refuse to start.
 | **Resource Limits**      | None          | Tiered by user count | Tiered by user count |
 | **Backups**              | Disabled      | Daily + local copy   | Daily (off-site)     |
 | **2FA Required**         | No            | No (one-factor LAN)  | Yes                  |
-| **Domain**               | dev.home      | cloud.akalule.com    | domain.com           |
+| **Domain**               | dev.home      | homelab.example.net    | domain.com           |
 | **SSL**                  | Self-signed   | deSEC DNS-01         | Let's Encrypt        |
 | **Database Performance** | Minimal       | Default              | Optimized            |
 | **Memory Usage**         | Low           | Default              | Optimized            |
@@ -112,7 +112,7 @@ If the `.dev.home` loopback to localhost is set up at the router level there are
 
 ```bash
 # Linux/macOS
-echo "127.0.0.1   auth.dev.home calendar.dev.home contacts.dev.home photos.dev.home drive.dev.home wiki.dev.home accounting.dev.home shopping.dev.home recipes.dev.home" | sudo tee -a /etc/hosts
+echo "127.0.0.1   auth.dev.home calendar.dev.home contacts.dev.home photos.dev.home drive.dev.home wiki.dev.home accounting.dev.home shopping.dev.home" | sudo tee -a /etc/hosts
 ```
 
 #### 2. Generate Secrets and Deploy
@@ -133,10 +133,11 @@ domus deploy up -e dev
 - Calendar: https://calendar.dev.home/
 - Drive: https://drive.dev.home/
 
-**Via Reverse Proxy (no Authelia — external Kibi stack):**
+**Via Reverse Proxy (no Authelia — self-managed external apps):**
 
-- Recipes: https://recipes.dev.home/ — needs `docker network create familycloud-edge` on this machine and the kibi
-  dev stack (app container, no nginx) attached to it; otherwise the edge returns `502` on this host only
+- Any `external_services` hostname (e.g. https://app.dev.home/) — needs `docker network create
+  familycloud-edge` on this machine and the app's own dev stack attached to it; otherwise the edge
+  returns `502` on that host only
 
 **Direct Access (no auth, for quick testing):**
 
@@ -218,15 +219,15 @@ domus deploy health -e homelab
 
 ### Access Services
 
-- Auth: https://auth.cloud.akalule.com/
-- Photos: https://photos.cloud.akalule.com/
-- Calendar: https://calendar.cloud.akalule.com/
-- Drive: https://drive.cloud.akalule.com/
-- Wiki: https://wiki.cloud.akalule.com/
-- Accounting: https://accounting.cloud.akalule.com/
-- Shopping: https://shopping.cloud.akalule.com/
-- Recipes: https://recipes.cloud.akalule.com/ — external Kibi stack (own repo/compose, joined via the
-  `familycloud-edge` network), no Authelia SSO by design; create `familycloud-edge` once on this host before deploy
+- Auth: https://auth.homelab.example.net/
+- Photos: https://photos.homelab.example.net/
+- Calendar: https://calendar.homelab.example.net/
+- Drive: https://drive.homelab.example.net/
+- Wiki: https://wiki.homelab.example.net/
+- Accounting: https://accounting.homelab.example.net/
+- Shopping: https://shopping.homelab.example.net/
+- Any `external_services` hostname (e.g. https://app.homelab.example.net/) — your own stack, joined
+  via the `familycloud-edge` network, no Authelia SSO by design; create `familycloud-edge` once on this host before deploy
 
 ## Production Environment
 
@@ -362,7 +363,8 @@ domus deploy shell authelia -e prod
 # 3. Test all services in production
 curl -I https://auth.yourdomain.com
 curl -I https://photos.yourdomain.com
-curl -I https://recipes.yourdomain.com   # optional Kibi edge — 502 until its own stack is up (see DEPLOYMENT.md)
+# If you route any external_services hostnames, probe them too (502 until their own stack is up):
+curl -I https://app.yourdomain.com
 ```
 
 ## Configuration Management

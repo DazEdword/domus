@@ -53,12 +53,12 @@ domus deploy logs immich-server -e dev
 ### External stacks (manual by design)
 
 ```bash
-# Optional Kibi recipes edge (recipes.<domain>): shared external Docker network,
-# created once per host. Intentionally NOT in Ansible/mage/CLI — setup-specific.
+# Optional external_services edge (<subdomain>.<domain>): shared external Docker
+# network, created once per host. Intentionally NOT in Ansible/mage/CLI — setup-specific.
 docker network create familycloud-edge
 ```
 
-The kibi stack itself (app, nginx, DB, secrets, backups) is deployed from its own
+The external stack itself (app, nginx, DB, secrets, backups) is deployed from its own
 repo and joins this network; `domus` only routes the Caddy edge — see
 README "External services (edge-hosted, out-of-stack)".
 
@@ -100,10 +100,10 @@ domus restore verify --from prod
 
 | Service  | Dev                       | Production                         |
 | -------- | ------------------------- | ---------------------------------- |
-| Auth     | https://auth.dev.home     | https://auth.gottabegarabi.com     |
-| Calendar | https://calendar.dev.home | https://calendar.gottabegarabi.com |
-| Photos   | https://photos.dev.home   | https://photos.gottabegarabi.com   |
-| Drive    | https://drive.dev.home    | https://drive.gottabegarabi.com    |
+| Auth     | https://auth.dev.home     | https://auth.cloud.example.net     |
+| Calendar | https://calendar.dev.home | https://calendar.cloud.example.net |
+| Photos   | https://photos.dev.home   | https://photos.cloud.example.net   |
+| Drive    | https://drive.dev.home    | https://drive.cloud.example.net    |
 
 ### Configuration
 

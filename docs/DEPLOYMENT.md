@@ -6,8 +6,8 @@
 - Domain name pointing to your VPS
 - Backblaze B2 account for backups
 - SMTP credentials (Gmail, Mailgun, etc.)
-- Kibi Recipes API extension (optional): the shared external Docker network, created once per host —
-  `docker network create familycloud-edge` (manual by design; see "External stacks" below)
+- Self-managed external apps you want to route (optional): the shared external Docker network, created
+  once per host — `docker network create familycloud-edge` (manual by design; see "External stacks" below)
 
 ## Initial Setup
 
@@ -16,7 +16,7 @@
 The Docker remote host CLI requires SSH entries in your `~/.ssh/config` for each remote environment. Add the following entries:
 
 ```ssh
-Host 192.168.1.75
+Host 192.168.1.10
   ControlMaster auto
   ControlPersist 10m
   ControlPath ~/.ssh/cm-%r@%h:%p
@@ -40,7 +40,7 @@ Host 2a01:4f8:1c19:f51d::1
 **Verify SSH access:**
 
 ```bash
-ssh fc-admin@192.168.1.75        # Homelab
+ssh fc-admin@192.168.1.10        # Homelab
 ssh fc-admin@2a01:4f8:1c19:f51d::1  # Production (VPS)
 ```
 
@@ -267,11 +267,13 @@ curl -I https://drive.mydomain.com
    - Change admin password immediately
    - Configure OAuth with Authelia
 
-### Optional: External stacks (Kibi recipes edge)
+### Optional: External stacks (self-managed apps)
 
-`recipes.<domain>` proxies to the Kibi stack, a separate compose project running on the same host — app,
-simplified nginx (no TLS, no certbot; the edge terminates it), its own Postgres, images volume, backup
-container, and secrets are all managed from Kibi's own repository. This project provides only the Caddy site.
+An external stack is a compose project you run and operate from **its own repository** — app,
+nginx (no TLS; the edge terminates it), its own database, volumes, backup container, and secrets all
+live there. Domus contributes only the Caddy site that routes a hostname to the stack's container.
+There is nothing special to install here: any app you can put on the shared Docker network can be
+exposed this way.
 
 Before the first `domus deploy up` on a host that should serve the hostname, create the shared network:
 
@@ -283,11 +285,12 @@ docker network create familycloud-edge   # once per host: dev machine, VPS, home
   Ansible provisioning, mage targets, or any CLI action. If it is missing, compose fails loudly on `up` —
   that is the guard. CI is not exempt: every GitHub Actions runner is a fresh host, so the e2e workflow runs
   the documented create step itself before `deploy up` (`.github/workflows/e2e.yml`).
-- **Attach from the outside:** the kibi stack joins `familycloud-edge` as an external network from its own compose
+- **Attach from the outside:** the external stack joins `familycloud-edge` as an external network from its own compose
   file and publishes no host ports; nothing about it is generated or deployed from this repo.
-- **Routing comes from `project.yaml`** (`external_services.kibi.upstream`: `kibi-nginx:5999` on homelab/prod, `kibi:5999` on
-  dev). While the kibi stack is down, the edge answers `502` on that hostname only.
-- **Ordering:** on prod, create the `recipes` DNS record before deploying so HTTP-01 issuance succeeds (the
+- **Routing comes from `project.yaml`** — each `external_services` entry's `upstream` is the container/port the edge
+  proxies to (e.g. `my-app-nginx:8080` on homelab/prod, the bare app container on dev). While the stack is down, the
+  edge answers `502` on that hostname only.
+- **Ordering:** on prod, create the app's DNS record before deploying so HTTP-01 issuance succeeds (the
   homelab wildcard DNS-01 cert already covers new subnames — no record work needed there).
 
 ## Maintenance
@@ -364,7 +367,7 @@ Grafana is bound to localhost only. Access via SSH tunnel:
 
 ```bash
 # Homelab
-ssh -L 3000:localhost:3000 fc-admin@192.168.1.75
+ssh -L 3000:localhost:3000 fc-admin@192.168.1.10
 
 # Then open http://localhost:3000
 # Login with credentials from the encrypted secrets file:

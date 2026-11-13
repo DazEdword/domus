@@ -280,10 +280,10 @@ environments:
     name: homelab
     domain: cloud.test
     external_services:
-      kibi:
-        subdomain: recipes
-        upstream: kibi-nginx:5999
-        description: recipes api
+      sample:
+        subdomain: sample
+        upstream: sample-nginx:5999
+        description: sample api
   dev:
     name: dev
     domain: dev.test
@@ -297,18 +297,18 @@ environments:
 	// title-cased entry name; the hostname derives from the entry's own
 	// subdomain, not the shared catalog.
 	assert.Equal(t, "https://auth.cloud.test", cfg.AccessURLs["Auth"])
-	assert.Equal(t, "https://recipes.cloud.test", cfg.AccessURLs["Kibi"])
+	assert.Equal(t, "https://sample.cloud.test", cfg.AccessURLs["Sample"])
 
 	// Host() stays the managed-catalog lookup: externals are deliberately
 	// not in shared.subdomains, per environment.
-	assert.Equal(t, "", cfg.Host("kibi"))
-	assert.Equal(t, "", cfg.Host("recipes"))
+	assert.Equal(t, "", cfg.Host("sample"))
+	assert.Equal(t, "", cfg.Host("sample"))
 
 	// And an environment that does not declare the service must not render
 	// its hostname at all (presence = exposed, absence = off).
 	dev, err := m.GetConfig("dev", path)
 	require.NoError(t, err)
-	assert.NotContains(t, dev.AccessURLs, "Kibi")
+	assert.NotContains(t, dev.AccessURLs, "Sample")
 }
 
 func TestExternalServicesValidation(t *testing.T) {
@@ -319,26 +319,26 @@ func TestExternalServicesValidation(t *testing.T) {
 	}
 
 	require.ErrorContains(t, loadErr(t, `    external_services:
-      kibi:
-        upstream: kibi:5999
+      sample:
+        upstream: sample:5999
 `), "subdomain is required")
 	require.ErrorContains(t, loadErr(t, `    external_services:
-      kibi:
-        subdomain: recipes
+      sample:
+        subdomain: sample
 `), "upstream is required")
 	require.ErrorContains(t, loadErr(t, `    external_services:
-      kibi:
+      sample:
         subdomain: auth
-        upstream: kibi:5999
+        upstream: sample:5999
 `), "collides with managed service")
 	require.ErrorContains(t, loadErr(t, `    external_services:
-      kibi:
+      sample:
         subdomain: media
-        upstream: kibi:5999
+        upstream: sample:5999
       jellyfin:
         subdomain: media
         upstream: jellyfin:8096
-`), `external services "jellyfin" and "kibi" both claim subdomain "media"`)
+`), `external services "jellyfin" and "sample" both claim subdomain "media"`)
 }
 
 func TestExternalServicesAccessLabelCollisions(t *testing.T) {
@@ -361,13 +361,13 @@ func TestExternalServicesAccessLabelCollisions(t *testing.T) {
 	// in case share one label. Sorted iteration makes the reported pair
 	// stable, so the full message is asserted.
 	require.ErrorContains(t, loadErr(t, `    external_services:
-      Kibi:
+      Sample:
         subdomain: food
-        upstream: kibi:5999
-      kibi:
-        subdomain: recipes
-        upstream: kibi:5999
-`), `external services "Kibi" and "kibi" both claim access label "Kibi"`)
+        upstream: sample:5999
+      sample:
+        subdomain: sample
+        upstream: sample:5999
+`), `external services "Sample" and "sample" both claim access label "Sample"`)
 }
 
 func TestExternalServicesMergeIntoDeclaredAccessURLs(t *testing.T) {
@@ -383,16 +383,16 @@ environments:
     access_urls:
       Portal: https://portal.example
     external_services:
-      kibi:
-        subdomain: recipes
-        upstream: kibi-nginx:5999
+      sample:
+        subdomain: sample
+        upstream: sample-nginx:5999
 `)
 
 	cfg, err := (&Manager{}).GetConfig("homelab", path)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{
 		"Portal": "https://portal.example",
-		"Kibi":   "https://recipes.cloud.test",
+		"Sample":   "https://sample.cloud.test",
 	}, cfg.AccessURLs)
 }
 

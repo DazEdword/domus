@@ -36,7 +36,7 @@ A complete, self-hosted solution for family communication, photo storage, calend
   - Web interface
 
 - **🛒 KitchenOwl** - Shopping List & Meal Planner
-  - Shared family shopping lists, recipes, pantry
+  - Shared family shopping lists, meal plans, pantry
   - Live sync (WebSocket) for all devices
   - OIDC single sign-on via Authelia (web + mobile)
   - Web, iOS, Android apps
@@ -65,10 +65,10 @@ A complete, self-hosted solution for family communication, photo storage, calend
   - Point-in-time recovery
   - Minimal bandwidth usage
 
-- **🍲 Kibi** - Recipes API *(worked example of an External service — see Architecture)*
-  - Stack lives in its own repo/compose project (app, nginx, database, secrets); nothing here deploys it
-  - Edge-only integration: a `recipes.<domain>` Caddy site over the shared `<project-slug>-edge` Docker network
-  - Deliberately NOT behind Authelia/LLDAP — a native mobile API client with its own OAuth/JWT auth
+> **Want to add your own app?** Beyond these bundled services, Domus can expose any other
+> self-managed stack you run — a Caddy edge that routes a hostname to a container on a shared
+> Docker network, with that stack keeping its own repo, database, secrets, and auth. See
+> [External services](#external-services-edge-hosted-out-of-stack).
 
 ## Architecture
 
@@ -102,7 +102,7 @@ flowchart TD
     end
 
     subgraph External["External stacks<br/>(own compose · shared familycloud-edge net)"]
-        Kibi["Kibi<br/>recipes API"]
+        SelfManaged["Self-managed app<br/>your stack, own auth"]
     end
 
     subgraph Data["Data Stores"]
@@ -119,7 +119,7 @@ flowchart TD
     Users -->|"HTTPS 443"| Caddy
     Caddy -.->|"forward_auth"| Authelia
     Caddy ==>|"authenticated"| Radicale & Immich & Seafile & AFFiNE & Firefly & KitchenOwl
-    Caddy -->|"recipes.* · no SSO"| Kibi
+    Caddy -->|"own hostname · no SSO"| SelfManaged
 
     Authelia -->|"LDAP lookup"| LLDAP
     Authelia -.->|"OIDC SSO"| Immich & Seafile & AFFiNE & KitchenOwl
@@ -139,7 +139,7 @@ flowchart TD
 
 Caddy runs as `caddy-desec`, which completes Let's Encrypt **DNS-01** challenges through the
 deSEC API instead of exposing ports. That frees the public DNS records to point straight at a
-**private LAN IP**: a router's DNS/DHCP resolves every `*.cloud.akalule.com` name to the host
+**private LAN IP**: a router's DNS/DHCP resolves every `*.homelab.example.net` name to the host
 locally, so on the LAN all services work by real hostname with valid wildcard certs and no
 hairpin NAT. Off-LAN devices open a WireGuard tunnel and become "just another LAN client" — the
 exact same names resolve to the same private IPs, so remote access is secure without any public
@@ -152,18 +152,18 @@ flowchart TD
     REM(["🌍 Devices off-LAN"])
 
     subgraph Public["Public DNS · deSEC"]
-        DESEC["deSEC zone<br/>A/AAAA *.cloud.akalule.com → 192.168.1.75<br/>TXT _acme-challenge via caddy-desec"]
+        DESEC["deSEC zone<br/>A/AAAA *.homelab.example.net → 192.168.1.10<br/>TXT _acme-challenge via caddy-desec"]
         LE["Let's Encrypt<br/>DNS-01 validation"]
     end
 
     subgraph Router["Router network services"]
-        RDNS["Router DNS + DHCP option 6<br/>cloud.akalule.com → 192.168.1.75<br/>for every LAN client"]
+        RDNS["Router DNS + DHCP option 6<br/>homelab.example.net → 192.168.1.10<br/>for every LAN client"]
         WG["WireGuard<br/>tunnels off-LAN devices in<br/>same names · same private IPs"]
     end
 
-    subgraph Home["Homelab @ 192.168.1.75"]
+    subgraph Home["Homelab @ 192.168.1.10"]
         Caddy["Caddy (caddy-desec)<br/>TLS · per-subdomain virtual hosts"]
-        Authelia["Authelia portal<br/>auth.cloud.akalule.com<br/>SSO · TOTP 2FA"]
+        Authelia["Authelia portal<br/>auth.homelab.example.net<br/>SSO · TOTP 2FA"]
         LLDAP["LLDAP<br/>LDAP user directory"]
         Apps["Radicale · Immich · Seafile · AFFiNE · Firefly III · KitchenOwl"]
     end
@@ -192,10 +192,10 @@ network. Declare them per environment in `project.yaml`:
 
 ```yaml
 external_services:
-  kibi:
-    subdomain: recipes            # becomes recipes.<domain>
-    upstream: kibi-nginx:5999     # resolvable over the edge network
-    description: ...              # optional; rendered in the Caddyfile comment
+  my-app:
+    subdomain: app                 # becomes app.<domain>
+    upstream: my-app-nginx:8080    # resolvable over the edge network
+    description: ...               # optional; rendered in the Caddyfile comment
 ```
 
 Rules and semantics:
@@ -223,15 +223,14 @@ Rules and semantics:
 - Until the stack is up, the edge answers `502` for that hostname only; no
   other service is affected.
 
-**Worked example — Kibi Recipes API** (`recipes.<domain>`): the primary client
-is a native mobile app, which can never complete a portal-based
-`forward_auth` — so it owns its auth end to end (Google OAuth + JWT; `/admin`
-and `/apidocs` are htpasswd-gated at its own nginx). Upstream is `kibi:5999` in
-dev (the kibi dev stack has no nginx; the app answers directly) and
-`kibi-nginx:5999` in homelab/prod. Reach follows each environment's network
-model: WireGuard/LAN-only structurally in homelab/dev (private-IP DNS, no port
-forwards), internet-exposed in prod — which is exactly how the standalone Kibi
-VPS operated before the move.
+**What this looks like in practice:** a stack that lives in its own repo declares one
+`external_services` entry per environment; on deploy, `domus` renders a Caddy site block for
+`<subdomain>.<domain>` that reverse-proxies to that stack's container over the shared edge
+network. The app owns its auth end to end — a native mobile client that can never complete a
+portal-based `forward_auth` is the canonical case, but any service with its own login works.
+Reach follows each environment's network model: WireGuard/LAN-only structurally in homelab/dev
+(private-IP DNS, no port forwards), internet-exposed in prod. Nothing in this project deploys,
+backups, or secrets the external stack — those stay in its own repository.
 
 ### Request lifecycle
 
@@ -498,10 +497,11 @@ After deployment (may take 2-3 minutes for all services to start):
 | Wiki        | `https://wiki.yourdomain.com`       | Knowledge base & docs                                                     |
 | Accounting  | `https://accounting.yourdomain.com` | Personal finance manager                                                  |
 | Shopping    | `https://shopping.yourdomain.com`   | KitchenOwl shopping lists & meal planning                                 |
-| Recipes*    | `https://recipes.yourdomain.com`    | Kibi recipes API (external service, no SSO — see Architecture → External services) |
 
-\* External service: requires the shared `<project-slug>-edge` Docker network on the host (here
-`familycloud-edge`) and the stack deployed from its own repo. Absent upstream = `502` on that hostname only.
+Any other hostname you route via `external_services` (e.g. `https://app.yourdomain.com`) is
+served by your own stack over the shared `<project-slug>-edge` Docker network — no SSO, no
+`familycloud-edge` setup beyond creating it once per host. Absent upstream = `502` on that
+hostname only. See [External services](#external-services-edge-hosted-out-of-stack).
 
 ## Configuration
 
@@ -734,17 +734,18 @@ Once configured, all Authelia users can log in to AFFiNE via OIDC with JIT provi
 3. Choose OIDC login — the Authelia page opens in the system browser and the
    app receives the session via the `kitchenowl:` callback
 
-#### Recipes (Kibi — worked example of an External service)
+#### Self-managed external apps (any stack via `external_services`)
 
-**Mobile app:** set the API base URL to `https://recipes.yourdomain.com`. Kibi runs its own login (Google
-OAuth) and bearer-token flow — no Authelia SSO or LLDAP account is involved.
+**Client:** point your app's server/API URL at `https://app.yourdomain.com` (whatever subdomain
+you declare). Such services run their own login — no Authelia SSO or LLDAP account is involved.
 
-**Prerequisites:** the Kibi stack deploys from its own repository, attached to the shared `familycloud-edge`
-network (create once per host: `docker network create familycloud-edge` — intentionally manual, setup-specific,
-never scripted). Until the stack is running, the edge returns `502` for this hostname only.
+**Prerequisites:** the stack deploys from its own repository, attached to the shared
+`familycloud-edge` network (create once per host: `docker network create familycloud-edge` —
+intentionally manual, setup-specific, never scripted). Until the stack is running, the edge
+returns `502` for that hostname only.
 
-**Off-LAN (homelab):** reach it over the WireGuard tunnel, exactly like every other service — the hostname
-resolves to the private IP there, so it is not crawlable from the public internet.
+**Off-LAN (homelab):** reach it over the WireGuard tunnel, exactly like every other service — the
+hostname resolves to the private IP there, so it is not crawlable from the public internet.
 
 ## Security
 

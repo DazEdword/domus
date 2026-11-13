@@ -148,11 +148,13 @@ environments:
     # (own repo, own compose, attached to the shared <slug>-edge network —
     # here familycloud-edge, created manually once per host). Presence =
     # exposed; there is deliberately no Authelia/LLDAP integration for these.
-    external_services:
-      recipes:
-        subdomain: recipes
-        upstream: recipes:5999
-        description: Recipe app on the edge network (own repo, own compose; attaches via docker-compose.edge.yml)
+    # Declare any other self-managed app you run this way, e.g.:
+    #   external_services:
+    #     my-app:
+    #       subdomain: app          # becomes app.<domain>
+    #       upstream: my-app:8080   # resolvable over the edge network
+    #       description: My self-managed app (own repo, own compose)
+    external_services: {}
     compose:
       postgres_user: postgres
       caddy_desec: false
@@ -166,7 +168,7 @@ environments:
       Uses self-signed TLS (tls internal). Make sure local DNS resolves
       (via hosts file or router config): auth.dev.home calendar.dev.home
       contacts.dev.home photos.dev.home drive.dev.home wiki.dev.home
-      accounting.dev.home shopping.dev.home recipes.dev.home
+      accounting.dev.home shopping.dev.home
   prod:
     name: prod
     display_name: production
@@ -232,11 +234,8 @@ environments:
     lldap:
       groups: []
       users: []
-    external_services:
-      recipes:
-        subdomain: recipes
-        upstream: recipes-nginx:5999
-        description: Recipe app on the edge network (admin/docs htpasswd-gated at its nginx)
+    # Self-managed apps on the edge — shape documented in the dev block above.
+    external_services: {}
     compose:
       postgres_user: fc_admin
       caddy_desec: false
@@ -347,11 +346,8 @@ environments:
         - {id: parent1, email: parent1@example.net, display_name: Parent One, groups: [admin, family]}
         - {id: parent2, email: parent2@example.net, display_name: Parent Two, groups: [family]}
         - {id: family, email: hello@example.net, display_name: Family, groups: [family]}
-    external_services:
-      recipes:
-        subdomain: recipes
-        upstream: recipes-nginx:5999
-        description: Recipe app on the edge network (WG/LAN-only reach; no public ingress)
+    # Self-managed apps on the edge — shape documented in the dev block above.
+    external_services: {}
     compose:
       postgres_user: fc_admin
       caddy_desec: true

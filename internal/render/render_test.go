@@ -637,8 +637,8 @@ func TestEdgeNetworkRendersOnlyForDeclaringEnv(t *testing.T) {
 	assert.Contains(t, gotCompose, "testproject-edge:")
 	assert.Contains(t, gotCompose, "external: true")
 	gotCaddy := string(dev["deploy/configs/caddy/Caddyfile.dev"])
-	assert.Contains(t, gotCaddy, `# External service "kibi"`)
-	assert.Contains(t, gotCaddy, "reverse_proxy kibi:5999")
+	assert.Contains(t, gotCaddy, `# External service "sample"`)
+	assert.Contains(t, gotCaddy, "reverse_proxy sample:5999")
 
 	other, err := svc.RenderEnv("homelab")
 	require.NoError(t, err)
@@ -661,7 +661,7 @@ func withExternalServicesFixture(t *testing.T) []byte {
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
 	dev := doc["environments"].(map[string]any)["dev"].(map[string]any)
 	dev["external_services"] = map[string]any{
-		"kibi": map[string]any{"subdomain": "recipes", "upstream": "kibi:5999"},
+		"sample": map[string]any{"subdomain": "sample", "upstream": "sample:5999"},
 	}
 	out, err := yaml.Marshal(doc)
 	require.NoError(t, err)
