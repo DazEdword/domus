@@ -16,8 +16,8 @@
 
 shared:
   branding:
-    project_name: Family Cloud
-    project_slug: familycloud
+    project_name: Domus Cloud Demo
+    project_slug: domusclouddemo
   # Service hostnames (<subdomain>.<domain>), identical across environments;
   # templates resolve them via .Cfg.Host / .Cfg.URL.
   subdomains:
@@ -146,7 +146,7 @@ environments:
         - {id: playwright-bot, email: playwright-bot@dev.home, display_name: Playwright Bot, groups: [family], password: pw-bot-dev-2026}
     # External services: edge-hosted stacks outside this compose project
     # (own repo, own compose, attached to the shared <slug>-edge network —
-    # here familycloud-edge, created manually once per host). Presence =
+    # here domusclouddemo-edge, created manually once per host). Presence =
     # exposed; there is deliberately no Authelia/LLDAP integration for these.
     # Declare any other self-managed app you run this way, e.g.:
     #   external_services:
@@ -179,7 +179,7 @@ environments:
     remote_host: "vps.example.net"
     remote_user: "cloud-admin"
     remote_port: "22"
-    remote_dir: "/opt/familycloud"
+    remote_dir: "/opt/domusclouddemo"
     log_level: warn
     caddy_admin_enabled: false
     realm: Domus
@@ -270,7 +270,7 @@ environments:
         kitchenowl-back: {memory: 256M, cpus: "0.5"}
         restic-scheduler: {memory: 256M, cpus: "0.25"}
     provision:
-      host_alias: familycloud
+      host_alias: domusclouddemo
       group_alias: vps_servers
     access_note: >-
       Ensure DNS records point cloud.example.net and all subdomains to your
@@ -285,7 +285,7 @@ environments:
     remote_host: "192.168.1.10"
     remote_user: "cloud-admin"
     remote_port: "22"
-    remote_dir: "/opt/familycloud"
+    remote_dir: "/opt/domusclouddemo"
     log_level: info
     caddy_admin_enabled: true
     realm: Homelab

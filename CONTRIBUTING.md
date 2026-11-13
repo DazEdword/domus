@@ -60,7 +60,7 @@ cd domus
 mage demo:bootstrap
 
 # Start development environment (first time on a host: create the
-# familycloud-edge network and map the dev.home domains — see the
+# domusclouddemo-edge network and map the dev.home domains — see the
 # next-steps output; then)
 mage demo:up
 

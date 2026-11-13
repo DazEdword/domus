@@ -71,16 +71,17 @@ func (Demo) Bootstrap() error {
 	}
 
 	println(successStyle.Render("✓ Demo instance ready: " + inst))
-	println(infoStyle.Render("ℹ One-time host setup (needs sudo, skip if already done):"))
-	println(infoStyle.Render("  docker network create familycloud-edge"))
-	println(infoStyle.Render("  map the dev.home domains in /etc/hosts (see tests/e2e/README.md)"))
-	println(infoStyle.Render("ℹ Then run it: mage demo:up"))
+	println(infoStyle.Render("ℹ One-time host setup (once per host, needs sudo):"))
+	println(infoStyle.Render("  docker network create domusclouddemo-edge"))
+	println(infoStyle.Render("  map the dev.home service hostnames in /etc/hosts (see tests/e2e/README.md)"))
+	println(infoStyle.Render("ℹ Then run it: mage demo:up (deploy + seed + readiness)"))
 	return nil
 }
 
-// Up starts the demo instance's dev stack (`domus deploy up -e dev`).
-// The instance must be bootstrapped first; the env files it reads are
-// generated artifacts, never committed.
+// Up brings the demo stack to the state the CI e2e job assumes: deployed,
+// LLDAP users seeded, Seafile restarted, services ready. The edge network
+// and /etc/hosts are deliberate once-per-host steps (docs/DEPLOYMENT.md);
+// `domus deploy up` already complains loudly if the network is missing.
 // Usage: mage demo:up
 func (Demo) Up() error {
 	inst, err := requireInstance()
@@ -90,7 +91,46 @@ func (Demo) Up() error {
 	if err := requireTools("docker"); err != nil {
 		return err
 	}
-	return sh.RunV(filepath.Join(repoRoot(), "domus"), "deploy", "up", "-e", "dev", "--dir", inst)
+	if err := sh.RunV(filepath.Join(repoRoot(), "domus"), "deploy", "up", "-e", "dev", "--dir", inst); err != nil {
+		return err
+	}
+	if err := bringUpDevInstance(); err != nil {
+		return err
+	}
+	return waitForServices()
+}
+
+// bringUpDevInstance runs the post-deploy provisioning every fresh dev
+// stack needs before anything can log in: LLDAP applies the bootstrap
+// configs mounted from the instance, then Seafile restarts to finish its
+// first-run init.
+func bringUpDevInstance() error {
+	println(headerStyle.Render("▸ Bootstrapping LLDAP users and groups"))
+	if err := sh.RunV("docker", "exec", "lldap", "/app/bootstrap.sh"); err != nil {
+		return fmt.Errorf("demo: lldap bootstrap failed (is the stack up?): %w", err)
+	}
+	println(headerStyle.Render("▸ Restarting Seafile after first-run init"))
+	if err := sh.RunV("docker", "restart", "seafile"); err != nil {
+		return fmt.Errorf("demo: seafile restart failed: %w", err)
+	}
+	return nil
+}
+
+// waitForServices polls the same readiness gate the CI job runs, using the
+// e2e harness's own script.
+func waitForServices() error {
+	e2eDir := filepath.Join(repoRoot(), "tests", "e2e")
+	if _, err := os.Stat(filepath.Join(e2eDir, "node_modules")); err != nil {
+		println(headerStyle.Render("▸ Installing e2e dependencies..."))
+		if err := sh.RunV("npm", "install", "--prefix", e2eDir); err != nil {
+			return fmt.Errorf("demo: npm install failed: %w", err)
+		}
+	}
+	println(headerStyle.Render("▸ Waiting for services to become ready"))
+	if err := sh.RunV("npm", "run", "--prefix", e2eDir, "wait-for-services"); err != nil {
+		return fmt.Errorf("demo: services did not become ready: %w", err)
+	}
+	return nil
 }
 
 // Down stops the demo instance's dev stack, preserving its volumes.
@@ -101,6 +141,22 @@ func (Demo) Down() error {
 		return err
 	}
 	return sh.RunV(filepath.Join(repoRoot(), "domus"), "deploy", "down", "-e", "dev", "--dir", inst)
+}
+
+// Destroy stops the demo instance and permanently deletes its data
+// volumes — the fresh-start reset CI gets for free from disposable
+// runners. Reach for it when services fail to authenticate against the
+// databases: volumes are namespaced by the project slug, so an earlier
+// instance's volumes (initialized with its old sealed secrets) survive a
+// re-bootstrap, while postgres et al. only honor a password on first
+// init. domus guards this with a typed-word confirmation.
+// Usage: mage demo:destroy
+func (Demo) Destroy() error {
+	inst, err := requireInstance()
+	if err != nil {
+		return err
+	}
+	return sh.RunV(filepath.Join(repoRoot(), "domus"), "deploy", "destroy", "-e", "dev", "--dir", inst)
 }
 
 // requireInstance fails with the bootstrap remedy when the scratch instance

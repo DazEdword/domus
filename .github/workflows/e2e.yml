@@ -111,23 +111,12 @@ jobs:
       - name: Create shared edge network
         # One-time host setup for external services
         run: |
-          docker network inspect familycloud-edge >/dev/null 2>&1 || docker network create familycloud-edge
+          docker network inspect domusclouddemo-edge >/dev/null 2>&1 || docker network create domusclouddemo-edge
 
-      - name: Start dev environment
-        run: ./domus deploy up -e dev --dir demo
-
-      - name: Run LLDAP bootstrap
-        run: |
-          echo "Running LLDAP bootstrap..."
-          docker exec lldap /app/bootstrap.sh
-          echo "Bootstrap complete"
-
-      - name: Restart Seafile after initial bootstrap
-        run: docker restart seafile
-
-      - name: Wait for service readiness
-        working-directory: tests/e2e
-        run: npm run wait-for-services
+      - name: Bring up the dev stack
+        # The same one-command bring-up locals use: deploy + LLDAP bootstrap
+        # + Seafile first-run restart + readiness gate (magefiles/demo.go).
+        run: mage demo:up
 
       - name: Run E2E tests
         working-directory: tests/e2e

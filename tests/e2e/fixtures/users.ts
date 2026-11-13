@@ -1,12 +1,24 @@
-import { readFileSync, readdirSync } from "fs";
+import { existsSync, readFileSync, readdirSync } from "fs";
 import { join, resolve } from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
-const BOOTSTRAP_DIR = resolve(
-  join(__dirname, "../../../deploy/configs/lldap/bootstrap/dev/user-configs"),
-);
+// The user-configs are generated artifacts of the ephemeral demo instance
+// (`mage demo:bootstrap` → <repo>/demo/deploy/...), not tooling-repo files.
+// DOMUS_DEMO_DIR overrides the instance location exactly like the mage
+// targets do, so a second concurrent instance can run its own suite.
+const INSTANCE_DIR = process.env.DOMUS_DEMO_DIR
+  ? resolve(process.env.DOMUS_DEMO_DIR)
+  : resolve(__dirname, "../../../demo");
+
+const BOOTSTRAP_DIR = join(INSTANCE_DIR, "deploy/configs/lldap/bootstrap/dev/user-configs");
+
+if (!existsSync(BOOTSTRAP_DIR)) {
+  throw new Error(
+    `No LLDAP dev bootstrap configs at ${BOOTSTRAP_DIR} — scaffold the demo instance first: mage demo:bootstrap`,
+  );
+}
 
 export interface TestUser {
   username: string;

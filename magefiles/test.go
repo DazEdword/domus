@@ -239,10 +239,13 @@ func devInstancePaths() (Paths, error) {
 	return project.At(inst), nil
 }
 
-// deployDev runs the same deployment logic as `domus deploy up -e dev`.
-// Mage has no Viper, so honor the same DOMUS_LOCAL override the CLI exposes
-// as --local (dev has no remote host, so this is a no-op today but keeps the
-// two entrypoints behaviorally identical).
+// deployDev brings a fresh dev instance to a testable state — the same
+// bring-up the CI e2e job performs: `domus deploy up` (via the same service
+// the CLI uses), then LLDAP bootstrap + Seafile restart, then the e2e
+// harness's readiness gate. Mage has no Viper, so honor the same
+// DOMUS_LOCAL override the CLI exposes as --local (dev has no remote host,
+// so this is a no-op today but keeps the two entrypoints behaviorally
+// identical).
 func deployDev(paths Paths) error {
 	render := ui.NewStyled(os.Stdout, os.Stdin)
 	svc := deploy.NewService(paths, render, console.Streams{
@@ -256,7 +259,10 @@ func deployDev(paths Paths) error {
 		return err
 	}
 	cli.RenderDeployOutcome(render, res)
-	return nil
+	if err := bringUpDevInstance(); err != nil {
+		return err
+	}
+	return waitForServices()
 }
 
 // ProvisionHomelab tests homelab provisioning in a Docker container.

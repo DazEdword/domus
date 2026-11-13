@@ -159,7 +159,7 @@ func TestLoadExistingOrDefaultsRealFiles(t *testing.T) {
 		paths := repoSample(t)
 		got, err := loadExistingOrDefaults(&config.Manager{}, paths)
 		require.NoError(t, err)
-		assert.Equal(t, "familycloud", got.Shared.Branding.ProjectSlug)
+		assert.Equal(t, "domusclouddemo", got.Shared.Branding.ProjectSlug)
 		assert.Contains(t, got.Environments, "prod")
 	})
 

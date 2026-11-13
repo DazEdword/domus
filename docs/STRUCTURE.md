@@ -381,7 +381,7 @@ mage lint:all               # Run all linters
 mage format:run             # Format code
 mage test:unit              # Run unit tests
 mage demo:bootstrap         # Seed the ephemeral dev instance (what CI e2e boots too)
-mage demo:up                # Deploy its dev stack; mage demo:down to stop
+mage demo:up                # Deploy + seed + readiness gate; mage demo:down to stop
 ```
 
 ### `/internal`
