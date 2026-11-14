@@ -1,0 +1,134 @@
+name: Build and Test
+
+on:
+  workflow_call:
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install shellcheck and yamllint
+        run: sudo apt-get update && sudo apt-get install -y shellcheck yamllint
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "^1.26.3"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: "npm"
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - name: Install Mage
+        run: |
+          curl -sSL https://github.com/magefile/mage/releases/download/v1.17.2/mage_1.17.2_Linux-64bit.tar.gz \
+            | sudo tar -xz -C /usr/local/bin
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.12.2
+
+      - name: Check production-dead functions
+        run: mage lint:deadcode
+
+      - name: Run lint checks
+        run: mage lint:yaml lint:shell lint:typeScript
+
+  validate:
+    name: Validate Compose
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [dev, prod, homelab]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "^1.26.3"
+
+      - name: Generate deploy files from the sample project
+        run: |
+          go build -o domus ./cmd/domus
+          mkdir demo
+          cp project.sample.yaml demo/project.yaml
+          ./domus env generate --all --dir demo --plain
+
+      - name: Validate compose
+        run: |
+          docker compose -f demo/deploy/docker/docker-compose.yml \
+            -f demo/deploy/docker/docker-compose.${{ matrix.env }}.yml \
+            --env-file demo/deploy/env/.env.${{ matrix.env }} \
+            config --quiet
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "^1.26.3"
+
+      - name: Install Mage
+        run: |
+          curl -sSL https://github.com/magefile/mage/releases/download/v1.17.2/mage_1.17.2_Linux-64bit.tar.gz \
+            | sudo tar -xz -C /usr/local/bin
+
+      - name: Run unit checks
+        run: mage test:unit
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "^1.26.3"
+
+      - name: Install Mage
+        run: |
+          curl -sSL https://github.com/magefile/mage/releases/download/v1.17.2/mage_1.17.2_Linux-64bit.tar.gz \
+            | sudo tar -xz -C /usr/local/bin
+
+      - name: Install SOPS
+        run: |
+          curl -sSLo sops https://github.com/getsops/sops/releases/download/v3.11.0/sops-v3.11.0.linux.amd64
+          chmod +x sops
+          sudo mv sops /usr/local/bin/sops
+
+      - name: Install age
+        run: |
+          curl -sSL https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+
+      # domus shells out to age-keygen (keypairs) and sops (sealing); verify
+      # they landed on PATH here instead of surfacing as a bare exit 127
+      # inside a later multi-line script.
+      - name: Verify toolchain on PATH
+        run: |
+          sops --version
+          age-keygen --version
+
+      # openssl ships with ubuntu-latest and backs RSA key generation in the
+      # secrets bootstrap. These tests run entirely in temp sandboxes and never
+      # touch the repository's own .sops/ or secrets/ files.
+      - name: Run integration tests
+        run: mage test:integration

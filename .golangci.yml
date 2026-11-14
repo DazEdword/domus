@@ -1,0 +1,54 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  build-tags:
+    - mage
+
+linters:
+  enable:
+    - depguard
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  disable:
+    - wrapcheck
+    - gosec
+    - revive
+    - prealloc
+    - unconvert
+    - unparam
+
+  settings:
+    depguard:
+      rules:
+        services-presentation-free:
+          files:
+            - "$all"
+            - "!**/internal/cli/**"
+            - "!**/internal/ui/**"
+            - "!**/cmd/**"
+            - "!**/magefiles/**"
+          deny:
+            - pkg: github.com/dazedword/domus/internal/ui
+              desc: internal services must not depend on the terminal presentation layer; use console.Progress/console.Streams and let internal/cli render
+
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - unparam
+          - errcheck
+      - path: magefiles/
+        linters:
+          - revive
+      - text: "should have a package comment"
+        linters:
+          - revive
+      - text: "exported .* should have comment"
+        linters:
+          - revive

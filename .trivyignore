@@ -1,0 +1,5 @@
+# .trivyignore
+
+# Transitive dependency via docker/compose -> buildx -> docker/docker.
+# Waiting for upstream to update.
+CVE-2026-34040

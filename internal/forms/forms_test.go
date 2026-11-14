@@ -1,0 +1,187 @@
+package forms
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"image/color"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestAwaitReturnsAbortOnCancel covers the race that makes accessible
+// mode cancellable: huh's line reads block inside the library and never
+// observe ctx, so await must surface ErrAborted while the prompt is
+// still blocked.
+func TestAwaitReturnsAbortOnCancel(t *testing.T) {
+	boom := errors.New("boom")
+	cases := []struct {
+		name    string
+		fn      func() error
+		cancel  bool
+		wantErr error
+	}{
+		{"blocked read, cancelled mid-flight", func() error { time.Sleep(50 * time.Millisecond); return nil }, true, ErrAborted},
+		{"prompt completes normally", func() error { return nil }, false, nil},
+		{"prompt error propagates", func() error { return boom }, false, boom},
+		{"pre-cancelled never starts IO", func() error { t.Fatal("must not run"); return nil }, true, ErrAborted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			if tc.cancel {
+				if tc.name == "pre-cancelled never starts IO" {
+					cancel()
+					assert.ErrorIs(t, await(ctx, tc.fn), tc.wantErr)
+					return
+				}
+				go func() { time.Sleep(10 * time.Millisecond); cancel() }()
+			}
+			err := await(ctx, tc.fn)
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestThemeAppliesCLIPalette pins the shared-presentation contract: the
+// forms carry the exact role colors the CLI renderer resolved (here an
+// explicit light palette), not just the dark defaults.
+func TestThemeAppliesCLIPalette(t *testing.T) {
+	s := New(context.Background(), Options{Palette: Palette{
+		Header: "#0B6E99", Info: "#0E7C9E", Success: "#1E8A45", Error: "#C21E2E", Dim: "#526080",
+	}})
+	st := s.theme().Theme(true)
+
+	assertStyleColor(t, st.Group.Title, "#0B6E99", "group title")
+	assertStyleColor(t, st.Focused.Title, "#0B6E99", "focused title")
+	assertStyleColor(t, st.Focused.SelectSelector, "#0E7C9E", "select selector")
+	assertStyleColor(t, st.Focused.SelectedOption, "#1E8A45", "selected option")
+	assertStyleColor(t, st.Focused.ErrorMessage, "#C21E2E", "error message")
+	assertStyleColor(t, st.Focused.Description, "#526080", "description")
+}
+
+// TestThemeAccessibleIsDecorationFree pins the --plain contract: line
+// prompts must carry no colors at all, matching the plain renderer's
+// ANSI-free promise.
+func TestThemeAccessibleIsDecorationFree(t *testing.T) {
+	s := New(context.Background(), Options{
+		Accessible: true,
+		Palette:    Palette{Header: "#5CDBFF"}, // even a passed palette must not leak in
+	})
+	st := s.theme().Theme(true)
+
+	assert.IsType(t, lipgloss.NoColor{}, st.Group.Title.GetForeground(), "accessible group title must be colorless")
+	assert.IsType(t, lipgloss.NoColor{}, st.Focused.Title.GetForeground(), "accessible field title must be colorless")
+}
+
+// TestAccessibleEmptyAnswerKeepsRequiredValue pins the invisible-default
+// semantics: in line mode an empty reply on a required field keeps the
+// pre-filled stored value (a blank rejection loop would trap the user —
+// the value they are meant to accept is never shown).
+func TestAccessibleEmptyAnswerKeepsRequiredValue(t *testing.T) {
+	s := New(context.Background(), Options{Accessible: true})
+
+	host := "smtp.zoho.com"
+	require.NoError(t, s.RequiredInput("SMTP host", &host).RunAccessible(io.Discard, strings.NewReader("\n")))
+	assert.Equal(t, "smtp.zoho.com", host, "empty line must keep the pre-filled value")
+
+	// A typed answer still overrides.
+	require.NoError(t, s.RequiredInput("SMTP host", &host).RunAccessible(io.Discard, strings.NewReader("mail.example.org\n")))
+	assert.Equal(t, "mail.example.org", host)
+
+	// An empty pre-fill cannot be "kept": the value stays empty for the
+	// caller's final guard, never a garbage string.
+	var fresh string
+	require.NoError(t, s.RequiredInput("SMTP host", &fresh).RunAccessible(io.Discard, strings.NewReader("\n")))
+	assert.Equal(t, "", fresh)
+}
+
+// TestStyledRequiredInputConsumesBlankAnswer proves the strict path
+// stays: without accessible mode a blank line is rejected and the field
+// takes the NEXT line — shifting consumption is the observable proof.
+func TestStyledRequiredInputConsumesBlankAnswer(t *testing.T) {
+	s := New(context.Background(), Options{})
+	r := strings.NewReader("\nsecond\n")
+	hostA := "smtp.zoho.com"
+	hostB := "b2:keep"
+	_ = s.RequiredInput("a", &hostA).RunAccessible(io.Discard, r)
+	_ = s.RequiredInput("b", &hostB).RunAccessible(io.Discard, r)
+
+	assert.Equal(t, "second", hostA, "styled blank must be rejected, not kept")
+	assert.Equal(t, "b2:keep", hostB, "EOF falls back to the pre-filled value")
+}
+
+// TestDefaultPaletteMirrorsRendererDarkScheme guards the fallback path
+// (mage tooling, direct tests) against drift from internal/ui's dark
+// palette — the scheme the wizards shipped with.
+func TestDefaultPaletteMirrorsRendererDarkScheme(t *testing.T) {
+	// Keep in sync with internal/ui/styles.go darkPalette (Dracula-derived).
+	assert.Equal(t, "#5CDBFF", defaultPalette.Header)
+	assert.Equal(t, "#8BE9FD", defaultPalette.Info)
+	assert.Equal(t, "#50FA7B", defaultPalette.Success)
+	assert.Equal(t, "#F1FA8C", defaultPalette.Warn)
+	assert.Equal(t, "#FF5555", defaultPalette.Error)
+	assert.Equal(t, "#6272A4", defaultPalette.Dim)
+
+	st := domusTheme.Theme(false)
+	assertStyleColor(t, st.Focused.ErrorMessage, "#FF5555", "fallback error color")
+}
+
+// TestLineReaderKeepsEveryPastedLine pins the accessible-stdin fix: a
+// consumer that buffers aggressively (huh builds a fresh bufio.Scanner
+// per prompt) must still see strictly one line per prompt — nothing
+// pasted may be swallowed and dropped between prompts.
+func TestLineReaderKeepsEveryPastedLine(t *testing.T) {
+	r := newLineReader(strings.NewReader("alpha\nbeta\ngamma\n"))
+
+	cases := []struct{ want string }{{"alpha\n"}, {"beta\n"}, {"gamma\n"}}
+	for i, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			// A fresh scanner per prompt, exactly like huh's runner.
+			sc := bufio.NewScanner(r)
+			require.True(t, sc.Scan(), "prompt %d lost its line", i)
+			assert.Equal(t, strings.TrimSuffix(tc.want, "\n"), sc.Text())
+		})
+	}
+}
+
+// TestSessionInputOverrideDrivesAccessibleReads pins the injectable
+// input: a session built with Options.Input answers its line prompts
+// from that reader, which is how whole-wizard tests run without a TTY.
+func TestSessionInputOverrideDrivesAccessibleReads(t *testing.T) {
+	s := New(context.Background(), Options{
+		Accessible: true,
+		Input:      strings.NewReader("typed\n"),
+		Output:     io.Discard,
+	})
+
+	var got string
+	require.NoError(t, s.Group("t", s.RequiredInput("ask", &got)))
+	assert.Equal(t, "typed", got)
+}
+
+func assertStyleColor(t *testing.T, s lipgloss.Style, want, what string) {
+	t.Helper()
+	fg := s.GetForeground()
+	assert.NotEqual(t, lipgloss.NoColor{}, fg, what+" should carry a foreground color")
+	assert.Equal(t, want, fmtColor(fg), "unexpected color for "+what)
+}
+
+// fmtColor renders a color.Color back to its #RRGGBB form for
+// assertions, mirroring lipgloss.Color's hex parse.
+func fmtColor(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return strings.ToUpper(fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8))
+}

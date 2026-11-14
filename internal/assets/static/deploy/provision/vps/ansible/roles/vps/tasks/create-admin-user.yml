@@ -1,0 +1,21 @@
+---
+# ===========================================
+# CREATE ADMIN USER (Disable root login)
+# ===========================================
+
+- name: Create admin user with sudo privileges
+  ansible.builtin.user:
+    name: "{{ admin_username }}"
+    shell: /bin/bash
+    groups: sudo
+    append: true
+    create_home: true
+    state: present
+
+- name: Allow sudo group to have passwordless sudo
+  ansible.builtin.lineinfile:
+    path: /etc/sudoers
+    state: present
+    regexp: "^%sudo"
+    line: "%sudo ALL=(ALL) NOPASSWD: ALL"
+    validate: "visudo -cf %s"

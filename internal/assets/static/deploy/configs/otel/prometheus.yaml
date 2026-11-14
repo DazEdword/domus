@@ -1,0 +1,35 @@
+scrape_configs:
+  - job_name: "cadvisor"
+    scrape_interval: 15s
+    scheme: "http"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: "otel-collector"
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["otel-collector:9090"]
+
+  - job_name: "authelia"
+    scrape_interval: 15s
+    scheme: "http"
+    static_configs:
+      - targets: ["authelia:9959"]
+
+  - job_name: "caddy"
+    scrape_interval: 15s
+    scheme: "http"
+    static_configs:
+      - targets: ["caddy:2019"]
+
+  - job_name: "immich-api"
+    scrape_interval: 15s
+    scheme: "http"
+    static_configs:
+      - targets: ["immich-server:8081"]
+
+  - job_name: "immich-microservices"
+    scrape_interval: 15s
+    scheme: "http"
+    static_configs:
+      - targets: ["immich-server:8082"]

@@ -1,0 +1,501 @@
+name: {{ .Shared.Branding.ProjectSlug }}
+services:
+  caddy:
+    image: {{ .Shared.Images.Caddy }}
+    container_name: caddy
+    restart: always
+    volumes:
+      - ../configs/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      - CADDY_ADMIN=caddy:2019
+      - TZ={{ .Shared.Timezone }}
+      - OTEL_SERVICE_NAME=caddy
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_METRICS_EXPORTER=otlp
+      - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+    depends_on:
+      - authelia
+      - radicale
+      - immich-server
+      - seafile
+
+  authelia:
+    image: {{ .Shared.Images.Authelia }}
+    container_name: authelia
+    restart: always
+    volumes:
+      - ../configs/authelia/configuration.yml:/config/configuration.yml:ro
+      - authelia_data:/data
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - X_AUTHELIA_CONFIG_FILTERS=template
+      - AUTHELIA_JWT_SECRET=${AUTHELIA_JWT_SECRET}
+      - AUTHELIA_SESSION_SECRET=${AUTHELIA_SESSION_SECRET}
+      - AUTHELIA_STORAGE_ENCRYPTION_KEY=${AUTHELIA_STORAGE_KEY}
+      - AUTHELIA_IDENTITY_PROVIDERS_OIDC_ISSUER_PRIVATE_KEY=${AUTHELIA_OIDC_KEY}
+      - AUTHELIA_NOTIFIER_SMTP_PASSWORD=${SMTP_PASSWORD}
+      - AUTHELIA_STORAGE_POSTGRES_PASSWORD=${AUTHELIA_DB_PASSWORD}
+      - IMMICH_OIDC_SECRET=${IMMICH_OIDC_SECRET}
+      - SEAFILE_OIDC_SECRET=${SEAFILE_OIDC_SECRET}
+      - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
+      - KITCHENOWL_OIDC_SECRET=${KITCHENOWL_OIDC_SECRET}
+      - LLDAP_ADMIN_PASSWORD=${LLDAP_ADMIN_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  radicale:
+    image: {{ .Shared.Images.Radicale }}
+    container_name: radicale
+    restart: always
+    volumes:
+      - ../configs/radicale/config:/config/config:ro
+      - radicale_data:/data
+    environment:
+      - TZ={{ .Shared.Timezone }}
+
+  immich-server:
+    image: {{ .Shared.Images.Immich }}
+    container_name: immich-server
+    restart: always
+    volumes:
+      - immich_data:/usr/src/app/upload
+      - ../configs/immich/immich.json:/config/immich.json:ro
+      - ../configs/immich/entrypoint.sh:/usr/local/bin/immich-entrypoint.sh:ro
+    environment:
+      - TZ={{ .Shared.AppTimezone }}
+      - DB_HOSTNAME=postgres
+      - DB_USERNAME=immich
+      - DB_PASSWORD=${IMMICH_DB_PASSWORD}
+      - DB_DATABASE_NAME=immich
+      - DB_VECTOR_EXTENSION=vectorchord
+      - REDIS_HOSTNAME=valkey
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - JWT_SECRET=${IMMICH_JWT_SECRET}
+      - IMMICH_CONFIG_FILE=/config/immich.json
+      - LOG_LEVEL=log
+      - IMMICH_LOG_FORMAT=json
+      - IMMICH_TELEMETRY_INCLUDE=all
+      - NODE_TLS_REJECT_UNAUTHORIZED=0
+      - immich_oidc_secret=${IMMICH_OIDC_SECRET}
+      - OTEL_SERVICE_NAME=immich-server
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+    entrypoint: ["sh", "/usr/local/bin/immich-entrypoint.sh", "/usr/src/app/server/bin/start.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      immich-machine-learning:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:2283/api/server/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  immich-machine-learning:
+    image: {{ .Shared.Images.ImmichML }}
+    container_name: immich-machine-learning
+    restart: always
+    volumes:
+      - immich_model_cache:/cache
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - LOG_LEVEL=log
+
+  postgres:
+    image: {{ .Shared.Images.Postgres }}
+    container_name: postgres
+    restart: always
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../configs/postgresql/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-{{ .Shared.Postgres.User }}}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB={{ .Shared.Postgres.DBName }}
+      - AUTHELIA_DB_PASSWORD=${AUTHELIA_DB_PASSWORD}
+      - IMMICH_DB_PASSWORD=${IMMICH_DB_PASSWORD}
+      - LLDAP_DB_PASSWORD=${LLDAP_DB_PASSWORD}
+      - AFFINE_DB_PASSWORD=${AFFINE_DB_PASSWORD}
+      - FIREFLY_DB_PASSWORD=${FIREFLY_DB_PASSWORD}
+      - KITCHENOWL_DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-{{ .Shared.Postgres.User }}}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-init:
+    image: {{ .Shared.Images.Postgres }}
+    container_name: postgres_init
+    restart: "no"
+    volumes:
+      - ../configs/postgresql/init-databases.sh:/init-databases.sh:ro
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-{{ .Shared.Postgres.User }}}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT={{ .Shared.Postgres.Port }}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - AUTHELIA_DB_PASSWORD=${AUTHELIA_DB_PASSWORD}
+      - IMMICH_DB_PASSWORD=${IMMICH_DB_PASSWORD}
+      - LLDAP_DB_PASSWORD=${LLDAP_DB_PASSWORD}
+      - AFFINE_DB_PASSWORD=${AFFINE_DB_PASSWORD}
+      - FIREFLY_DB_PASSWORD=${FIREFLY_DB_PASSWORD}
+      - KITCHENOWL_DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
+    entrypoint: ["bash", "/init-databases.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  valkey:
+    image: {{ .Shared.Images.Valkey }}
+    container_name: valkey
+    restart: always
+    volumes:
+      - valkey_data:/data
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    command: sh -c 'valkey-server --appendonly yes --requirepass "$${REDIS_PASSWORD}"'
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-a", "$${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  seafile-db:
+    image: ${SEAFILE_DB_IMAGE:-{{ .Shared.Images.SeafileDB }}}
+    container_name: seafile-db
+    restart: always
+    volumes:
+      - seafile_db_data:/var/lib/mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
+      - MYSQL_LOG_CONSOLE=true
+      - CHARSET=utf8mb4
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  seafile:
+    image: ${SEAFILE_IMAGE:-{{ .Shared.Images.Seafile }}}
+    container_name: seafile
+    restart: always
+    volumes:
+      - seafile_data:/shared
+      - ../configs/seafile/seahub_oauth.py:/etc/seafile/seahub_oauth.py:ro
+      - ../configs/seafile/entrypoint.sh:/etc/seafile/entrypoint.sh:ro
+    entrypoint:
+      - bash
+      - /etc/seafile/entrypoint.sh
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - SEAFILE_MYSQL_DB_HOST=seafile-db
+      - SEAFILE_MYSQL_DB_PORT=${SEAFILE_MYSQL_DB_PORT:-{{ .Shared.Seafile.MySQLPort }}}
+      - SEAFILE_MYSQL_DB_USER=seafile
+      - SEAFILE_MYSQL_DB_CCNET_DB_NAME=${SEAFILE_MYSQL_DB_CCNET_DB_NAME:-{{ .Shared.Seafile.CCNetDB }}}
+      - SEAFILE_MYSQL_DB_SEAFILE_DB_NAME=${SEAFILE_MYSQL_DB_SEAFILE_DB_NAME:-{{ .Shared.Seafile.SeafileDB }}}
+      - SEAFILE_MYSQL_DB_SEAHUB_DB_NAME=${SEAFILE_MYSQL_DB_SEAHUB_DB_NAME:-{{ .Shared.Seafile.SeahubDB }}}
+      - TIME_ZONE=${TIME_ZONE:-{{ .Shared.AppTimezone }}}
+      - INIT_SEAFILE_ADMIN_EMAIL=${INIT_SEAFILE_ADMIN_EMAIL}
+      - SEAFILE_SERVER_HOSTNAME=${SEAFILE_SERVER_HOSTNAME:?Variable is not set or empty}
+      - SEAFILE_SERVER_PROTOCOL=${SEAFILE_SERVER_PROTOCOL:-{{ .Shared.Seafile.Protocol }}}
+      - SEAFILE_LOG_TO_STDOUT=${SEAFILE_LOG_TO_STDOUT:-{{ boolStr .Shared.Seafile.LogToStdout }}}
+      - CACHE_PROVIDER=${CACHE_PROVIDER:-{{ .Shared.Redis.CacheProvider }}}
+      - REDIS_HOST=${REDIS_HOST:-{{ .Shared.Redis.Host }}}
+      - REDIS_PORT=${REDIS_PORT:-{{ .Shared.Redis.Port }}}
+      - AUTHELIA_HOSTNAME=${AUTHELIA_HOSTNAME}
+      - AUTHELIA_INTERNAL_URL=${AUTHELIA_INTERNAL_URL:-{{ .Shared.Authelia.InternalURL }}}
+      - ENVIRONMENT=${ENVIRONMENT}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_INSECURE=${SMTP_INSECURE}
+      - DB_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
+      - DB_PASSWORD=${SEAFILE_DB_PASSWORD}
+      - ADMIN_PASSWORD=${SEAFILE_ADMIN_PASSWORD}
+      - OIDC_CLIENT_SECRET=${SEAFILE_OIDC_SECRET}
+      - CACHE_PASSWORD=${REDIS_PASSWORD}
+      - JWT_PRIVATE_KEY=${SEAFILE_JWT_KEY}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+    depends_on:
+      seafile-db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/api2/ping/"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  affine-migration:
+    image: {{ .Shared.Images.Affine }}:${AFFINE_REVISION:-{{ .Shared.Images.AffineRevision }}}
+    container_name: affine_migration_job
+    volumes:
+      - affine_storage:/root/.affine/storage
+      - affine_config:/root/.affine/config
+      - ../configs/affine/config.json:/etc/affine/config.template.json:ro
+      - ../configs/affine/entrypoint.sh:/etc/affine/entrypoint.sh:ro
+    entrypoint: ["sh", "/etc/affine/entrypoint.sh", "node", "./scripts/self-host-predeploy.js"]
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - REDIS_SERVER_HOST=valkey
+      - AFFINE_INDEXER_ENABLED=false
+      - AFFINE_DB_PASSWORD=${AFFINE_DB_PASSWORD}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
+
+  affine:
+    image: {{ .Shared.Images.Affine }}:${AFFINE_REVISION:-{{ .Shared.Images.AffineRevision }}}
+    container_name: affine_server
+    depends_on:
+      valkey:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      affine-migration:
+        condition: service_completed_successfully
+    volumes:
+      - affine_storage:/root/.affine/storage
+      - affine_config:/root/.affine/config
+      - ../configs/affine/config.json:/etc/affine/config.template.json:ro
+      - ../configs/affine/entrypoint.sh:/etc/affine/entrypoint.sh:ro
+    entrypoint: ["sh", "/etc/affine/entrypoint.sh", "node", "./dist/main.js"]
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - REDIS_SERVER_HOST=valkey
+      - AFFINE_INDEXER_ENABLED=false
+      - AFFINE_DB_PASSWORD=${AFFINE_DB_PASSWORD}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+    restart: always
+
+  lldap:
+    image: {{ .Shared.Images.LLDAP }}
+    container_name: lldap
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - LLDAP_LDAP_BASE_DN=dc=home,dc=local
+      - LLDAP_LDAP_USER_PASS=${LLDAP_ADMIN_PASSWORD}
+      - LLDAP_JWT_SECRET=${LLDAP_JWT_SECRET}
+      - LLDAP_DATABASE_URL=postgres://lldap:${LLDAP_DB_PASSWORD}@postgres:{{ .Shared.Postgres.Port }}/lldap
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:17170/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  firefly-app:
+    image: {{ .Shared.Images.Firefly }}
+    hostname: firefly-app
+    container_name: firefly_iii_core
+    restart: always
+    volumes:
+      - firefly_upload:/var/www/html/storage/upload
+    environment:
+      - APP_ENV=${FIREFLY_APP_ENV}
+      - APP_DEBUG=${FIREFLY_APP_DEBUG}
+      - APP_KEY=${FIREFLY_APP_KEY}
+      - APP_URL=${FIREFLY_APP_URL}
+      - SITE_OWNER=${FIREFLY_SITE_OWNER}
+      - TZ={{ .Shared.AppTimezone }}
+      - TRUSTED_PROXIES=**
+      - LOG_CHANNEL=stdout
+      - APP_LOG_LEVEL=${FIREFLY_LOG_LEVEL}
+      - AUDIT_LOG_LEVEL=emergency
+      - DB_CONNECTION=pgsql
+      - DB_HOST=postgres
+      - DB_PORT={{ .Shared.Postgres.Port }}
+      - DB_DATABASE=firefly
+      - DB_USERNAME=firefly
+      - DB_PASSWORD=${FIREFLY_DB_PASSWORD}
+      - PGSQL_SSL_MODE=prefer
+      - PGSQL_SCHEMA=public
+      - CACHE_DRIVER=redis
+      - SESSION_DRIVER=redis
+      - REDIS_SCHEME=tcp
+      - REDIS_HOST=valkey
+      - REDIS_PORT={{ .Shared.Redis.Port }}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - AUTHENTICATION_GUARD=remote_user_guard
+      - AUTHENTICATION_GUARD_HEADER=HTTP_REMOTE_EMAIL
+      - STATIC_CRON_TOKEN=${FIREFLY_CRON_TOKEN}
+      - MAIL_MAILER=${FIREFLY_MAIL_MAILER}
+      - MAIL_HOST=${SMTP_HOST}
+      - MAIL_PORT=${SMTP_PORT}
+      - MAIL_FROM=${FIREFLY_MAIL_FROM}
+      - MAIL_USERNAME=${SMTP_USER}
+      - MAIL_PASSWORD=${SMTP_PASSWORD}
+      - MAIL_ENCRYPTION=${FIREFLY_MAIL_ENCRYPTION}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -o /dev/null -H 'Remote-Email: healthcheck@local' http://localhost:8080/health || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  firefly-cron:
+    image: {{ .Shared.Images.Alpine }}
+    restart: always
+    container_name: firefly_iii_cron
+    environment:
+      - TZ={{ .Shared.AppTimezone }}
+      - STATIC_CRON_TOKEN=${FIREFLY_CRON_TOKEN}
+    command: [
+        "sh",
+        "-c",
+        "apk add tzdata && \
+        (ln -s /usr/share/zoneinfo/$$TZ /etc/localtime || true) && \
+        echo \"0 3 * * * wget -qO /dev/null http://firefly-app:8080/api/v1/cron/$$STATIC_CRON_TOKEN\" \
+        | crontab - && \
+        crond -f -L /dev/stdout",
+      ]
+    depends_on:
+      firefly-app:
+        condition: service_started
+
+  kitchenowl-back:
+    image: {{ .Shared.Images.KitchenOwlBack }}
+    container_name: kitchenowl_back
+    restart: always
+    volumes:
+      - kitchenowl_data:/data
+    environment:
+      - TZ={{ .Shared.AppTimezone }}
+      - JWT_SECRET_KEY=${KITCHENOWL_JWT_SECRET}
+      - DB_DRIVER=postgresql
+      - DB_HOST=postgres
+      - DB_PORT={{ .Shared.Postgres.Port }}
+      - DB_NAME=kitchenowl
+      - DB_USER=kitchenowl
+      - DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
+      - FRONT_URL=${KITCHENOWL_FRONT_URL}
+      # OIDC_ISSUER/CLIENT_ID arrive only from non-internal environments
+      # (see dotenv.tmpl); unset here means KitchenOwl skips OIDC entirely.
+      - OIDC_ISSUER=${KITCHENOWL_OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${KITCHENOWL_OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${KITCHENOWL_OIDC_SECRET:-}
+      # Disable onboarding flow so first user signs in via OIDC (auto-creates account)
+      - DISABLE_ONBOARDING=true
+    # caddy+authelia first: the backend fetches the issuer's OIDC discovery
+    # document at startup and exits if it is unreachable.
+    depends_on:
+      caddy:
+        condition: service_started
+      authelia:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
+    # mirrors the image's baked-in healthcheck (token path is an image constant);
+    # service_healthy gates the frontend and lets `domus deploy` wait for
+    # migrations (entrypoint runs `flask db upgrade` before serving).
+    healthcheck:
+      test: ["CMD", "uwsgi_curl", "localhost:5000", "/api/health/8M4F88S8ooi4sMbLBfkkV7ctWwgibW6V"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+
+  kitchenowl-web:
+    image: {{ .Shared.Images.KitchenOwlWeb }}
+    container_name: kitchenowl_web
+    restart: always
+    environment:
+      - TZ={{ .Shared.Timezone }}
+      - BACK_URL=kitchenowl-back:5000
+    depends_on:
+      kitchenowl-back:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost/ || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  restic-scheduler:
+    image: {{ .Shared.Images.Restic }}
+    container_name: restic-scheduler
+    hostname: domus-backup
+    restart: always
+    volumes:
+      - immich_data:/data/immich:ro
+      - radicale_data:/data/radicale:ro
+      - seafile_data:/data/seafile:ro
+      - affine_storage:/data/affine:ro
+      - affine_config:/data/affine_config:ro
+      - postgres_data:/data/postgres:ro
+      - seafile_db_data:/data/seafile_db:ro
+      - firefly_upload:/data/firefly_upload:ro
+      - kitchenowl_data:/data/kitchenowl:ro
+      - db_dumps:/data/db_dumps
+      - ../configs/backup/pre-backup.sh:/usr/local/bin/pre-backup.sh:ro
+      - ../configs/backup/run-backup.sh:/usr/local/bin/run-backup.sh:ro
+      - ../configs/backup/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
+    environment:
+      - TZ={{ .Shared.AppTimezone }}
+      - RESTIC_REPOSITORY=${RESTIC_REPOSITORY}
+      - RESTIC_PASSWORD=${RESTIC_PASSWORD}
+      - B2_ACCOUNT_ID=${B2_ACCOUNT_ID}
+      - B2_ACCOUNT_KEY=${B2_ACCOUNT_KEY}
+      - PGPASSWORD=${POSTGRES_PASSWORD}
+      - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
+    entrypoint: ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
+    command: ["supercronic", "/etc/crontab"]
+    healthcheck:
+      test: ["CMD-SHELL", "ps aux | grep -q '[s]upercronic' || exit 1"]
+      interval: 1m
+      timeout: 10s
+      retries: 1
+      start_period: 30s
+
+volumes:
+  caddy_data:
+  caddy_config:
+  authelia_data:
+  postgres_data:
+  radicale_data:
+  immich_data:
+  immich_model_cache:
+  valkey_data:
+  seafile_data:
+  seafile_db_data:
+  affine_storage:
+  affine_config:
+  firefly_upload:
+  kitchenowl_data:
+  db_dumps:

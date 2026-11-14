@@ -1,0 +1,6 @@
+node_modules/
+.opencode/
+.git/
+dist/
+build/
+deploy/provision/

@@ -1,0 +1,42 @@
+# Dockerfile for Ubuntu 25
+FROM ubuntu:25.04
+
+# Avoid interactive prompts during build
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install OpenSSH Server and Python (needed for Ansible)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    openssh-server \
+    python3 \
+    python3-apt \
+    sudo \
+    ca-certificates \
+    curl \
+    gnupg \
+    lsb-release
+
+# Generate SSH host keys and privilege separation directory
+RUN ssh-keygen -A && mkdir -p /run/sshd
+
+# Create non-root test user with sudo access
+RUN useradd -m -s /bin/bash testuser && \
+    echo 'testuser:testpassword123' | chpasswd && \
+    echo 'testuser ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+
+# Configure SSH
+RUN mkdir -p /home/testuser/.ssh && \
+    chown testuser:testuser /home/testuser/.ssh && \
+    chmod 700 /home/testuser/.ssh && \
+    sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config && \
+    sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config
+
+# Expose SSH port
+EXPOSE 22
+EXPOSE 77
+
+# Default to non-root user (override with --user root for sshd)
+USER testuser
+
+# Start SSH service
+CMD ["/usr/sbin/sshd", "-D", "-p", "22"]

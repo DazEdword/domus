@@ -1,0 +1,8 @@
+{
+  "id": "{{ .Item.ID }}",
+  "email": "{{ .Item.Email }}",
+{{ if .Item.Password }}  "password": "{{ .Item.Password }}",
+{{ end }}  "displayName": "{{ .Item.DisplayName }}",
+  "groups": [{{ range $i, $g := .Item.Groups }}{{ if $i }}, {{ end }}"{{ $g }}"{{ end }}]{{ if .Item.Avatar }},
+  "avatar_file": "/bootstrap/avatars/{{ .Item.Avatar }}"{{ end }}
+}

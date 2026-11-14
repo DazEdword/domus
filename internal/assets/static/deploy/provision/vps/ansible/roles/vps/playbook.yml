@@ -1,0 +1,47 @@
+---
+# Ansible Playbook for Ubuntu 25 VPS Security Hardening
+# Based on: https://krystal.io/blog/post/securing-and-hardening-your-vps
+
+- name: Secure and Harden Ubuntu 25 VPS
+  hosts: vps_servers
+  become: true
+
+  tasks:
+    - name: Preparatory system update
+      ansible.builtin.import_tasks: tasks/create-admin-user.yml
+
+    - name: Admin user creation tasks
+      ansible.builtin.import_tasks: tasks/system-updates.yml
+
+    - name: SSH setup and hardening
+      ansible.builtin.import_tasks: tasks/ssh-hardening.yml
+
+    - name: UFW setup
+      ansible.builtin.import_tasks: tasks/ufw.yml
+
+    - name: Install Fail2Ban
+      ansible.builtin.import_tasks: tasks/install-fail2ban.yml
+
+    - name: Install Docker
+      ansible.builtin.import_tasks: tasks/install-docker.yml
+
+    - name: Install SOPS and age
+      ansible.builtin.import_tasks: tasks/install-sops-age.yml
+
+    - name: Install Go
+      ansible.builtin.import_tasks: tasks/install-go.yml
+
+    - name: Install Deployment Tools
+      ansible.builtin.import_tasks: tasks/install-deployment-tools.yml
+
+    - name: Install ClamAV
+      ansible.builtin.import_tasks: tasks/install-anti-malware.yml
+
+    - name: Run misc security tasks
+      ansible.builtin.import_tasks: tasks/security-wrap.yml
+
+    - name: Install security audit script
+      ansible.builtin.import_tasks: tasks/install-audit.yml
+
+    - name: Show completion logs.
+      ansible.builtin.import_tasks: tasks/show-logs.yml

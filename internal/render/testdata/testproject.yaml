@@ -1,0 +1,213 @@
+# Synthetic testproject used by internal/render template tests. It is shaped
+# like a real deployment but carries no live hostnames, emails, or paths, so
+# template assertions can hardcode values without coupling to production
+# config (see render_test.go: repoTemplatesService).
+shared:
+  branding:
+    project_name: Test Project
+    project_slug: testproject
+  timezone: Etc/UTC
+  images:
+    caddy: caddy:2.11.3
+    caddy_desec: registry.example/testproject/caddy-desec:2.11.3
+    authelia: authelia/authelia:4.39.20
+    radicale: tomsquest/docker-radicale:3.7.5.0
+    immich: ghcr.io/immich-app/immich-server:v3.3.3
+    immich_ml: ghcr.io/immich-app/immich-machine-learning:v3.3.3
+    postgres: tensorchord/vchord-postgres:pg16-v1.1.1
+    valkey: valkey/valkey:8-alpine
+    seafile: seafileltd/seafile-mc:13.0.21
+    seafile_db: mariadb:10.11
+    affine: thedrongo/affine
+    affine_revision: 0.27.1
+    lldap: lldap/lldap:v0.6.3
+    firefly: fireflyiii/core:version-6.7.9
+    kitchenowl_web: registry.example/testproject/kitchenowl-web:v0.0.0-test
+    kitchenowl_back: registry.example/testproject/kitchenowl-backend:v0.0.0-test
+    restic: restic/restic:0.18.1
+    alpine: alpine:3.23.4
+    mailpit: axllent/mailpit:latest
+  postgres:
+    port: 5432
+    db_name: testdb
+    user: pg_owner
+  authelia:
+    internal_url: http://authelia:9091
+    theme: light
+  redis:
+    cache_provider: redis
+    host: valkey
+    port: 6379
+  seafile:
+    protocol: https
+    mysql_port: 3306
+    ccnet_db: ccnet_db
+    seafile_db: seafile_db
+    seahub_db: seahub_db
+    log_to_stdout: false
+    service_url: http://seafile:8000
+  subdomains:
+    auth: auth
+    calendar: calendar
+    contacts: contacts
+    drive: drive
+    photos: photos
+    wiki: wiki
+    accounting: accounting
+    shopping: shopping
+  backup:
+    keep_daily: 7
+    keep_weekly: 4
+    keep_monthly: 6
+environments:
+  dev:
+    name: dev
+    display_name: development
+    environment_label: development
+    domain: dev.test
+    tls: internal # self-signed (tls internal)
+    acme_email: dev@local
+    log_level: debug
+    debug_features: true
+    admin_email: admin@dev.test
+    caddy_admin_enabled: true
+    realm: Test Cloud
+    smtp:
+      host: localhost
+      port: 1025
+      user: dev@example.com
+      from: dev@example.com
+      insecure: true
+    firefly:
+      app_env: local
+      app_debug: true
+      mail_from: noreply@dev.test
+      mail_encryption: "null"
+    restic:
+      enabled: false
+    authelia:
+      drive_api_bypass: false
+      app_policy: one_factor
+      password_policy:
+        min_length: 8
+        require_lowercase: true
+      totp_algorithm: sha1
+      metrics_address: "tcp://:9959/metrics"
+      notifier:
+        smtp_address: smtp://mailpit:1025
+        sender: no-reply@dev.test
+        identifier: mail.dev.test
+    compose:
+      mailpit: true
+      lldap_url: http://lldap:17170
+  homelab:
+    name: homelab
+    display_name: homelab
+    environment_label: homelab
+    domain: homelab.test
+    tls: desec # deSEC DNS-01 challenge
+    acme_email: admin@homelab.test
+    remote_host: "192.0.2.10"
+    remote_user: testuser
+    remote_port: "22"
+    remote_dir: "/opt/testproject"
+    log_level: info
+    realm: Homelab
+    admin_email: admin@homelab.test
+    caddy_admin_enabled: true
+    smtp:
+      host: smtp.test
+      port: 587
+      user: ops@homelab.test
+      from: ops@homelab.test
+      insecure: false
+    firefly:
+      app_env: production
+      mail_from: ops@homelab.test
+    restic:
+      enabled: true
+      repository: b2:backup-homelab
+    authelia:
+      drive_api_bypass: true
+      app_policy: one_factor
+      password_policy:
+        min_length: 8
+        require_uppercase: true
+        require_lowercase: true
+      totp_algorithm: sha256
+      metrics_address: "tcp://0.0.0.0:9959"
+      notifier:
+        smtp_address: smtp://smtp.test:587
+        username: ops@homelab.test
+        sender: ops@homelab.test
+        identifier: homelab.test
+        startup_check_address: ops@homelab.test
+    compose:
+      caddy_desec: true
+      postgres_user: pg_owner
+      avatars: true
+      local_backup: true
+      local_backup_mount: /srv/backups
+      lldap_url: http://lldap:17170
+      shared_buffers: 128MB
+      valkey_memory: 256mb
+      immich_node_options: --max-old-space-size=512
+      seafile_smtp_host: smtp.test
+    provision:
+      host_alias: testproject-homelab
+      group_alias: homelab_servers
+  prod:
+    name: prod
+    display_name: production
+    environment_label: production
+    domain: prod.test
+    tls: acme # Let's Encrypt HTTP-01
+    acme_email: hello@prod.test
+    remote_host: "2001:db8::2"
+    remote_user: testuser
+    remote_port: "22"
+    remote_dir: "/opt/testproject"
+    log_level: warn
+    realm: Test Cloud
+    admin_email: admin@prod.test
+    caddy_admin_enabled: false
+    smtp:
+      host: smtp.test
+      port: 587
+      user: hello@prod.test
+      from: hello@prod.test
+      insecure: false
+    firefly:
+      app_env: production
+      mail_from: hello@prod.test
+    restic:
+      enabled: true
+      repository: b2:backup-prod
+    authelia:
+      drive_api_bypass: true
+      family_subject_groups: [admin, family]
+      app_policy: two_factor
+      password_policy:
+        min_length: 12
+        require_uppercase: true
+        require_lowercase: true
+        require_special: true
+      totp_algorithm: sha256
+      metrics_address: "tcp://:9959/metrics"
+      notifier:
+        smtp_address: smtp://smtp.test:587
+        username: hello@prod.test
+        sender: hello@prod.test
+        identifier: mail.prod.test
+        startup_check_address: test@prod.test
+    compose:
+      caddy_desec: false
+      postgres_user: pg_owner
+      lldap_url: http://localhost:17170
+      shared_buffers: 64MB
+      valkey_memory: 128mb
+      immich_node_options: --max-old-space-size=1024
+      seafile_smtp_host: smtp.test
+    provision:
+      host_alias: testproject
+      group_alias: vps_servers

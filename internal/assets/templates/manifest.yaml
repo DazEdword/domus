@@ -1,0 +1,115 @@
+# Maps each payload entry to the deploy files it generates. Paths are
+# relative to the project root. `output` supports {{env}} as the
+# environment name placeholder. `header` is the comment prefix used for the
+# GENERATED marker ("" = no marker, e.g. for JSON files). `envs` (optional)
+# restricts an entry to specific environments; default: every environment in
+# project.yaml.
+# `for` expands a collection (e.g. lldap.users) into one file per item; the
+# item is exposed to the template and to `output` as {{.Item}}. `ensure_dirs`
+# lists directories to create even when empty (a dir-only entry needs no
+# template). `copy` ships a static file or directory from the embedded
+# static/ tree verbatim (see the copy block at the bottom).
+entries:
+  - template: env/dotenv.tmpl
+    output: deploy/env/.env.{{env}}
+    header: "#"
+  - template: caddy/Caddyfile.tmpl
+    output: deploy/configs/caddy/Caddyfile.{{env}}
+    header: "#"
+    envs: [dev, homelab, prod]
+  - template: authelia/configuration.yml.tmpl
+    output: deploy/configs/authelia/configuration.yml
+    envs: [dev]
+  - template: authelia/configuration.yml.tmpl
+    output: deploy/configs/authelia/configuration.{{env}}.yml
+    envs: [homelab, prod]
+  - template: affine/config.json.tmpl
+    output: deploy/configs/affine/config.{{env}}.json
+  - template: affine/config.json.tmpl
+    output: deploy/configs/affine/config.json
+    envs: [dev]
+  - template: immich/immich.json.tmpl
+    output: deploy/configs/immich/immich.{{env}}.json
+    envs: [homelab, prod]
+  - template: immich/immich.json.tmpl
+    output: deploy/configs/immich/immich.json
+    envs: [dev]
+  - template: backup/crontab.tmpl
+    output: deploy/configs/backup/crontab.{{env}}
+    header: "#"
+  - for: lldap.groups
+    template: lldap/group.json.tmpl
+    output: deploy/configs/lldap/bootstrap/{{env}}/group-configs/{{.Item}}.json
+  - for: lldap.users
+    template: lldap/user.json.tmpl
+    output: deploy/configs/lldap/bootstrap/{{env}}/user-configs/{{.Item.ID}}.json
+  - ensure_dirs:
+      - deploy/configs/lldap/bootstrap/{{env}}/group-configs
+      - deploy/configs/lldap/bootstrap/{{env}}/user-configs
+  - template: docker/docker-compose.yml.tmpl
+    output: deploy/docker/docker-compose.yml
+    header: "#"
+    scope: shared
+  - template: docker/compose-otel.yml.tmpl
+    output: deploy/docker/docker-compose.otel.yml
+    header: "#"
+    scope: shared
+  - template: docker/compose-public.yml.tmpl
+    output: deploy/docker/docker-compose.{{env}}.yml
+    header: "#"
+    envs: [prod]
+  - template: docker/compose-homelab.yml.tmpl
+    output: deploy/docker/docker-compose.homelab.yml
+    header: "#"
+    envs: [homelab]
+  - template: docker/compose-dev.yml.tmpl
+    output: deploy/docker/docker-compose.dev.yml
+    header: "#"
+    envs: [dev]
+  - template: docker/compose-dev-restore.yml.tmpl
+    output: deploy/docker/docker-compose.dev.restore.yml
+    header: "#"
+    envs: [dev]
+  - template: provision/homelab-host_vars.yml.tmpl
+    output: deploy/provision/homelab/ansible/host_vars/homelab.yml
+    header: "#"
+    envs: [homelab]
+  - template: provision/vps-group_vars.yml.tmpl
+    output: deploy/provision/vps/ansible/group_vars/all.yml
+    header: "#"
+    envs: [prod]
+  - template: provision/inventory.ini.tmpl
+    output: deploy/provision/homelab/ansible/inventory.ini
+    header: "#"
+    envs: [homelab]
+  - template: provision/inventory.ini.tmpl
+    output: deploy/provision/vps/ansible/inventory.ini
+    header: "#"
+    envs: [prod]
+
+  # Static, tool-owned deploy files, copied verbatim from the embedded
+  # payload (internal/assets/static/). `copy` paths live under static/,
+  # which mirrors the deploy/ layout, so output defaults to the same path.
+  # These are managed: `domus upgrade` refreshes them with the binary, and
+  # hand edits surface as conflicts instead of silent overwrites. `mode`
+  # carries the on-disk permission bits (embed storage is read-only); it is
+  # only needed where a mounted script must keep its exec bit.
+  - copy: deploy/configs/affine/entrypoint.sh
+  - copy: deploy/configs/immich/entrypoint.sh
+  - copy: deploy/configs/seafile/entrypoint.sh
+  - copy: deploy/configs/seafile/seahub_oauth.py
+  - copy: deploy/configs/backup/entrypoint.sh
+  - copy: deploy/configs/backup/pre-backup.sh
+    mode: "755"
+  - copy: deploy/configs/backup/run-backup.sh
+    mode: "755"
+  - copy: deploy/configs/postgresql
+  - copy: deploy/configs/radicale
+  - copy: deploy/configs/otel
+  - copy: deploy/provision/homelab/ansible/playbook.yml
+  - copy: deploy/provision/homelab/ansible/tasks
+  - copy: deploy/provision/homelab/ansible/test-inventory.ini
+  - copy: deploy/provision/vps/ansible/roles
+  - copy: deploy/provision/vps/ansible/test-inventory.ini
+  - copy: deploy/provision/vps/Dockerfile
+  - copy: deploy/provision/vps/README.md

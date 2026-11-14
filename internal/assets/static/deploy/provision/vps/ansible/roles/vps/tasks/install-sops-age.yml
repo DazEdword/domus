@@ -1,0 +1,36 @@
+---
+# ===========================================
+# INSTALL SOPS AND AGE
+# ===========================================
+
+- name: Install age
+  ansible.builtin.shell: |
+    set -e
+    ARCH=$(dpkg --print-architecture)
+    AGE_VERSION="v1.3.1"
+    AGE_URL="https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-${ARCH}.tar.gz"
+    curl -sL "$AGE_URL" | tar xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+  args:
+    creates: /usr/local/bin/age-keygen
+  become: true
+
+- name: Install SOPS
+  ansible.builtin.shell: |
+    set -e
+    ARCH=$(dpkg --print-architecture)
+    SOPS_VERSION="v3.13.0"
+    SOPS_URL="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.${ARCH}"
+    curl -sL "$SOPS_URL" -o /usr/local/bin/sops
+    chmod +x /usr/local/bin/sops
+  args:
+    creates: /usr/local/bin/sops
+  become: true
+
+- name: Verify SOPS installation
+  ansible.builtin.command: sops --version
+  register: sops_version
+  changed_when: false
+
+- name: Display SOPS version
+  ansible.builtin.debug:
+    msg: "Installed {{ sops_version.stdout }}"

@@ -1,0 +1,213 @@
+{{- $dom := .Cfg.Domain -}}
+{{- $internal := eq .Cfg.TLS "internal" -}}
+{{- $n := .Cfg.Authelia.Notifier -}}
+---
+theme: {{ .Shared.Authelia.Theme }}
+
+log:
+  level: {{ .Cfg.LogLevel }}
+
+server:
+  endpoints:
+    authz:
+      forward-auth:
+        implementation: ForwardAuth
+      basic-auth:
+        implementation: AuthRequest
+        authn_strategies:
+          - name: HeaderAuthRequestProxyAuthorization
+          - name: CookieSession
+
+authentication_backend:
+  password_reset:
+    disable: false
+  refresh_interval: 5m
+  ldap:
+    implementation: "lldap"
+    address: ldap://lldap:3890
+    base_dn: dc=home,dc=local
+    user: uid=admin,ou=people,dc=home,dc=local
+    password: '{{ envRef "LLDAP_ADMIN_PASSWORD" }}'
+
+session:
+  name: authelia_session
+  same_site: {{ if $internal }}lax{{ else }}strict{{ end }}
+  expiration: 3600
+  inactivity: 300
+  remember_me: 2592000s
+  cookies:
+    - name: authelia_session
+      domain: {{ $dom }}
+      authelia_url: {{ .Cfg.URL "auth" }}
+
+regulation:
+  max_retries: 3
+  find_time: 5m
+  ban_time: 15m
+
+storage:
+  postgres:
+    address: tcp://postgres:{{ .Shared.Postgres.Port }}
+    database: authelia
+    username: authelia
+    password: '{{ envRef "AUTHELIA_STORAGE_POSTGRES_PASSWORD" }}'
+
+notifier:
+  disable_startup_check: true
+  smtp:
+    address: {{ $n.SMTPAddress }}
+{{ if $n.Username }}    username: {{ $n.Username }}
+{{ end }}    password: '{{ $n.Password }}'
+    sender: {{ $n.Sender }}
+    identifier: {{ $n.Identifier }}
+    subject: "[Authelia] {title}"
+{{ if $internal }}    disable_require_tls: true
+    disable_starttls: true
+{{ else }}{{ if $n.StartupCheckAddress }}    startup_check_address: {{ $n.StartupCheckAddress }}
+{{ end }}    tls:
+      skip_verify: false
+      minimum_version: TLS1.2
+{{ end }}
+access_control:
+  default_policy: deny
+  rules:
+    - domain: {{ .Cfg.Host "auth" }}
+      policy: bypass
+
+{{ if $internal }}    - domain:
+        - {{ .Cfg.Host "calendar" }}
+        - {{ .Cfg.Host "contacts" }}
+        - {{ .Cfg.Host "photos" }}
+        - {{ .Cfg.Host "drive" }}
+        - {{ .Cfg.Host "wiki" }}
+        - {{ .Cfg.Host "accounting" }}
+        - {{ .Cfg.Host "shopping" }}
+      policy: one_factor
+{{ else }}    - domain:
+        - {{ .Cfg.Host "calendar" }}
+        - {{ .Cfg.Host "contacts" }}
+      policy: one_factor
+{{ if .Cfg.Authelia.FamilySubjectGroups }}      subject:
+{{ range .Cfg.Authelia.FamilySubjectGroups }}        - "group:{{ . }}"
+{{ end }}{{ end }}
+{{ if .Cfg.Authelia.DriveAPIBypass }}    - domain: {{ .Cfg.Host "drive" }}
+      policy: bypass
+      resources:
+        - "^/api/"
+        - "^/seafhttp/"
+        - "^/seafdav/"
+        - "^/media/"
+        - "^/favicon.ico"
+{{ end }}    - domain:
+        - {{ .Cfg.Host "photos" }}
+        - {{ .Cfg.Host "drive" }}
+        - {{ .Cfg.Host "wiki" }}
+        - {{ .Cfg.Host "accounting" }}
+        - {{ .Cfg.Host "shopping" }}
+      policy: {{ .Cfg.Authelia.AppPolicy }}
+{{ end }}
+identity_providers:
+  oidc:
+    claims_policies:
+      kitchenowl:
+        id_token:
+          - email
+          - email_verified
+          - alt_emails
+          - preferred_username
+          - name
+    cors:
+      endpoints:
+        - authorization
+        - token
+        - revocation
+        - userinfo
+    clients:
+      - client_id: immich
+        client_name: Immich Photos
+        client_secret: '{{ envRef "IMMICH_OIDC_SECRET" }}'
+        public: false
+        authorization_policy: one_factor
+        token_endpoint_auth_method: client_secret_post
+        consent_mode: implicit
+        redirect_uris:
+          - {{ .Cfg.URL "photos" }}/auth/login
+          - {{ .Cfg.URL "photos" }}/user-settings
+          - app.immich:///oauth-callback
+        scopes:
+          - openid
+          - profile
+          - email
+        userinfo_signed_response_alg: none
+
+      - client_id: seafile
+        client_name: Seafile Drive
+        client_secret: '{{ envRef "SEAFILE_OIDC_SECRET" }}'
+        public: false
+        authorization_policy: one_factor
+        token_endpoint_auth_method: client_secret_basic
+        consent_mode: implicit
+        redirect_uris:
+          - {{ .Cfg.URL "drive" }}/oauth/callback/
+        scopes:
+          - openid
+          - profile
+          - email
+        userinfo_signed_response_alg: none
+
+      - client_id: affine
+        client_name: AFFiNE Wiki
+        client_secret: '{{ envRef "AFFINE_OIDC_SECRET" }}'
+        public: false
+        authorization_policy: {{ .Cfg.Authelia.AppPolicy }}
+        token_endpoint_auth_method: client_secret_post
+        consent_mode: implicit
+        redirect_uris:
+          - {{ .Cfg.URL "wiki" }}/oauth/callback
+        scopes:
+          - openid
+          - profile
+          - email
+        userinfo_signed_response_alg: none
+
+      - client_id: kitchenowl
+        client_name: KitchenOwl Shopping
+        client_secret: '{{ envRef "KITCHENOWL_OIDC_SECRET" }}'
+        public: false
+        authorization_policy: {{ .Cfg.Authelia.AppPolicy }}
+        token_endpoint_auth_method: client_secret_post
+        consent_mode: implicit
+        # KitchenOwl only reads claims from the id_token (upstream issue #926),
+        # so hydrate it via the claims policy defined above.
+        claims_policy: kitchenowl
+        redirect_uris:
+          - {{ .Cfg.URL "shopping" }}/signin/redirect
+          - kitchenowl:/signin/redirect
+        scopes:
+          - openid
+          - profile
+          - email
+        userinfo_signed_response_alg: none
+
+password_policy:
+  standard:
+    enabled: true
+    min_length: {{ .Cfg.Authelia.PasswordPolicy.MinLength }}
+    max_length: 0
+    require_uppercase: {{ boolStr .Cfg.Authelia.PasswordPolicy.RequireUppercase }}
+    require_lowercase: {{ boolStr .Cfg.Authelia.PasswordPolicy.RequireLowercase }}
+    require_special: {{ boolStr .Cfg.Authelia.PasswordPolicy.RequireSpecial }}
+
+totp:
+  disable: false
+  issuer: "{{ .Cfg.Realm }}"
+  algorithm: {{ .Cfg.Authelia.TotpAlgorithm }}
+  digits: 6
+  period: 30
+  skew: 1
+  secret_size: 32
+
+telemetry:
+  metrics:
+    enabled: true
+    address: "{{ .Cfg.Authelia.MetricsAddress }}"

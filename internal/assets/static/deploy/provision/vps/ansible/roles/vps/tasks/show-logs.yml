@@ -1,0 +1,15 @@
+---
+# ===========================================
+# FINAL TASKS
+# ===========================================
+- name: Display completion message
+  ansible.builtin.debug:
+    msg:
+      - "VPS security hardening completed!"
+      - "IMPORTANT: SSH is now on port {{ ssh_port }}"
+      - "Root login is DISABLED"
+      - "Use: ssh {{ admin_username }}@your_server_ip -p {{ ssh_port }}"
+      - "Firewall (UFW) is enabled"
+      - "Fail2Ban is monitoring SSH attempts"
+      - "ClamAV antivirus is installed"
+      - "Automatic security updates are enabled"

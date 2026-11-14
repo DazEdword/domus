@@ -1,0 +1,31 @@
+- name: Setup Homelab Server
+  hosts: homelab_servers
+  become: true
+
+  tasks:
+    - name: Prepare admin user
+      ansible.builtin.import_tasks: ./tasks/create-admin-user.yml
+
+    - name: System updates
+      ansible.builtin.import_tasks: ../../vps/ansible/roles/vps/tasks/system-updates.yml
+
+    - name: SSH setup
+      ansible.builtin.import_tasks: ./tasks/ssh-setup.yml
+
+    - name: Install Docker
+      ansible.builtin.import_tasks: ../../vps/ansible/roles/vps/tasks/install-docker.yml
+
+    - name: Install SOPS and age
+      ansible.builtin.import_tasks: ../../vps/ansible/roles/vps/tasks/install-sops-age.yml
+
+    - name: Install Go
+      ansible.builtin.import_tasks: ../../vps/ansible/roles/vps/tasks/install-go.yml
+
+    - name: Install Deployment Tools
+      ansible.builtin.import_tasks: ../../vps/ansible/roles/vps/tasks/install-deployment-tools.yml
+
+    - name: Install Lynis
+      ansible.builtin.import_tasks: ../../vps/ansible/roles/vps/tasks/install-audit.yml
+
+    - name: NFS backup mount setup
+      ansible.builtin.import_tasks: ./tasks/nfs-backup-mount.yml

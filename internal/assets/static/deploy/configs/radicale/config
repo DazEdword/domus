@@ -1,0 +1,26 @@
+[server]
+hosts = 0.0.0.0:5232
+max_connections = 20
+max_content_length = 100000000
+timeout = 20
+
+[storage]
+filesystem_folder = /data/collections
+max_sync_token_age = 2592000
+
+[auth]
+type = http_x_remote_user
+
+[web]
+type = internal
+
+[logging]
+level = info
+
+[sharing]
+type = files
+collection_by_map = True
+collection_by_token = True
+permit_create_map = True
+permit_create_token = True
+permit_properties_overlay = True

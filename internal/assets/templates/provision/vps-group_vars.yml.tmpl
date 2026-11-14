@@ -1,0 +1,23 @@
+---
+# VPS connection variables
+# Bootstrap: domus provision vps --bootstrap (overrides ansible_user=root ansible_port=22)
+ansible_host: "{{ .Cfg.RemoteHost }}"
+ansible_user: "{{ j2 "admin_username" }}"
+ansible_port: "{{ j2 "ssh_port" }}"
+
+# Admin user configuration
+admin_username: "{{ .Cfg.RemoteUser }}"
+
+# SSH Configuration
+ssh_port: {{ .Cfg.RemotePort }}
+
+# Firewall rules
+ufw_allowed_ports:
+  - "80/tcp" # HTTP
+  - "443/tcp" # HTTPS
+  - "22/tcp" # Default SSH
+  - "{{ j2c "ssh_port" }}/tcp" # New SSH
+
+# Add your trusted IPs here for SSH access
+# If empty, SSH will be accessible from any IP (less secure)
+ufw_allowed_ips: []

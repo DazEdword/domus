@@ -1,0 +1,390 @@
+# Domus — project source of truth (SAMPLE).
+#
+# Copy to project.yaml in a fresh directory (or let `domus init` seed it) to
+# start a new instance; the values here are placeholders — branding, domains,
+# emails, users and remote hosts are personalization you must set.
+#
+# Everything under deploy/ that is environment-specific is GENERATED from this
+# file by `domus env generate`. Edit this file, then regenerate; never
+# hand-edit generated deploy files (they carry a GENERATED header).
+#
+# `shared` holds values identical across environments; `environments` holds
+# per-environment overrides. Consumed by the domus CLI (deploy/backup/render).
+#
+# The shared block below is also compiled into the CLI (onboard.DefaultBase):
+# a pinned image moved here without its DefaultBase twin fails the drift test.
+
+shared:
+  branding:
+    project_name: Domus Cloud Demo
+    project_slug: domusclouddemo
+  # Service hostnames (<subdomain>.<domain>), identical across environments;
+  # templates resolve them via .Cfg.Host / .Cfg.URL.
+  subdomains:
+    auth: auth
+    calendar: calendar
+    contacts: contacts
+    drive: drive
+    photos: photos
+    wiki: wiki
+    accounting: accounting
+    shopping: shopping
+  images:
+    caddy: caddy:2.11.3
+    caddy_desec: ghcr.io/dazedword/caddy-desec:2.11.3
+    authelia: authelia/authelia:4.39.20
+    radicale: tomsquest/docker-radicale:3.7.5.0
+    immich: ghcr.io/immich-app/immich-server:v3.3.3
+    immich_ml: ghcr.io/immich-app/immich-machine-learning:v3.3.3
+    postgres: tensorchord/vchord-postgres:pg16-v1.1.1
+    valkey: valkey/valkey:8-alpine
+    seafile: seafileltd/seafile-mc:13.0.21
+    seafile_db: mariadb:10.11
+    affine: ghcr.io/toeverything/affine
+    affine_revision: 0.27.4
+    lldap: lldap/lldap:v0.6.3
+    firefly: fireflyiii/core:version-6.7.9
+    kitchenowl_web: tombursch/kitchenowl-web:v0.7.10
+    kitchenowl_back: tombursch/kitchenowl-backend:v0.7.10
+    restic: restic/restic:0.18.1
+    alpine: alpine:3.23.4
+    mailpit: axllent/mailpit:v1.30
+  # Timezones (see README "Timezone policy"):
+  #   timezone      TZ= on infrastructure containers (logs only) and the
+  #                 fallback below; databases take no TZ at all. Keep UTC.
+  #   app_timezone  TZ= on user-facing apps + their schedulers, and
+  #                 seafile TIME_ZONE.
+  timezone: Etc/UTC
+  app_timezone: Europe/Amsterdam
+  postgres:
+    port: 5432
+    user: postgres
+    db_name: postgres
+  authelia:
+    internal_url: http://authelia:9091
+    theme: light
+  redis:
+    cache_provider: redis
+    host: valkey
+    port: 6379
+  seafile:
+    protocol: https
+    mysql_port: 3306
+    ccnet_db: ccnet_db
+    seafile_db: seafile_db
+    seahub_db: seahub_db
+    log_to_stdout: false
+    service_url: http://seafile:8000
+  backup:
+    keep_daily: 7
+    keep_weekly: 4
+    keep_monthly: 6
+
+environments:
+  dev:
+    name: dev
+    display_name: development
+    environment_label: development
+    domain: dev.home
+    tls: internal # self-signed (tls internal)
+    acme_email: dev@local
+    log_level: debug
+    caddy_admin_enabled: true
+    realm: Domus
+    authelia_notifier_disable_startup_check: true
+    debug_features: true
+    immich_workers: 1
+    seafile_http_port: 8000
+    seafile_debug: true
+    admin_email: admin@dev.home
+    smtp:
+      host: localhost
+      port: 1025
+      user: dev@example.com
+      from: dev@example.com
+      insecure: true
+    firefly:
+      app_env: local
+      app_debug: true
+      mail_from: noreply@dev.home
+      mail_encryption: "null"
+    restic:
+      enabled: false
+    backup:
+      daily_schedule: ""
+      weekly_schedule: ""
+    authelia:
+      notifier:
+        smtp_address: smtp://mailpit:1025
+        sender: no-reply@dev.home
+        identifier: mail.dev.home
+        password: changeme
+      drive_api_bypass: false
+      app_policy: one_factor
+      password_policy:
+        min_length: 8
+        require_uppercase: false
+        require_lowercase: false
+        require_special: false
+      totp_algorithm: sha1
+      metrics_address: "tcp://:9959/metrics"
+    affine:
+      smtp_host: mailpit
+      smtp_port: 1025
+      smtp_username: ""
+      smtp_password: ""
+      smtp_sender: AFFiNE <dev@dev.home>
+      smtp_ignore_tls: true
+      oidc_allow_private_network: true
+    lldap:
+      groups: [admin, family]
+      users:
+        - {id: fc-admin, email: admin@dev.home, display_name: Admin, groups: [admin], password: dev-admin-2026}
+        - {id: parent1, email: parent1@dev.home, display_name: Parent One, groups: [admin, family], password: parent1dev}
+        - {id: parent2, email: parent2@dev.home, display_name: Parent Two, groups: [admin, family], password: parent2dev}
+        - {id: child, email: child@dev.home, display_name: Child, groups: [family], password: childdev2026}
+        - {id: playwright-bot, email: playwright-bot@dev.home, display_name: Playwright Bot, groups: [family], password: pw-bot-dev-2026}
+    # External services: edge-hosted stacks outside this compose project
+    # (own repo, own compose, attached to the shared <slug>-edge network —
+    # here domusclouddemo-edge, created manually once per host). Presence =
+    # exposed; there is deliberately no Authelia/LLDAP integration for these.
+    # Declare any other self-managed app you run this way, e.g.:
+    #   external_services:
+    #     my-app:
+    #       subdomain: app          # becomes app.<domain>
+    #       upstream: my-app:8080   # resolvable over the edge network
+    #       description: My self-managed app (own repo, own compose)
+    external_services: {}
+    compose:
+      postgres_user: postgres
+      caddy_desec: false
+      lldap_url: http://lldap:17170
+      mailpit: true
+      avatars: false
+      local_backup: false
+      seafile_smtp_override: false
+      resources: {}
+    access_note: >-
+      Uses self-signed TLS (tls internal). Make sure local DNS resolves
+      (via hosts file or router config): auth.dev.home calendar.dev.home
+      contacts.dev.home photos.dev.home drive.dev.home wiki.dev.home
+      accounting.dev.home shopping.dev.home
+  prod:
+    name: prod
+    display_name: production
+    environment_label: production
+    domain: cloud.example.net
+    tls: acme # Let's Encrypt HTTP-01
+    acme_email: hello@example.net
+    remote_host: "vps.example.net"
+    remote_user: "cloud-admin"
+    remote_port: "22"
+    remote_dir: "/opt/domusclouddemo"
+    log_level: warn
+    caddy_admin_enabled: false
+    realm: Domus
+    authelia_notifier_disable_startup_check: false
+    debug_features: false
+    immich_workers: 2
+    seafile_http_port: 80
+    seafile_debug: false
+    admin_email: admin@example.net
+    smtp:
+      host: smtp.example.net
+      port: 587
+      user: hello@example.net
+      from: hello@example.net
+      insecure: false
+    firefly:
+      app_env: production
+      app_debug: false
+      mail_from: hello@example.net
+      mail_encryption: tls
+    restic:
+      enabled: true
+      repository: b2:example-family-cloud
+    backup:
+      daily_schedule: "0 3 * * *"
+      weekly_schedule: "0 4 * * 0"
+    authelia:
+      notifier:
+        smtp_address: smtp://smtp.example.net:587
+        username: hello@example.net
+        sender: hello@example.net
+        identifier: mail.example.net
+        password: '{{ env "SMTP_PASSWORD" }}'
+        startup_check_address: test@example.net
+      drive_api_bypass: true
+      family_subject_groups: [admin, family]
+      app_policy: two_factor
+      password_policy:
+        min_length: 12
+        require_uppercase: true
+        require_lowercase: true
+        require_special: true
+      totp_algorithm: sha256
+      metrics_address: "tcp://:9959/metrics"
+    affine:
+      smtp_host: smtp.example.net
+      smtp_port: 587
+      smtp_username: hello@example.net
+      smtp_password: __SMTP_PASSWORD__
+      smtp_sender: AFFiNE <hello@example.net>
+      smtp_ignore_tls: false
+    lldap:
+      groups: []
+      users: []
+    # Self-managed apps on the edge — shape documented in the dev block above.
+    external_services: {}
+    compose:
+      postgres_user: fc_admin
+      caddy_desec: false
+      lldap_url: http://localhost:17170
+      mailpit: false
+      avatars: false
+      local_backup: false
+      shared_buffers: 64MB
+      valkey_memory: 256mb
+      immich_node_options: --max-old-space-size=512
+      seafile_smtp_override: true
+      seafile_smtp_host: smtp.example.net
+      seafile_smtp_port: 587
+      seafile_smtp_user: hello@example.net
+      seafile_smtp_insecure: false
+      resources:
+        caddy: {memory: 128M, cpus: "0.5"}
+        authelia: {memory: 256M, cpus: "0.5"}
+        lldap: {memory: 128M, cpus: "0.25"}
+        radicale: {memory: 64M, cpus: "0.25"}
+        postgres: {memory: 384M, cpus: "1.0"}
+        valkey: {memory: 64M, cpus: "0.25"}
+        immich-server: {memory: 1G, cpus: "1.0"}
+        immich-machine-learning: {memory: 512M, cpus: "0.5"}
+        seafile: {memory: 1G, cpus: "0.5"}
+        seafile-db: {memory: 256M, cpus: "0.5"}
+        affine-migration: {memory: 512M, cpus: "0.5"}
+        affine: {memory: 1G, cpus: "1.0"}
+        firefly-app: {memory: 512M, cpus: "0.5"}
+        firefly-cron: {memory: 64M, cpus: "0.1"}
+        kitchenowl-web: {memory: 64M, cpus: "0.1"}
+        kitchenowl-back: {memory: 256M, cpus: "0.5"}
+        restic-scheduler: {memory: 256M, cpus: "0.25"}
+    provision:
+      host_alias: domusclouddemo
+      group_alias: vps_servers
+    access_note: >-
+      Ensure DNS records point cloud.example.net and all subdomains to your
+      server IP.
+  homelab:
+    name: homelab
+    display_name: homelab
+    environment_label: homelab
+    domain: homelab.example.net
+    tls: desec # deSEC DNS-01 challenge
+    acme_email: admin@example.net
+    remote_host: "192.168.1.10"
+    remote_user: "cloud-admin"
+    remote_port: "22"
+    remote_dir: "/opt/domusclouddemo"
+    log_level: info
+    caddy_admin_enabled: true
+    realm: Homelab
+    authelia_notifier_disable_startup_check: false
+    debug_features: false
+    immich_workers: 1
+    seafile_http_port: 80
+    seafile_debug: false
+    admin_email: admin@example.net
+    smtp:
+      host: smtp.example.net
+      port: 587
+      user: hello@example.net
+      from: hello@example.net
+      insecure: false
+    firefly:
+      app_env: production
+      app_debug: false
+      mail_from: hello@example.net
+      mail_encryption: tls
+    restic:
+      enabled: true
+      repository: b2:example-family-cloud-homelab
+    backup:
+      daily_schedule: "0 2 * * *"
+      weekly_schedule: "0 3 * * 0"
+      local_copy: true
+    authelia:
+      notifier:
+        smtp_address: smtp://smtp.example.net:587
+        username: hello@example.net
+        sender: hello@example.net
+        identifier: mail.example.net
+        password: '{{ env "SMTP_PASSWORD" }}'
+        startup_check_address: hello@example.net
+      drive_api_bypass: true
+      app_policy: one_factor
+      password_policy:
+        min_length: 8
+        require_uppercase: true
+        require_lowercase: true
+        require_special: false
+      totp_algorithm: sha256
+      metrics_address: "tcp://0.0.0.0:9959"
+    affine:
+      smtp_name: homelab.example.net
+      smtp_host: smtp.example.net
+      smtp_port: 465
+      smtp_username: hello@example.net
+      smtp_password: __SMTP_PASSWORD__
+      smtp_sender: AFFiNE <hello@example.net>
+      smtp_ignore_tls: false
+      oidc_allow_private_network: true
+    lldap:
+      groups: [admin, family]
+      users:
+        - {id: fc-admin, email: admin@example.net, display_name: Admin, groups: [admin]}
+        - {id: parent1, email: parent1@example.net, display_name: Parent One, groups: [admin, family]}
+        - {id: parent2, email: parent2@example.net, display_name: Parent Two, groups: [family]}
+        - {id: family, email: hello@example.net, display_name: Family, groups: [family]}
+    # Self-managed apps on the edge — shape documented in the dev block above.
+    external_services: {}
+    compose:
+      postgres_user: fc_admin
+      caddy_desec: true
+      lldap_url: http://lldap:17170
+      mailpit: false
+      avatars: true
+      local_backup: true
+      local_backup_mount: /media/backups/cloud
+      shared_buffers: 128MB
+      valkey_memory: 512mb
+      immich_node_options: --max-old-space-size=1024
+      seafile_smtp_override: true
+      seafile_smtp_host: localhost
+      seafile_smtp_port: 1025
+      seafile_smtp_user: admin@example.net
+      seafile_smtp_insecure: true
+      resources:
+        caddy: {memory: 256M, cpus: "0.5"}
+        authelia: {memory: 512M, cpus: "0.5"}
+        lldap: {memory: 128M, cpus: "0.25"}
+        radicale: {memory: 128M, cpus: "0.25"}
+        postgres: {memory: 768M, cpus: "2.0"}
+        valkey: {memory: 256mb, cpus: "0.25"}
+        immich-server: {memory: 2G, cpus: "2.0"}
+        immich-machine-learning: {memory: 1G, cpus: "1.0"}
+        seafile: {memory: 1536M, cpus: "1.0"}
+        seafile-db: {memory: 512M, cpus: "0.5"}
+        affine-migration: {memory: 512M, cpus: "0.5"}
+        affine: {memory: 1G, cpus: "1.0"}
+        firefly-app: {memory: 512M, cpus: "0.5"}
+        firefly-cron: {memory: 64M, cpus: "0.1"}
+        kitchenowl-web: {memory: 64M, cpus: "0.1"}
+        kitchenowl-back: {memory: 256M, cpus: "0.5"}
+        restic-scheduler: {memory: 256M, cpus: "0.25"}
+    provision:
+      host_alias: homelab
+      group_alias: homelab_servers
+    access_note: >-
+      DNS managed via deSEC (DNS-01 challenge). Certificates provisioned
+      automatically.
