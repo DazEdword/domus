@@ -34,6 +34,10 @@ entries:
   - template: immich/immich.json.tmpl
     output: deploy/configs/immich/immich.json
     envs: [dev]
+  - template: seafile/seahub_oauth.py.tmpl
+    output: deploy/configs/seafile/seahub_oauth.py
+    header: "#"
+    scope: shared
   - template: backup/crontab.tmpl
     output: deploy/configs/backup/crontab.{{env}}
     header: "#"
@@ -70,6 +74,13 @@ entries:
     output: deploy/docker/docker-compose.dev.restore.yml
     header: "#"
     envs: [dev]
+  - template: otel/grafana/provisioning/dashboards/default.yml.tmpl
+    output: deploy/configs/otel/grafana/provisioning/dashboards/default.yml
+    header: "#"
+    scope: shared
+  - template: otel/grafana/provisioning/dashboards/all-services.json.tmpl
+    output: deploy/configs/otel/grafana/provisioning/dashboards/all-services.json
+    scope: shared
   - template: provision/homelab-host_vars.yml.tmpl
     output: deploy/provision/homelab/ansible/host_vars/homelab.yml
     header: "#"
@@ -97,7 +108,6 @@ entries:
   - copy: deploy/configs/affine/entrypoint.sh
   - copy: deploy/configs/immich/entrypoint.sh
   - copy: deploy/configs/seafile/entrypoint.sh
-  - copy: deploy/configs/seafile/seahub_oauth.py
   - copy: deploy/configs/backup/entrypoint.sh
   - copy: deploy/configs/backup/pre-backup.sh
     mode: "755"

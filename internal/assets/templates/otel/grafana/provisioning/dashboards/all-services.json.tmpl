@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Domus - All services overview with up/down status",
+  "description": "{{ .Shared.Branding.ProjectName }} - All services overview with up/down status",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -416,7 +416,7 @@
       "targets": [
         {
           "expr": "rate(container_cpu_usage_seconds_total{name=~\".+\"}[5m])",
-          "legendFormat": "{{name}}",
+          "legendFormat": "{{`{{name}}`}}",
           "refId": "A"
         }
       ],
@@ -502,7 +502,7 @@
       "targets": [
         {
           "expr": "container_memory_usage_bytes{name=~\".+\"}",
-          "legendFormat": "{{name}}",
+          "legendFormat": "{{`{{name}}`}}",
           "refId": "A"
         }
       ],
@@ -588,12 +588,12 @@
       "targets": [
         {
           "expr": "rate(container_network_receive_bytes_total{name=~\".+\"}[5m])",
-          "legendFormat": "{{name}} - rx",
+          "legendFormat": "{{`{{name}}`}} - rx",
           "refId": "A"
         },
         {
           "expr": "rate(container_network_transmit_bytes_total{name=~\".+\"}[5m])",
-          "legendFormat": "{{name}} - tx",
+          "legendFormat": "{{`{{name}}`}} - tx",
           "refId": "B"
         }
       ],
@@ -679,12 +679,12 @@
       "targets": [
         {
           "expr": "rate(container_fs_reads_bytes_total{name=~\".+\"}[5m])",
-          "legendFormat": "{{name}} - read",
+          "legendFormat": "{{`{{name}}`}} - read",
           "refId": "A"
         },
         {
           "expr": "rate(container_fs_writes_bytes_total{name=~\".+\"}[5m])",
-          "legendFormat": "{{name}} - write",
+          "legendFormat": "{{`{{name}}`}} - write",
           "refId": "B"
         }
       ],

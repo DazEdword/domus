@@ -298,7 +298,7 @@ services:
           cpus: "{{ .CPUs }}"{{ end }}
 
   restic-scheduler:
-    hostname: domus-{{ .Env }}
+    hostname: {{ .Shared.Branding.ProjectSlug }}-{{ .Env }}
     restart: unless-stopped
     volumes:
       - immich_data:/data/immich:ro
