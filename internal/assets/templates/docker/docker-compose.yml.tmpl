@@ -450,7 +450,7 @@ services:
   restic-scheduler:
     image: {{ .Shared.Images.Restic }}
     container_name: restic-scheduler
-    hostname: domus-backup
+    hostname: {{ .Shared.Branding.ProjectSlug }}-backup
     restart: always
     volumes:
       - immich_data:/data/immich:ro
