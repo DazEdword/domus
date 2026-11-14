@@ -74,6 +74,9 @@ entries:
     output: deploy/configs/otel/grafana/provisioning/dashboards/default.yml
     header: "#"
     scope: shared
+  - template: otel/grafana/provisioning/dashboards/all-services.json.tmpl
+    output: deploy/configs/otel/grafana/provisioning/dashboards/all-services.json
+    scope: shared
   - template: provision/homelab-host_vars.yml.tmpl
     output: deploy/provision/homelab/ansible/host_vars/homelab.yml
     header: "#"
