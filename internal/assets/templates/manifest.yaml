@@ -70,6 +70,10 @@ entries:
     output: deploy/docker/docker-compose.dev.restore.yml
     header: "#"
     envs: [dev]
+  - template: otel/grafana/provisioning/dashboards/default.yml.tmpl
+    output: deploy/configs/otel/grafana/provisioning/dashboards/default.yml
+    header: "#"
+    scope: shared
   - template: provision/homelab-host_vars.yml.tmpl
     output: deploy/provision/homelab/ansible/host_vars/homelab.yml
     header: "#"
