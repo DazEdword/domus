@@ -20,6 +20,7 @@
 <!-- Describe the tests you ran to verify your changes -->
 
 - [ ] Unit tests pass (`mage test:unit`)
+- [ ] E2E tests pass (`mage test:e2e`)
 - [ ] Linters pass (`mage lint:all`)
 - [ ] Manual testing completed
 - [ ] Tested in dev environment

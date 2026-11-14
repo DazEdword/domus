@@ -1,6 +1,6 @@
 # Domus - Your Private Google Replacement
 
-A complete, self-hosted solution for family communication, photo storage, calendar management, and file backup. Built on open-source software and deployed on a single affordable VPS.
+A complete, self-hosted solution for family communication, photo storage, calendar management, and file backup. Built on open-source software and deployed on a single machine — an affordable VPS or a box you own at home.
 
 ## Features
 
@@ -60,7 +60,7 @@ A complete, self-hosted solution for family communication, photo storage, calend
   - Automatic certificate renewal
 
 - **🛡️ Restic** - Automated Backups
-  - Daily encrypted backups to Backblaze B2
+  - Daily encrypted backups to Backblaze B2 (plus a local copy on a mounted disk in homelab)
   - Automatic retention policies
   - Point-in-time recovery
   - Minimal bandwidth usage
@@ -72,10 +72,12 @@ A complete, self-hosted solution for family communication, photo storage, calend
 
 ## Architecture
 
-Everything runs as Docker Compose services on a single VPS. Caddy terminates TLS and
+Everything runs as Docker Compose services on a single machine — a VPS or a
+homelab box. Caddy terminates TLS and
 routes each subdomain through Authelia (forward auth), which authenticates against
 LLDAP's directory. Apps share a VectorChord-enabled Postgres instance and a Valkey cache, with
-MariaDB dedicated to Seafile. Restic snapshots all volumes to Backblaze B2.
+MariaDB dedicated to Seafile. Restic snapshots all volumes to Backblaze B2
+(homelab additionally mirrors them to a local disk).
 
 ### Components
 
@@ -101,7 +103,7 @@ flowchart TD
         KitchenOwl["KitchenOwl<br/>shopping lists"]
     end
 
-    subgraph External["External stacks<br/>(own compose · shared familycloud-edge net)"]
+    subgraph External["External stacks<br/>(own compose · shared <slug>-edge net)"]
         SelfManaged["Self-managed app<br/>your stack, own auth"]
     end
 
@@ -135,10 +137,12 @@ flowchart TD
     Restic ~~~ Apps
 ```
 
-### DNS-01 & LAN / remote access
+### DNS-01 & LAN / remote access (homelab model)
 
-Caddy runs as `caddy-desec`, which completes Let's Encrypt **DNS-01** challenges through the
-deSEC API instead of exposing ports. That frees the public DNS records to point straight at a
+In the homelab model, Caddy runs as `caddy-desec`, which completes Let's Encrypt **DNS-01** challenges through the
+deSEC API instead of exposing ports (the VPS `prod` model uses plain Caddy with
+**HTTP-01**: DNS points at the public IP, ports 80/443 carry the traffic).
+That frees the public DNS records to point straight at a
 **private LAN IP**: a router's DNS/DHCP resolves every `*.homelab.example.net` name to the host
 locally, so on the LAN all services work by real hostname with valid wildcard certs and no
 hairpin NAT. Off-LAN devices open a WireGuard tunnel and become "just another LAN client" — the
@@ -184,7 +188,7 @@ flowchart TD
 
 ### External services (edge-hosted, out-of-stack)
 
-Some services run *outside* this compose project — deployed and operated from
+Some services run _outside_ this compose project — deployed and operated from
 their own repository, with their own stack, database, and secrets. The cloud
 contributes only the **edge** for them: a Caddy site block that terminates TLS
 and reverse-proxies to the service's container over a shared external Docker
@@ -193,9 +197,9 @@ network. Declare them per environment in `project.yaml`:
 ```yaml
 external_services:
   my-app:
-    subdomain: app                 # becomes app.<domain>
-    upstream: my-app-nginx:8080    # resolvable over the edge network
-    description: ...               # optional; rendered in the Caddyfile comment
+    subdomain: app # becomes app.<domain>
+    upstream: my-app-nginx:8080 # resolvable over the edge network
+    description: ... # optional; rendered in the Caddyfile comment
 ```
 
 Rules and semantics:
@@ -210,7 +214,7 @@ Rules and semantics:
   `access_control` is an explicit domain allowlist, so an absent hostname is
   structurally outside SSO's reach.
 - **Shared edge network, name derived from the project slug**
-  (`<project-slug>-edge`; here `familycloud-edge`). Environments that declare
+  (`<project-slug>-edge` — slug `familycloud` gives `familycloud-edge`). Environments that declare
   external services make their Caddy join it (per-env compose overlays — an
   environment with none never sees the network); the external stack joins the
   same network from its own compose project and publishes no host ports.
@@ -278,7 +282,8 @@ flowchart LR
 
 - **Minimum**: 2GB RAM, 2 CPU cores, 50GB storage
 - **Recommended**: 4GB RAM, 2 CPU cores, 100GB storage
-- Single $10-15/month VPS
+- Hosting: a single $10-15/month VPS, **or** any Linux box you own at home
+  (homelab profile — deSEC DNS-01 means it needs no public IP or open ports)
 
 ### Software
 
@@ -300,7 +305,8 @@ flowchart LR
 
 ### External Services
 
-- Domain name (with DNS)
+- Domain name (with DNS) — on [deSEC](https://desec.io/) for the homelab profile's
+  DNS-01 issuance; any provider works for prod
 - Backblaze B2 account (~$0.50-5/month for backups)
 - SMTP credentials (Gmail, Mailgun, etc.)
 
@@ -344,9 +350,9 @@ in `workspaces.yaml` beside the config file (see below), which outranks the
 global `env:` key and the `dev` default but not an explicit `-e`/`--env` or
 `DOMUS_ENV`:
 
-| Env var         | Flag           | Purpose                                              |
-| --------------- | -------------- | ---------------------------------------------------- |
-| `DOMUS_DIR`   | `--dir`        | domus project root                                 |
+| Env var       | Flag           | Purpose                                              |
+| ------------- | -------------- | ---------------------------------------------------- |
+| `DOMUS_DIR`   | `--dir`        | domus project root                                   |
 | `DOMUS_ENV`   | `-e` / `--env` | target environment                                   |
 | `DOMUS_PLAIN` | `--plain`      | ANSI-free output                                     |
 | `DOMUS_THEME` | `--theme`      | `light` / `dark` / `auto` styled output              |
@@ -357,12 +363,12 @@ purpose. They are not domus settings, but shared conventions owned by
 other tools or the OS, so binding them to the `DOMUS_` namespace (or a config
 file) would be wrong and would fight those tools:
 
-| Env var             | Read by                                 | Why it stays external                                                                                                                                        |
-| ------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Env var             | Read by                                 | Why it stays external                                                                                                                                      |
+| ------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SOPS_AGE_KEY_FILE` | secrets service + env loader            | Standard SOPS variable. The external `sops` binary we shell out to reads it too, so the CLI must honor the same name rather than invent an `DOMUS_` alias. |
-| `EDITOR` / `VISUAL` | secrets service                         | The universal "which editor?" convention; `sops edit` respects it directly.                                                                                  |
+| `EDITOR` / `VISUAL` | secrets service                         | The universal "which editor?" convention; `sops edit` respects it directly.                                                                                |
 | `NO_COLOR`          | UI renderer                             | Cross-tool color spec honored by hundreds of CLIs; plain mode is _also_ available as `DOMUS_PLAIN`.                                                        |
-| `XDG_CONFIG_HOME`   | config loading (via `os.UserConfigDir`) | OS-defined location for user config; not ours to namespace.                                                                                                  |
+| `XDG_CONFIG_HOME`   | config loading (via `os.UserConfigDir`) | OS-defined location for user config; not ours to namespace.                                                                                                |
 
 The rule of thumb: **domus's own knobs live in Viper (`DOMUS_*`); variables
 that belong to SOPS, the terminal, or the OS are read as-is** so the CLI stays
@@ -487,20 +493,20 @@ docker compose ps  # Verify all services are running
 
 After deployment (may take 2-3 minutes for all services to start):
 
-| Service     | URL                                 | Purpose                                                                   |
-| ----------- | ----------------------------------- | ------------------------------------------------------------------------- |
-| Auth Portal | `https://auth.yourdomain.com`       | Login & 2FA management                                                    |
-| Calendar    | `https://calendar.yourdomain.com`   | Family calendar & events                                                  |
-| Contacts    | `https://contacts.yourdomain.com`   | Phone & email contacts                                                    |
-| Photos      | `https://photos.yourdomain.com`     | Photo storage & management                                                |
-| Drive       | `https://drive.yourdomain.com`      | File storage & sync                                                       |
-| Wiki        | `https://wiki.yourdomain.com`       | Knowledge base & docs                                                     |
-| Accounting  | `https://accounting.yourdomain.com` | Personal finance manager                                                  |
-| Shopping    | `https://shopping.yourdomain.com`   | KitchenOwl shopping lists & meal planning                                 |
+| Service     | URL                                 | Purpose                                   |
+| ----------- | ----------------------------------- | ----------------------------------------- |
+| Auth Portal | `https://auth.yourdomain.com`       | Login & 2FA management                    |
+| Calendar    | `https://calendar.yourdomain.com`   | Family calendar & events                  |
+| Contacts    | `https://contacts.yourdomain.com`   | Phone & email contacts                    |
+| Photos      | `https://photos.yourdomain.com`     | Photo storage & management                |
+| Drive       | `https://drive.yourdomain.com`      | File storage & sync                       |
+| Wiki        | `https://wiki.yourdomain.com`       | Knowledge base & docs                     |
+| Accounting  | `https://accounting.yourdomain.com` | Personal finance manager                  |
+| Shopping    | `https://shopping.yourdomain.com`   | KitchenOwl shopping lists & meal planning |
 
 Any other hostname you route via `external_services` (e.g. `https://app.yourdomain.com`) is
 served by your own stack over the shared `<project-slug>-edge` Docker network — no SSO, no
-`familycloud-edge` setup beyond creating it once per host. Absent upstream = `502` on that
+network setup beyond creating it once per host. Absent upstream = `502` on that
 hostname only. See [External services](#external-services-edge-hosted-out-of-stack).
 
 ## Configuration
@@ -543,10 +549,10 @@ by `${VAR}` / `__PLACEHOLDER__` as before.
 Everything defaults to **UTC**; a local timezone is opt-in and only ever
 applied to the application layer — never to the databases.
 
-| `project.yaml` key | Value           | Applies to                                                                                                                            |
-| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `timezone`         | `Etc/UTC`       | `TZ=` on infra containers (caddy, authelia, radicale, lldap, immich-ml, affine, seafile): log timestamps only                         |
-| `app_timezone`     | `Europe/Madrid` | `TZ=` on user-facing apps and their schedulers (immich-server, firefly-app, firefly-cron, restic-scheduler) and seafile's `TIME_ZONE` |
+| `project.yaml` key | Value              | Applies to                                                                                                                            |
+| ------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `timezone`         | `Etc/UTC`          | `TZ=` on infra containers (caddy, authelia, radicale, lldap, immich-ml, affine, seafile): log timestamps only                         |
+| `app_timezone`     | `Europe/Amsterdam` | `TZ=` on user-facing apps and their schedulers (immich-server, firefly-app, firefly-cron, restic-scheduler) and seafile's `TIME_ZONE` |
 
 Rationale:
 
@@ -555,7 +561,7 @@ Rationale:
   non-issue for storage.
 - App containers need local time only to _render_ things (photo timelines for
   EXIF-less images, financial day boundaries) and to schedule crons in the
-  user's wall-clock terms (backups at 03:00 Madrid, DST-safe because the
+  user's wall-clock terms (backups at 03:00 Amsterdam, DST-safe because the
   scheduler container itself keeps `app_timezone`).
 - Infrastructure logs stay UTC so they correlate cleanly in Loki/Grafana
   (dashboards render in the viewer's browser timezone anyway).
@@ -582,46 +588,46 @@ For detailed guides, see:
 
 ### DNS Configuration
 
-Point your domain to your VPS IP:
+**Prod (VPS):** point your domain at the server IP:
 
 ```text
 yourdomain.com          A  123.45.67.89
 *.yourdomain.com        A  123.45.67.89
 ```
 
+**Homelab:** the zone lives on deSEC (DNS-01 issuance never touches ports), but the
+_records that matter_ are the LAN ones — your router's DNS/DHCP must resolve
+`*.<domain>` to the box's private IP, and off-LAN devices get the same answers
+through the WireGuard tunnel.
+
 ### User Management
 
-User management is now handled by **LLDAP** (Lightweight LDAP), not YAML files.
+User management is handled by **LLDAP** (Lightweight LDAP), not YAML files.
 
 **Via Web UI:**
 
-- Access LLDAP via SSH tunnel: `ssh -L 17170:localhost:17170 fc-admin@<server>`
+- Access LLDAP via SSH tunnel: `ssh -L 17170:localhost:17170 <remote_user>@<remote_host>`
 - Login with admin credentials from secrets
 - Create/edit users, set passwords, manage groups
 - Users can reset their own passwords via email
 
-**Via Bootstrap Script (declarative JSON):**
-User/group definitions live in `deploy/configs/lldap/bootstrap/<env>/`.
+**Via Bootstrap (declarative, from `project.yaml`):**
+Declare users under `lldap.users` (and `lldap.groups`); `domus env generate` renders
+them into `deploy/configs/lldap/bootstrap/<env>/user-configs/` — those JSON files are
+generated, never hand-written:
+
+```yaml
+# project.yaml — environments.<env>.lldap.users
+- { id: newuser, email: user@example.com, display_name: New User, groups: [family] }
+```
+
+Then regenerate, deploy, and re-run the bootstrap script:
 
 ```bash
-# Seed users from JSON configs
-docker compose exec lldap /app/bootstrap.sh
+domus env generate -e homelab
+domus deploy up -e homelab
+domus deploy shell lldap -e homelab    # then: /app/bootstrap.sh
 ```
-
-Add a new user by creating a JSON file:
-
-```json
-// deploy/configs/lldap/bootstrap/homelab/user-configs/newuser.json
-{
-  "id": "newuser",
-  "email": "user@example.com",
-  "password": "initial-password",
-  "displayName": "New User",
-  "groups": ["family"]
-}
-```
-
-Then deploy and re-run the bootstrap script.
 
 **Important:**
 
@@ -740,7 +746,7 @@ Once configured, all Authelia users can log in to AFFiNE via OIDC with JIT provi
 you declare). Such services run their own login — no Authelia SSO or LLDAP account is involved.
 
 **Prerequisites:** the stack deploys from its own repository, attached to the shared
-`familycloud-edge` network (create once per host: `docker network create familycloud-edge` —
+`<project-slug>-edge` network (create once per host: `docker network create <project-slug>-edge` —
 intentionally manual, setup-specific, never scripted). Until the stack is running, the edge
 returns `502` for that hostname only.
 
@@ -751,34 +757,25 @@ hostname resolves to the private IP there, so it is not crawlable from the publi
 
 ### Built-In Security
 
-✅ Automatic HTTPS with Let's Encrypt
-✅ TOTP 2-Factor Authentication
+✅ Automatic HTTPS (Let's Encrypt HTTP-01 in prod, wildcard DNS-01 via deSEC in homelab)
+✅ TOTP 2-Factor Authentication (required in prod; optional one-factor on the LAN in homelab)
 ✅ Strong password requirements
 ✅ Centralized access control
-✅ Encrypted backups to Backblaze B2
+✅ Encrypted backups to Backblaze B2 (plus local copy in homelab)
 ✅ Automatic security updates
 
 ### Hardening
 
+Host hardening is scripted, not hand-worked — the Ansible playbooks provision each
+model before the first deploy:
+
 ```bash
-# SSH key-only access (disable passwords)
-sudo nano /etc/ssh/sshd_config
-# Set: PasswordAuthentication no
-sudo systemctl restart sshd
-
-# Firewall
-sudo ufw enable
-sudo ufw allow 22/tcp
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-
-# Fail2ban for brute-force protection
-sudo apt install fail2ban
-# Pre-configured in deployment guide
-
-# Automatic security updates
-sudo apt install unattended-upgrades
-sudo dpkg-reconfigure -plow unattended-upgrades
+domus provision vps --bootstrap       # VPS: updates, admin user, key-only SSH on a
+                                      # custom port, UFW (80/443/SSH), Fail2Ban, Docker,
+                                      # ClamAV, unattended-upgrades, sysctl, Lynis
+domus provision homelab --bootstrap   # Homelab: updates, admin user, SSH keys, Docker,
+                                      # Lynis, NFS backup mount — no public-facing
+                                      # services to firewall, so no UFW/Fail2Ban
 ```
 
 ## Secrets Management
@@ -881,28 +878,40 @@ multi-user host, keep the key readable only by the deploy user (`chmod 600`).
 
 ### Backup Status
 
+The CLI wraps the common operations for any environment (local or remote); the raw
+`docker compose exec` forms below are what runs on the host:
+
 ```bash
 # Check backup logs
-docker compose logs restic-scheduler
+domus deploy logs restic-scheduler -e <env>
 
 # List all backups
-docker compose exec restic-scheduler restic snapshots
+domus backup list -e <env>
+
+# Trigger a backup now
+domus backup run -e <env>
 
 # Verify backup integrity
-docker compose exec restic-scheduler restic check
+domus backup verify -e <env>
 ```
 
 ### Recovery
 
 ```bash
-# Restore entire system to date
-docker compose exec restic-scheduler restic restore 2024-01-15T14:30 --target /restore
+# Restore an environment's OWN backup into its primary volumes (overwrite; each env
+# restores only itself). Optional snapshot ID/prefix from `backup list`.
+domus restore -e <env>
+domus restore -e <env> 4f3a2b91
 
-# Restore specific files
-docker compose exec restic-scheduler restic restore latest:path/to/file /restore/
+# Verify a backup end-to-end without touching live data: restores it into dev's
+# disposable _restored volumes (the only cross-env path), then bring the stack down
+domus restore verify --from <env>
+domus restore verify destroy
 
-# Mount backup and browse (read-only)
+# Selective restore from the host: mount the repo read-only and copy what you need
 docker compose exec restic-scheduler restic mount /mnt/backup
+cp -r /mnt/backup/latest/data/photos/specific-album ./
+docker compose exec restic-scheduler umount /mnt/backup
 ```
 
 ## Maintenance
@@ -929,31 +938,31 @@ docker compose exec restic-scheduler restic mount /mnt/backup
 ### Monitoring
 
 ```bash
-# Resource usage
-docker stats
+# Service health / status (local or remote)
+domus deploy health -e <env>
+domus deploy ps -e <env>
 
-# Service logs
-docker compose logs -f <service-name>
+# Service / backup / caddy logs (local or remote)
+domus deploy logs <service> -e <env>
+domus deploy logs restic-scheduler -e <env>
+domus deploy logs caddy -e <env>
 
-# Backup logs
-docker compose logs restic-scheduler
-
-# Caddy access logs
-docker compose logs caddy
+# Resource usage (on the host)
+docker stats --no-stream
 ```
 
 ### Updates
 
 ```bash
-# Pull latest images
-docker compose pull
-
-# Restart all services
-docker compose up -d
+# Pull latest images and recreate — works locally (dev) and remotely (homelab/prod)
+domus deploy up -e <env>
 
 # Verify all running
-docker compose ps
+domus deploy ps -e <env>
 ```
+
+(Raw `docker compose pull && docker compose up -d` only applies on the host the stack
+runs on — and needs the env file + overlay flags there; the CLI wraps both paths.)
 
 ## Troubleshooting
 
@@ -1032,17 +1041,23 @@ docker exec seafile python3 -c "import requests; r = requests.get('https://auth.
    domus deploy up -e prod
    ```
 
-3. **Clear duplicate profiles** (if "Page unavailable"):
+3. **Clear duplicate profiles** (if "Page unavailable") — the DB root password is
+   already in the container's environment:
 
    ```bash
-   ssh fc-admin@<VPS> -p 77 'docker exec seafile-db mysql -uroot -p"$(docker exec seafile-db cat /run/secrets/seafile_db_root_password)" seahub_db -e "DELETE FROM profile_profile WHERE contact_email = '\''<USER_EMAIL>'\'';"'
+   domus deploy shell seafile-db -e prod
+   mysql -uroot -p"$MYSQL_ROOT_PASSWORD" seahub_db \
+     -e "DELETE FROM profile_profile WHERE contact_email = '<USER_EMAIL>';"
    ```
 
-4. **Recreate containers:**
+4. **Recreate containers** (host-side escape hatch when you need per-service
+   `--force-recreate`; the CLI's `deploy restart` recreates the whole stack):
 
    ```bash
-   ssh fc-admin@<VPS> -p 77 'cd /opt/<project_slug> && docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.prod.yml --env-file deploy/env/.env.prod up -d --force-recreate authelia seafile'
+   cd /opt/<project_slug> && docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.prod.yml --env-file deploy/env/.env.prod up -d --force-recreate authelia seafile
    ```
+
+   (In homelab swap the `prod` file names for `homelab`.)
 
 **Important notes:**
 
@@ -1073,43 +1088,53 @@ docker compose restart caddy
 **Services Won't Start**
 
 ```bash
-# Check specific service
-docker compose logs <service>
+# Check specific service (works locally and remotely)
+domus deploy logs <service> -e <env>
 
-# Restart with verbose output
-docker compose logs -f
+# Follow everything
+domus deploy logs -e <env>
 ```
 
 **Backup Failing**
 
 ```bash
 # Verify B2 credentials (decrypted from the SOPS file)
-domus secrets decrypt -e prod -y | grep B2_ACCOUNT_ID
-domus secrets decrypt -e prod -y | grep B2_ACCOUNT_KEY
+domus secrets decrypt -e prod -y | grep B2_ACCOUNT
 
 # Check B2 connectivity
-docker compose exec restic-scheduler restic snapshots
+domus backup list -e prod
 
-# Manual backup test
+# Manual backup run (full, through the CLI)
+domus backup run -e prod
+
+# Path-scoped test, on the host
 docker compose exec restic-scheduler restic backup /data/immich
 ```
 
 ## Performance Optimization
 
-### For 2GB RAM VPS
+### Tight-memory hosting (e.g. 2GB RAM VPS)
+
+Tune `project.yaml` (per environment), then `domus env generate -e <env>` and redeploy —
+these values are rendered into the generated compose files:
 
 ```yaml
-# Reduce Immich memory usage
-IMMICH_WORKERS_PREVIEW: 1
-IMMICH_WORKERS_THUMBNAIL: 1
-
-# Limit database connections
-max_connections = 50
-
-# Reduce Redis memory
-maxmemory 256mb
-maxmemory-policy allkeys-lru
+# project.yaml — environments.prod
+immich_workers:
+  1 # preview/thumbnail workers (rendered as
+  # IMMICH_WORKERS_PREVIEW / _THUMBNAIL)
+compose:
+  shared_buffers: 64MB # PostgreSQL
+  valkey_memory: 256mb # cache ceiling (maxmemory, allkeys-lru)
+  immich_node_options: --max-old-space-size=512
+  resources: # hard caps per service
+    immich-server: { memory: 1G, cpus: '1.0' }
+    seafile: { memory: 1G, cpus: '0.5' }
 ```
+
+The hosting tiers `domus init` picks from your expected user count already set these;
+lower a tier (or upgrade the box) before you start seeing OOM kills. Homelab usually
+has headroom — limits there protect the box, not a rental quota.
 
 ### Docker Monitoring
 
@@ -1123,12 +1148,13 @@ docker inspect $(docker ps -q) | grep -A 2 "Memory"
 
 ## Cost Breakdown
 
-| Service      | Cost              | Purpose               |
-| ------------ | ----------------- | --------------------- |
-| VPS          | $10-15/month      | Server hosting        |
-| Backblaze B2 | $0.50-5/month     | Backup storage        |
-| Domain       | $10-15/year       | Custom domain         |
-| **Total**    | **~$11-20/month** | Complete family cloud |
+| Service      | Cost               | Purpose               |
+| ------------ | ------------------ | --------------------- |
+| VPS (prod)   | $10-15/month       | Server hosting        |
+| Homelab box  | Hardware, one-time | Server hosting (LAN)  |
+| Backblaze B2 | $0.50-5/month      | Backup storage        |
+| Domain       | $10-15/year        | Custom domain         |
+| **Total**    | **~$11-20/month**  | Complete family cloud |
 
 ## Alternatives & Comparisons
 

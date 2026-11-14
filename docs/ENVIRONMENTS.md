@@ -31,7 +31,7 @@ spot. One project, one home at a time.
 # Development (local testing)
 domus deploy up -e dev
 
-# Homelab (publicly accessible homelab)
+# Homelab (a box you own, on your LAN — no public ingress)
 domus deploy up -e homelab
 
 # Production (live deployment)
@@ -62,27 +62,30 @@ Target URL 'http://photos.dev.home/' has an insecure scheme 'http', only the 'ht
 
 ### Staging on a NAS (local network)
 
-For a NAS without a public domain, you have two options:
+A NAS or home server is exactly the **homelab** profile's case: with the domain on
+deSEC, DNS-01 issuance needs no open ports at all — even behind CGNAT — and LAN
+clients resolve the real hostnames to the private IP via your router's DNS (off-LAN
+devices join over WireGuard). Pick `homelab` in `domus init` and deploy as usual.
 
-1. **Keep HTTPS with self-signed certs** — same as dev, clients must trust the CA.
-2. **Use a proper domain with Let's Encrypt** — if the NAS is reachable from the internet on port 80/443.
+If you only want a throwaway test before committing to a domain, use `dev`: same
+stack, `tls internal` self-signed certs, hosts-file resolution, and mailpit.
 
-HTTP-only is not viable because Authelia would refuse to start.
+HTTP-only is not viable in any profile because Authelia would refuse to start.
 
 ## Profile Comparison
 
-| Feature                  | Development   | Homelab              | Production           |
-| ------------------------ | ------------- | -------------------- | -------------------- |
-| **Purpose**              | Local testing | Public homelab       | Live deployment      |
-| **Restart Policy**       | Manual        | Automatic            | Automatic            |
-| **Logging Level**        | Debug         | Info                 | Warn                 |
-| **Resource Limits**      | None          | Tiered by user count | Tiered by user count |
-| **Backups**              | Disabled      | Daily + local copy   | Daily (off-site)     |
-| **2FA Required**         | No            | No (one-factor LAN)  | Yes                  |
+| Feature                  | Development   | Homelab                | Production           |
+| ------------------------ | ------------- | ---------------------- | -------------------- |
+| **Purpose**              | Local testing | Home server on the LAN | Live deployment      |
+| **Restart Policy**       | Manual        | Automatic              | Automatic            |
+| **Logging Level**        | Debug         | Info                   | Warn                 |
+| **Resource Limits**      | None          | Tiered by user count   | Tiered by user count |
+| **Backups**              | Disabled      | Daily + local copy     | Daily (off-site)     |
+| **2FA Required**         | No            | No (one-factor LAN)    | Yes                  |
 | **Domain**               | dev.home      | homelab.example.net    | domain.com           |
-| **SSL**                  | Self-signed   | deSEC DNS-01         | Let's Encrypt        |
-| **Database Performance** | Minimal       | Default              | Optimized            |
-| **Memory Usage**         | Low           | Default              | Optimized            |
+| **SSL**                  | Self-signed   | deSEC DNS-01           | Let's Encrypt        |
+| **Database Performance** | Minimal       | Default                | Optimized            |
+| **Memory Usage**         | Low           | Default                | Optimized            |
 
 ## Development Environment
 
@@ -135,9 +138,9 @@ domus deploy up -e dev
 
 **Via Reverse Proxy (no Authelia — self-managed external apps):**
 
-- Any `external_services` hostname (e.g. https://app.dev.home/) — needs `docker network create
-  familycloud-edge` on this machine and the app's own dev stack attached to it; otherwise the edge
-  returns `502` on that host only
+- Any `external_services` hostname (e.g. https://app.dev.home/) — needs
+  `docker network create <project-slug>-edge` on this machine and the app's own dev stack
+  attached to it; otherwise the edge returns `502` on that host only
 
 **Direct Access (no auth, for quick testing):**
 
@@ -188,19 +191,21 @@ Expected resources on 2GB system:
 
 ### Purpose
 
-- Publicly accessible homelab deployment
-- Real-world testing with actual domain
-- deSEC dynamic DNS with DNS-01 TLS challenges
-- Suitable for NAS or home server exposure
+- A box you own, serving the family cloud on your LAN
+- deSEC dynamic DNS with DNS-01 TLS challenges — **no ports opened to the internet**
+  (works behind CGNAT), wildcard certs cover every subdomain
+- Real hostnames resolve to the private IP via router DNS; off-LAN devices join over
+  a WireGuard tunnel
+- Suitable for any home server or NAS-class hardware
 
 ### Features
 
-- ✅ deSEC DNS-01 TLS (wildcard certificates)
+- ✅ deSEC DNS-01 TLS (wildcard certificates, no public ingress)
 - ✅ Automatic restart on failure
-- ✅ Daily automated backups
+- ✅ Daily automated backups to B2 **plus a local copy** on a mounted disk
 - ✅ Info-level logging
-- ✅ No resource limits (uses available hardware)
-- ✅ 2FA enforcement
+- ✅ Resource limits sized from your expected user count (hardware you own still sets the ceiling)
+- ✅ One-factor auth — the network is yours; HTTPS everywhere anyway
 
 ### Setup
 
@@ -227,7 +232,7 @@ domus deploy health -e homelab
 - Accounting: https://accounting.homelab.example.net/
 - Shopping: https://shopping.homelab.example.net/
 - Any `external_services` hostname (e.g. https://app.homelab.example.net/) — your own stack, joined
-  via the `familycloud-edge` network, no Authelia SSO by design; create `familycloud-edge` once on this host before deploy
+  via the `<project-slug>-edge` network, no Authelia SSO by design; create it once on this host before deploy
 
 ## Production Environment
 
@@ -241,13 +246,15 @@ domus deploy health -e homelab
 
 ### Features
 
-- ✅ Strict resource limits (2GB total)
-- ✅ Error-level logging only
-- ✅ Daily backups (3 AM Europe/Madrid; cron runs with the app timezone)
+- ✅ Strict resource limits (sized by user-count tier; fits a 2GB VPS)
+- ✅ Warn-level logging only
+- ✅ Daily backups (schedule from `backup.daily_schedule` in `project.yaml`; the cron
+  runs in the scheduler's `app_timezone`, data stays UTC)
+- ✅ Off-site backups only (B2 — the local-copy tier is a homelab feature)
 - ✅ Aggressive backup retention
 - ✅ Memory optimizations
 - ✅ Database performance tuning
-- ✅ Immutable admin API
+- ✅ Caddy admin API disabled
 - ✅ 2FA enforcement
 
 ### Pre-Deployment Checklist
@@ -294,8 +301,8 @@ domus deploy logs -e prod | grep -i error
 # Check backup status
 domus deploy logs restic-scheduler -e prod | tail -50
 
-# Verify database connectivity
-docker compose exec immich-db pg_isready -U immich
+# Verify database connectivity (run on the server)
+docker compose exec postgres pg_isready
 docker compose exec seafile-db healthcheck.sh --connect
 ```
 
@@ -326,39 +333,44 @@ docker compose exec seafile-db healthcheck.sh --connect
 
 ### Disaster Recovery
 
+Use the CLI — it wires the compose files, gates confirmations, and keeps each
+environment's restores inside that environment:
+
 ```bash
-# List all available backups
-domus deploy shell restic-scheduler -e prod
-restic snapshots
+# Browse snapshots
+domus backup list -e prod
 
-# Restore specific directory to specific date
-restic restore 2024-01-15T14:30 --target /restore --path=/data/immich
+# Restore the latest (or a pinned) snapshot into prod's primary volumes (overwrite)
+domus restore -e prod
+domus restore -e prod 4f3a2b91
 
-# Restore entire system (nuclear option)
-# Stop services
-domus deploy down -e prod
-
-# Restore from backup
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  exec restic-scheduler restic restore latest --target /
-
-# Restart services
-domus deploy up -e prod
+# Rehearse first, without touching live data: restores into dev's disposable
+# _restored volumes, brings the stack up for inspection
+domus restore verify --from prod
+domus restore verify destroy
 ```
+
+Full teardown/restore cycle: `domus deploy down -e prod` → `domus restore -e prod` →
+`domus deploy up -e prod`. Raw `restic restore` inside the `restic-scheduler`
+container (`domus deploy shell restic-scheduler -e prod`) is available for selective
+surgery — see DEPLOYMENT.md "Restore Procedures".
 
 ## Environment Switching
 
-### Move from Dev to Production
+### Move from Dev to a Hosting Environment
 
 ```bash
 # DO NOT directly move data. Instead:
 
-# 1. Deploy fresh production environment
+# 1. Deploy a fresh hosting environment (prod or homelab)
 domus deploy up -e prod
 
-# 2. Manually configure production users
-# (Start fresh with new passwords in production)
-domus deploy shell authelia -e prod
+# 2. Seed production users — users live in LLDAP, not Authelia config.
+#    Declare them under lldap.users in project.yaml, regenerate, deploy,
+#    and run the bootstrap script (or create them in the LLDAP web UI).
+domus env generate -e prod
+domus deploy up -e prod
+domus deploy shell lldap -e prod   # then: /app/bootstrap.sh
 
 # 3. Test all services in production
 curl -I https://auth.yourdomain.com
@@ -367,36 +379,44 @@ curl -I https://photos.yourdomain.com
 curl -I https://app.yourdomain.com
 ```
 
+### Move between Homelab and VPS
+
+That is a hosting-model change, not a config tweak: re-run `domus init` and pick the
+other profile (the wizard pre-fills from the matching environment) and deploy there.
+Note that `domus restore` deliberately confines each environment to its own backup
+repository — there is no cross-env primary restore — so family data itself moves via
+the apps' own import/export tools (or starts fresh). Rehearse the old environment's
+backups anytime with `domus restore verify --from <env>` before pulling the plug.
+One project, one home at a time.
+
 ## Configuration Management
 
-### Environment Variables
+### Environment Files
 
-Each profile has its own .env file:
-
-```bash
-.env.dev       # Development environment
-.env.homelab   # Homelab environment
-.env.prod      # Production environment (PROTECT THIS!)
-```
-
-**DO NOT commit .env files to git**, especially production files with secrets.
-
-### Adding Custom Configuration
-
-Create environment-specific Caddyfile:
+Each profile has its own generated env file:
 
 ```bash
-# caddy/Caddyfile.dev
-# caddy/Caddyfile.prod
+deploy/env/.env.dev       # Development environment
+deploy/env/.env.homelab   # Homelab environment
+deploy/env/.env.prod      # Production environment
 ```
 
-Reference in docker compose override:
+These files carry **no secrets** (the header says so — every credential comes from
+SOPS-encrypted `deploy/env/secrets.<env>.enc.yaml` at deploy time) and are
+**generated from `project.yaml`** — safe to commit, never hand-edit (a `GENERATED`
+header marks them, and drift fails CI).
 
-```yaml
-# docker-compose.prod.yml
-caddy:
-  volumes:
-    - ./caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
+### Changing Configuration
+
+There is no hand-edited override path: every value a generated file carries comes
+from `project.yaml` (shared block + per-environment overrides), including per-service
+`compose.resources`, image tags, schedules, and `external_services` routing.
+
+```bash
+$EDITOR project.yaml
+domus env generate -e <env>   # or --all
+git diff && git commit
+domus deploy up -e <env>
 ```
 
 ## Troubleshooting by Environment
@@ -444,41 +464,42 @@ docker compose exec restic-scheduler restic snapshots
 
 ## Performance Tuning
 
+All knobs live in `project.yaml` (then `domus env generate -e <env>` + redeploy) —
+never in the generated compose files.
+
 ### Development
 
 - No tuning needed - focus on testing
 
-### Production
+### Homelab & Production
+
+Tiers are sized by expected user count during `domus init`; the resulting keys are
+visible per environment under `compose:`:
 
 ```yaml
-# Optimization settings already in docker-compose.prod.yml
-
-# For high-load scenarios:
-immich-server:
-  environment:
-    IMMICH_WORKERS_PREVIEW: 3
-    IMMICH_WORKERS_THUMBNAIL: 3
-
-# For low-memory scenarios (under 2GB):
-immich-redis:
-  command: redis-server --maxmemory 256mb
-
-# PostgreSQL tuning for large photo libraries
-immich-db:
-  environment:
-    - shared_buffers=1GB
-    - effective_cache_size=2GB
+# project.yaml — environments.<env>.compose / environments.<env>
+compose:
+  shared_buffers: 128MB # PostgreSQL tuning for large photo libraries
+  valkey_memory: 512mb # cache ceiling (prod: 256mb on tight VPS)
+  immich_node_options: --max-old-space-size=1024
+  resources: # per-service memory/cpus limits
+    immich-server: { memory: 2G, cpus: '2.0' }
+immich_workers: 2 # preview/thumbnail worker counts
 ```
+
+For a memory-starved VPS, drop the limits a tier and raise it when `docker stats`
+shows headroom; for high photo churn, raise `immich_workers` first.
 
 ## Cost Analysis
 
-| Environment | Cost         | Purpose                  |
-| ----------- | ------------ | ------------------------ |
-| Dev         | Free         | Local testing            |
-| Homelab     | $5-15/month  | Public homelab (VPS/NAS) |
-| Production  | $10-20/month | Live family cloud        |
+| Environment | Cost                              | Purpose                               |
+| ----------- | --------------------------------- | ------------------------------------- |
+| Dev         | Free                              | Local testing                         |
+| Homelab     | Hardware (one-time) + domain & B2 | Family cloud on a box you already own |
+| Production  | $10-20/month VPS                  | Live family cloud                     |
 
-**Total cost: ~$5-20/month** depending on environment, plus B2 backup storage.
+**Running cost: ~$11-20/month** (domain + Backblaze B2, plus the VPS rental in the
+prod model); homelab amortizes the box you own instead.
 
 ## References
 
@@ -488,17 +509,26 @@ immich-db:
 
 ## Architecture
 
-### Docker Compose SDK
+### Docker Compose: SDK locally, CLI over SSH remotely
 
-This project uses the [Docker Compose SDK](https://docs.docker.com/compose/compose-sdk/) (`github.com/docker/compose/v5`) instead of shelling out to the `docker compose` CLI. The SDK provides a Go-native API for loading, validating, and managing Compose projects.
+Local operations (the `dev` environment, and anything run with `--local`) go through
+the [Docker Compose SDK](https://docs.docker.com/compose/compose-sdk/)
+(`github.com/docker/compose/v5`) instead of shelling out to the `docker compose` CLI.
+The SDK provides a Go-native API for loading, validating, and managing Compose
+projects, and `internal/compose` wraps it, accepting environment variables as a
+`map[string]string` passed to compose-go during project loading for variable
+interpolation.
 
-The `internal/compose` package wraps the SDK and accepts environment variables as a `map[string]string`, which are passed to compose-go during project loading for variable interpolation.
+Remote operations (`prod` and `homelab`, which have a `remote_host`) run the plain
+`docker compose` CLI **over SSH** on the target machine — the CLI decrypts secrets
+locally on the ops machine and injects them into the remote compose invocation as
+environment variables, so the target never holds the age key.
 
 ### Environment Variable Resolution
 
 Environment variables are resolved from two sources:
 
-1. **`.env` files** (`deploy/env/.env.<name>`) — plain-text configuration
+1. **`.env` files** (`deploy/env/.env.<name>`) — generated, plain-text non-secret configuration
 2. **SOPS-encrypted secrets** (`deploy/env/secrets.<name>.enc.yaml`) — sensitive values decrypted at runtime
 
 The `internal/env.Loader` reads both sources and merges them into a single `EnvConfig`. Call `cfg.ToEnvVars()` to get a flat map suitable for Docker Compose interpolation.

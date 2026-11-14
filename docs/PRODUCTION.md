@@ -1,5 +1,9 @@
 # Production Operations Guide
 
+Per-environment operations for a deployed stack. The examples use `prod`; swap `-e prod`
+for `-e homelab` and the same flows apply — the differences are TLS mode (DNS-01 vs
+HTTP-01), auth posture (one- vs two-factor), and the extra local backup copy in homelab.
+
 ## Authelia Admin
 
 Authelia is the SSO/OIDC provider for all services. User management is done via **LLDAP** (Lightweight LDAP), not YAML files.
@@ -8,10 +12,11 @@ Authelia is the SSO/OIDC provider for all services. User management is done via 
 
 #### 1. Access LLDAP Admin UI
 
-LLDAP is **not** exposed publicly. Access it via SSH tunnel:
+LLDAP is **not** exposed publicly — no subdomain routes to it in either hosting
+model. Access it via SSH tunnel (user/host = the environment's `remote_user`/`remote_host` from `project.yaml`):
 
 ```bash
-ssh -L 17170:localhost:17170 fc-admin@<server>
+ssh -L 17170:localhost:17170 <remote_user>@<remote_host>
 ```
 
 Then open `http://localhost:17170` in your browser.
@@ -34,32 +39,34 @@ Send the temporary password to the user out-of-band. They should change it immed
 
 ### Adding Users via Bootstrap Script (Declarative)
 
-User/group definitions live in `deploy/configs/lldap/bootstrap/<env>/`.
+Users are declared in **`project.yaml`** under `lldap.users` (and `lldap.groups`);
+`domus env generate -e <env>` renders them into
+`deploy/configs/lldap/bootstrap/<env>/user-configs/` — never hand-write those JSON
+files, they carry the generated-managed baseline and a redeploy rsyncs the tree.
+
+```yaml
+# project.yaml — environments.<env>
+lldap:
+  users:
+    - { id: newuser, email: user@example.net, display_name: New User, groups: [family] }
+```
+
+Then regenerate, deploy, and seed:
 
 ```bash
-# Seed users from JSON configs
-docker compose exec lldap /app/bootstrap.sh
+domus env generate -e prod
+domus deploy up -e prod
+domus deploy shell lldap -e prod     # then: /app/bootstrap.sh
 ```
 
-To add a new user, create a JSON file:
-
-```json
-// deploy/configs/lldap/bootstrap/prod/user-configs/newuser.json
-{
-  "id": "newuser",
-  "email": "user@example.com",
-  "password": "initial-password",
-  "displayName": "New User",
-  "groups": ["family"]
-}
-```
-
-Then deploy and re-run the bootstrap script.
+`domus init` already seeds this list from your "expected users" answers; the LLDAP
+web UI remains the quick path for one-offs.
 
 ### Removing a User
 
 - **Web UI**: Go to Users → Select user → Delete
-- **JSON configs**: Remove the user's JSON file and re-run bootstrap (does not delete existing users)
+- **Declarative**: remove the entry from `lldap.users` in `project.yaml`, regenerate
+  and re-run bootstrap (removes the config; does not delete existing users)
 
 ### Resetting a Password
 
@@ -108,11 +115,10 @@ From System Admin (`/sys/`):
 If you lose admin access to Seafile:
 
 1. Log in as any Authelia user that has `is_staff=1` in the `ccnet_db.EmailUser` table
-2. If no user has staff access, SSH into the server and fix it directly:
+2. If no user has staff access, shell into the database container (`domus deploy shell seafile-db -e prod`) and fix it directly — the root password is already in the container's environment:
 
 ```bash
-ssh fc-admin@<server> -p 77
-docker exec seafile-db mysql -u root -p$(cat /run/secrets/seafile_db_root_password) \
+mysql -uroot -p"$MYSQL_ROOT_PASSWORD" \
   -e "UPDATE ccnet_db.EmailUser SET is_staff=1 WHERE Email='<your-email>@example.net';"
 ```
 
@@ -151,7 +157,9 @@ domus deploy up -e prod
 
 ## DNS Requirements
 
-Point these records to your server IP:
+Prod (HTTP-01): point these records to the VPS IP and keep ports 80/443 reachable.
+Homelab: nothing points at a public IP — deSEC hosts the zone (DNS-01 never touches
+your ports) and your LAN DNS resolves the same names to the box's private address.
 
 ```
 auth.cloud.example.net
@@ -163,9 +171,10 @@ drive.cloud.example.net
 
 ## Before First Deploy Checklist
 
-- [ ] `domus secrets edit -e prod` — set `SMTP_PASSWORD` to the Zoho app password
-- [ ] `domus secrets edit -e prod` — set `RESTIC_REPOSITORY` to the Backblaze B2 bucket URL
+- [ ] `domus secrets edit -e prod` — set `SMTP_PASSWORD` to your provider's app password
+- [ ] `project.yaml` — set `restic.repository` to the Backblaze B2 bucket URL, then `domus env generate -e prod`
+- [ ] `domus secrets edit -e prod` — set the B2 key pair (`B2_ACCOUNT_ID`, `B2_ACCOUNT_KEY`)
 - [ ] Back up `.sops/prod/keys.txt` (and B2/restic credentials) out-of-band
-- [ ] Add at least one user to LLDAP (via web UI or bootstrap JSON)
+- [ ] Add at least one user to LLDAP (via web UI, or `lldap.users` in `project.yaml` + bootstrap)
 - [ ] Verify DNS records are propagating
 - [ ] Verify ports 80 and 443 are open on the firewall

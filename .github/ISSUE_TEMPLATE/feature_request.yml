@@ -50,19 +50,6 @@ body:
     validations:
       required: true
 
-  - type: dropdown
-    id: complexity
-    attributes:
-      label: Implementation Complexity
-      description: How complex do you think this feature is to implement?
-      options:
-        - Simple (few hours)
-        - Medium (few days)
-        - Complex (week or more)
-        - Very Complex (major refactor)
-    validations:
-      required: true
-
   - type: textarea
     id: context
     attributes:

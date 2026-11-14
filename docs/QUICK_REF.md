@@ -22,8 +22,9 @@ domus config --help  # Every key, its type, default and meaning (generated from 
 ```
 
 `prod` and `homelab` are protected: destructive or disruptive commands
-(`deploy up|down|restart|destroy`, `secrets decrypt`) show operation
-details and require confirmation. Use `--force` (`-y`) to skip in automation.
+(`deploy up|down|restart|destroy`, `secrets edit`, `secrets decrypt`) show
+operation details and require confirmation. Use `--force` (`-y`) to skip in automation.
+`deploy destroy` prompts in **every** environment and wants the word typed.
 
 ## First Time Setup
 
@@ -40,7 +41,8 @@ domus deploy setup -e dev    # age keys + encrypted secrets for dev
 ```bash
 # Quick deploy
 domus deploy up -e dev       # Deploy development
-domus deploy up -e prod      # Deploy production
+domus deploy up -e homelab   # Deploy homelab (remote over SSH)
+domus deploy up -e prod      # Deploy production (remote over SSH)
 
 # Check status
 domus deploy health -e dev
@@ -54,8 +56,9 @@ domus deploy logs immich-server -e dev
 
 ```bash
 # Optional external_services edge (<subdomain>.<domain>): shared external Docker
-# network, created once per host. Intentionally NOT in Ansible/mage/CLI — setup-specific.
-docker network create familycloud-edge
+# network, named after the project slug, created once per host.
+# Intentionally NOT in Ansible/mage/CLI — setup-specific.
+docker network create <project-slug>-edge
 ```
 
 The external stack itself (app, nginx, DB, secrets, backups) is deployed from its own
@@ -76,8 +79,8 @@ domus deploy restart -e dev  # Stop and redeploy
 ### Manage Users
 
 ```bash
-# Users managed via LLDAP
-# Access LLDAP via SSH tunnel: ssh -L 17170:localhost:17170 fc-admin@<server>
+# Users managed via LLDAP (declarative: lldap.users in project.yaml)
+# Access LLDAP via SSH tunnel: ssh -L 17170:localhost:17170 <remote_user>@<remote_host>
 ```
 
 ### Backup & Restore
@@ -98,19 +101,23 @@ domus restore verify --from prod
 
 ### Access Services
 
-| Service  | Dev                       | Production                         |
-| -------- | ------------------------- | ---------------------------------- |
-| Auth     | https://auth.dev.home     | https://auth.cloud.example.net     |
-| Calendar | https://calendar.dev.home | https://calendar.cloud.example.net |
-| Photos   | https://photos.dev.home   | https://photos.cloud.example.net   |
-| Drive    | https://drive.dev.home    | https://drive.cloud.example.net    |
+Replace `cloud.example.net` with your hosting env's domain (`remote`/`domain` in `project.yaml`); in homelab these resolve to the box's LAN IP via router DNS or WireGuard.
+
+| Service  | Dev                       | Homelab / Production      |
+| -------- | ------------------------- | ------------------------- |
+| Auth     | https://auth.dev.home     | https://auth.<domain>     |
+| Calendar | https://calendar.dev.home | https://calendar.<domain> |
+| Photos   | https://photos.dev.home   | https://photos.<domain>   |
+| Drive    | https://drive.dev.home    | https://drive.<domain>    |
 
 ### Configuration
 
+Never edit generated `deploy/` files (Caddyfile, Authelia config, `.env.*`) by hand —
+they carry a `GENERATED` header and drift fails CI. Edit `project.yaml` and regenerate:
+
 ```bash
-nano deploy/configs/caddy/Caddyfile              # Reverse proxy
-nano deploy/configs/authelia/configuration.yml   # Auth config
-nano deploy/env/.env.dev                         # Environment vars
+nano project.yaml                    # the single source of truth
+domus env generate -e dev            # re-render deploy/ for the active env (--all for every env)
 ```
 
 ### Monitoring
@@ -132,22 +139,22 @@ docker inspect <service-name>       # Inspect service
 ## File Locations
 
 ```
-deploy/                     # Deployment files
-├── docker/                # Docker Compose files
-├── env/                   # Environment variables (.env.*)
-│   └── secrets.*.enc.yaml # SOPS-encrypted secrets
-└── configs/               # Service configurations
+project.yaml                # SOURCE OF TRUTH (all env-specific values)
+deploy/                     # GENERATED artifacts (never hand-edit)
+├── docker/                # Docker Compose files (base + per-env overlays + otel)
+├── env/                   # .env.* (non-secret) + secrets.*.enc.yaml (SOPS)
+├── configs/               # Service configurations (caddy, authelia, lldap bootstrap, …)
+└── provision/             # Ansible trees (vps/, homelab/)
 
-secrets/                    # Plaintext secrets (never commit)
-├── dev/
-└── prod/
+.sops/                      # age identity keys (gitignored — BACK THESE UP)
+├── dev/keys.txt
+├── homelab/keys.txt
+└── prod/keys.txt
 ```
 
-## Mage Commands
+## Command Reference (domus)
 
 ```bash
-mage -l                     # See all commands
-
 # Deployment
 domus deploy up -e dev       # Deploy to environment
 domus deploy down -e dev     # Stop services
@@ -156,7 +163,7 @@ domus deploy destroy -e dev  # Destroy (data loss!)
 domus deploy health -e dev   # Check health
 domus deploy logs -e dev     # View logs
 domus deploy logs caddy -e dev  # Service-specific logs
-domus deploy shell -e dev    # Open shell in service
+domus deploy shell authelia -e dev # Open shell in service
 domus deploy ps -e dev       # Show service status
 domus deploy validate -e dev # Validate compose files
 
@@ -180,10 +187,25 @@ domus provision vps           # Run VPS playbook
 domus provision homelab --bootstrap  # Bootstrap homelab
 domus provision homelab       # Run homelab playbook
 
-# Utilities
-mage format:run             # Format YAML files
+# Observability stack (manual start/stop in any environment)
+domus deploy otel up -e dev
+domus deploy otel down -e dev
+domus deploy otel logs -e dev grafana   # or prometheus, loki, alloy, tempo, otel-collector
+
+# Upgrade scaffold when the CLI binary moved versions
+domus upgrade
+```
+
+## Mage (Development Tasks Only)
+
+Product operations run through `domus`; Mage only drives the tooling repo itself:
+
+```bash
+mage -l                     # See all commands
+mage format:run             # Format code (Go, YAML, Markdown)
 mage lint:all               # Lint everything
 mage test:unit              # Run unit tests
+mage demo:bootstrap         # Seed the ephemeral dev instance
 ```
 
 ## Troubleshooting

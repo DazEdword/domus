@@ -261,13 +261,20 @@ my-cloud/
 
 ## Environments
 
-| Environment | Purpose | Protected |
-|-------------|---------|-----------|
-| `dev` | Local development | No |
-| `prod` | Production | Yes |
-| `homelab` | Self-hosted production | Yes |
+Environments are **fixed by the engine** — `dev`, `prod`, `homelab`. A project hosts
+in exactly one place: `domus init` generates `dev` plus one hosting model (`homelab`
+or `prod`); there is no third, custom, or renamed environment.
+
+| Environment | Purpose                             | Protected |
+| ----------- | ----------------------------------- | --------- |
+| `dev`       | Local development                   | No        |
+| `prod`      | VPS hosting (public ingress)        | Yes       |
+| `homelab`   | Family cloud on a box you own (LAN) | Yes       |
 
 Restore is restricted to each environment: `restore -e <env>` (like every other command, it resolves the global `--env/-e`, default `dev`) restores that env's own backup into its primary volumes — the engine refuses cross-env primary restores outright. The only cross-environment path is `restore verify --from <env>`, which pours any env's backup into dev's disposable `_restored` volumes; `restore verify` and its `destroy` disable the global `--env/-e` flag in favor of `--from`.
+
+To move hosting models, re-run `domus init` and pick the other profile — see
+ENVIRONMENTS.md "Move between Homelab and VPS".
 
 ## Secret Management
 
@@ -306,49 +313,24 @@ sops edit deploy/env/secrets.dev.enc.yaml   # equivalent, raw SOPS
 domus secrets decrypt -e dev     # print decrypted secrets to stdout
 ```
 
-### Adding a New Environment
+### Setting Up an Environment
 
-The easiest way to add a new environment is using the setup command:
-
-```bash
-# Automated: creates .sops/<env>/keys.txt, registers the recipient in
-# .sops.yaml, bootstraps deploy/env/secrets.<env>.enc.yaml, copies .env.<env>
-domus deploy setup -e newenv
-
-# Then manually:
-# 1. Fill in real secret values (SMTP password, B2 credentials, etc.)
-domus secrets edit -e newenv
-
-# 2. Edit the generated env file
-nano deploy/env/.env.newenv
-
-# 3. Create docker-compose override
-cp deploy/docker/docker-compose.dev.yml deploy/docker/docker-compose.newenv.yml
-```
-
-Or manually:
+You cannot mint new environment names — `dev`, `prod`, and `homelab` are the closed
+set. What `domus deploy setup -e <env>` does is **activate** an environment that
+exists in `project.yaml` (created there by `domus init`): it generates the age key,
+registers the recipient in `.sops.yaml`, and bootstraps the encrypted secrets file
+with fresh random values:
 
 ```bash
-# 1. Generate age key
-age-keygen -o .sops/newenv/keys.txt
-
-# 2. Add the printed public key to .sops.yaml
-#    (see existing creation_rules for the secrets.newenv.enc.yaml pattern)
-
-# 3. Bootstrap the encrypted secrets file from a freshly generated template
-domus secrets encrypt -e newenv        # create-only; refuses to overwrite
-
-# 4. Fill in non-guessable values
-domus secrets edit -e newenv
-
-# 5. Create .env.newenv (non-secret config)
-cp deploy/env/.env.dev deploy/env/.env.newenv
-#    (edit domain, ports, etc.)
-
-# 6. Create docker-compose override
-cp deploy/docker/docker-compose.dev.yml deploy/docker/docker-compose.newenv.yml
-#    (edit as needed)
+domus deploy setup -e homelab      # .sops/homelab/keys.txt + secrets.homelab.enc.yaml
+domus secrets edit -e homelab      # fill the empty fields: SMTP_PASSWORD,
+                                   # DESEC_TOKEN, B2_ACCOUNT_ID/KEY (AUTHELIA_OIDC_KEY
+                                   # is generated as an RSA key, not left blank)
 ```
+
+Everything else (the `deploy/` tree per environment) comes from `project.yaml` via
+`domus env generate` — there are no per-environment files to copy by hand, and a
+`-e <env>` that is not defined in `project.yaml` fails at config load.
 
 ## Directory Purposes
 
@@ -400,7 +382,10 @@ Docker Compose files. Base file defines all services; override files set environ
 
 ### `/deploy/env`
 
-Environment variable files (non-secret config) and encrypted SOPS secret files. `.env.prod` and `.env.homelab` are protected and must never be committed if they contain any secrets.
+Environment variable files (non-secret config, `GENERATED` from `project.yaml` — a
+`.env.*` never holds a credential, so they are safe to commit) and the encrypted SOPS
+secret files (`secrets.<env>.enc.yaml` — commit only the encrypted form; plaintext
+exists solely transiently during a deploy).
 
 ### `/deploy/configs`
 
@@ -415,7 +400,9 @@ Ansible playbooks for infrastructure provisioning:
 
 ### `/secrets`
 
-**PROTECTED** — Contains unencrypted secret references for local editing. Never commit to git. Organized by environment (`dev/`, `prod/`, `homelab/`).
+**LEGACY, unused** — a pre-SOPS plaintext working-copy folder that stays gitignored
+for backwards compatibility. The CLI neither reads nor writes it; all secret handling
+goes through `deploy/env/secrets.<env>.enc.yaml` (encrypted) and `.sops/` (keys).
 
 ### `/.sops`
 
@@ -453,11 +440,10 @@ domus deploy up -e dev
 # View logs
 domus deploy logs -e dev
 
-# Make changes to configs
-nano deploy/configs/authelia/configuration.yml
-
-# Restart affected service
-docker compose restart authelia
+# Make a config change: edit the source of truth, regenerate, redeploy
+nano project.yaml
+domus env generate -e dev    # re-render deploy/configs/authelia/configuration.yml, etc.
+domus deploy restart -e dev  # (deploy up also pulls + recreates changed services)
 
 # Run health check
 domus deploy health -e dev
@@ -467,7 +453,7 @@ domus deploy health -e dev
 
 ```bash
 # Run backup
-domus backup dev
+domus backup run -e dev
 
 # List snapshots
 domus backup list -e dev
@@ -490,14 +476,14 @@ domus restore verify --from homelab 4f3a2b91
 domus restore verify destroy
 ```
 
-### Production Deployment
+### Production / Homelab Deployment
 
 ```bash
-# Initial provisioning
-domus provision vps
+# Initial provisioning (root SSH on port 22 the first time)
+domus provision vps --bootstrap      # or: domus provision homelab --bootstrap
 
-# Deploy production
-domus deploy up -e prod
+# Deploy
+domus deploy up -e prod              # or: domus deploy up -e homelab
 
 # Monitor
 domus deploy health -e prod
@@ -507,48 +493,70 @@ domus deploy health -e prod
 
 ### Development
 
-- Services auto-restart (`restart: always`)
+- Services do **not** auto-restart (`restart: no` override — crashes stay visible)
 - Debug logging enabled
-- No backups (restic-scheduler sleeps)
+- No backups (restic-scheduler sleeps; manual triggers only)
 - Direct ports exposed (5232, 2283, 8000)
-- Self-signed TLS via Caddy `tls internal`
+- Self-signed TLS via Caddy `tls internal`; mailpit catches mail
+- Runs entirely on the local machine (no `remote_host`)
 
-### Production
+### Production (VPS)
 
 - Services auto-restart (`restart: unless-stopped`)
-- Error-only logging
-- Daily backups (3 AM Europe/Madrid; cron runs with the app timezone)
-- Strict resource limits
-- Let's Encrypt TLS
-- 2FA enforced
+- Warn-level logging
+- Daily backups to B2 — schedule from `backup.daily_schedule` in `project.yaml`,
+  cron fires in `app_timezone`, data timestamps in UTC; off-site only
+- Strict resource limits (`compose.resources`)
+- Let's Encrypt via HTTP-01 — ports 80/443 must be reachable
+- Two-factor enforced; deploys run over SSH to `remote_host`
 
 ### Homelab
 
 - Services auto-restart (`restart: unless-stopped`)
-- Daily backups (2 AM Europe/Madrid; cron runs with the app timezone)
-- SSH-based docker compose execution (runs on remote homelab server)
-- Let's Encrypt TLS
+- Info-level logging
+- Daily backups to B2 **plus a local copy** on a mounted disk (`backup.local_copy`
+  → `compose.local_backup_mount`, NFS-mounted by the homelab playbook); same
+  schedule/timezone semantics as prod, own repository
+- deSEC **DNS-01** via `caddy-desec` (wildcard cert, no open ports); LAN DNS /
+  WireGuard resolve the real hostnames to the private IP
+- One-factor auth (the network is the second factor); deploys run over SSH to
+  `remote_host` like prod
 
 ## Services
 
-| Service | Purpose |
-|---------|---------|
-| caddy / caddy-https | Reverse proxy with TLS termination |
-| authelia | Authentication and 2FA |
-| lldap | Lightweight LDAP for user management |
-| immich | Photo management |
-| seafile | File storage and sharing |
-| affine | Wiki / knowledge base |
-| radicale | CalDAV/CardDAV server |
-| postgres | Primary database |
-| valkey | Redis-compatible cache |
-| mailpit | Email testing (dev) |
-| restic-scheduler | Backup scheduling and execution |
+| Service               | Purpose                                      |
+| --------------------- | -------------------------------------------- |
+| caddy / caddy-desec   | Reverse proxy + TLS (desec build in homelab) |
+| authelia              | Authentication, SSO/OIDC, 2FA                |
+| lldap                 | Lightweight LDAP for user management         |
+| immich-server / -ml   | Photo management + ML worker                 |
+| seafile / seafile-db  | File storage and sharing (MariaDB)           |
+| affine                | Wiki / knowledge base                        |
+| firefly-app / cron    | Personal finance                             |
+| kitchenowl-web / back | Shopping lists & meal planning               |
+| radicale              | CalDAV/CardDAV server                        |
+| postgres              | Shared database (VectorChord)                |
+| valkey                | Redis-compatible cache                       |
+| mailpit               | Email testing (dev only)                     |
+| restic-scheduler      | Backup scheduling and execution              |
 
 ## Adding New Services
 
-1. Add service definition to `deploy/docker/docker-compose.yml`
-2. Create config directory: `mkdir -p deploy/configs/newservice/`
-3. Add environment-specific overrides in `.dev`, `.prod`, `.homelab` files
-4. Add secrets to `deploy/env/secrets.<env>.enc.yaml` via `domus secrets edit -e <env>`
-5. Test in dev first, then production
+The bundled apps are fixed by the embedded compose template — to run **your own** app,
+use an external stack, not a hand-edit of the generated `docker-compose.yml`
+(that file is regenerated from `project.yaml` and drift fails CI):
+
+1. Deploy the app from its **own repository**, attached to the shared
+   `<project-slug>-edge` network (create once per host), publishing no host ports.
+2. Declare the route in `project.yaml` under `external_services`:
+   ```yaml
+   external_services:
+     my-app:
+       subdomain: app # becomes app.<domain>
+       upstream: my-app-nginx:8080 # container/port on the edge network
+       description: My self-managed app
+   ```
+3. `domus env generate -e <env>` renders the Caddy site block; `domus deploy up`
+   exposes it. The app owns its own auth, DB, secrets, and backups — Domus only routes
+   the edge. See README "External services (edge-hosted, out-of-stack)".
+4. Test in dev first, then the hosting environment.
