@@ -1,11 +1,20 @@
-// Package stages derives onboarding progress from artifacts and never
-// records it. Every condition is a fresh read of files, of project.yaml, or
-// of the running stack, so the same honest answer holds in any clone, any
-// checkout, at any interruption point and under any binary — "start over"
-// stays a re-run of the idempotent completing command, not a reset. The
-// package renders nothing: Results carry detail text and the completing
-// command; presentation lives in internal/cli (see renderChecklist there).
-package stages
+// Package onboard is the onboarding domain: the derived stage model and
+// the sequencer that walks it (sequence.go).
+//
+// Progress is derived from artifacts and never recorded. Every condition
+// is a fresh read of files, of project.yaml, or of the running stack, so
+// the same honest answer holds in any clone, any checkout, at any
+// interruption point and under any binary — "start over" stays a re-run
+// of the idempotent completing command, not a reset. The package renders
+// nothing: Results carry detail text and the completing command;
+// presentation lives in internal/cli (see renderChecklist there).
+//
+// The walk is pure choreography — all execution goes through the Runner
+// (the CLI wires it to the real services), all human contact through the
+// Shell (the CLI wires it to the ui.Renderer). That split is what keeps
+// the sequencer free of the presentation layer (depguard): the walker
+// decides WHEN things run; only the seams decide HOW.
+package onboard
 
 import (
 	"context"
@@ -199,7 +208,8 @@ type Resolver struct {
 
 	// StepsProbe reports the first-startup step registry for an
 	// environment (see bootstrap.go). The CLI wires it to the registry
-	// in internal/deploy; stages stays free of that import.
+	// in internal/deploy; this package adapts it through StepsProbe so
+	// the dependency arrows keep pointing down.
 	StepsProbe StepsProbe
 
 	// Fast skips remote deployment probes (each is an SSH dial); local
@@ -217,8 +227,8 @@ type Resolver struct {
 	secrets map[string]vaultLoad
 }
 
-// New wires a resolver with production dependencies.
-func New(paths project.Paths, userConfigPath string) *Resolver {
+// NewResolver wires a resolver with production dependencies.
+func NewResolver(paths project.Paths, userConfigPath string) *Resolver {
 	return &Resolver{
 		Paths:          paths,
 		UserConfigPath: userConfigPath,

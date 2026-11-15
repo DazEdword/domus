@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/stages"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/spf13/cobra"
 )
 
@@ -63,7 +63,7 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 			if strict {
 				failed := 0
 				for _, row := range rep {
-					if stages.Failed(row) {
+					if onboard.Failed(row) {
 						failed++
 					}
 				}

@@ -1,4 +1,4 @@
-package stages
+package onboard
 
 import (
 	"context"
@@ -86,7 +86,7 @@ func TestUnverifiedIsZeroValue(t *testing.T) {
 
 func TestCheckFreshCheckoutWithoutProject(t *testing.T) {
 	root := t.TempDir() // no project.yaml anywhere
-	r := New(project.At(root), missingUserCfg(t))
+	r := NewResolver(project.At(root), missingUserCfg(t))
 	rep := r.Check(context.Background())
 
 	// Environments are discovered from project.yaml: it does not load, so
@@ -112,7 +112,7 @@ func TestCheckFreshCheckoutWithoutProject(t *testing.T) {
 
 func TestCheckProjectDoesNotLoad(t *testing.T) {
 	root := writeProjectYAML(t, "environments:\n  dev:\n broken: {[\n")
-	r := New(project.At(root), missingUserCfg(t))
+	r := NewResolver(project.At(root), missingUserCfg(t))
 	rep := r.Check(context.Background())
 
 	require.Len(t, rep, 3)
@@ -126,7 +126,7 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 	root := writeProjectYAML(t, "shared:\n  branding:\n    project_name: Test Home\n    project_slug: testhome\nenvironments:\n  dev:\n    name: dev\n  homelab:\n    name: homelab\n")
 
 	userCfg := missingUserCfg(t)
-	r := New(project.At(root), userCfg)
+	r := NewResolver(project.At(root), userCfg)
 	rep := r.Check(context.Background())
 
 	// 3 non-env rows + 4 env-scoped stages × 2 environments.
@@ -170,7 +170,7 @@ func TestCheckSampleGeneratedRowsWaitOnKeys(t *testing.T) {
 	generateToDone(t, root)
 
 	userCfg := missingUserCfg(t)
-	r := New(project.At(root), userCfg)
+	r := NewResolver(project.At(root), userCfg)
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Done, rowFor(t, rep, Generation, "").Status)
@@ -195,7 +195,7 @@ func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(userCfg), 0o700))
 	require.NoError(t, os.WriteFile(userCfg, []byte("env: dev\n"), 0o600))
 
-	r := New(project.At(root), userCfg)
+	r := NewResolver(project.At(root), userCfg)
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
 	rep := r.Check(context.Background())
@@ -236,7 +236,7 @@ sops:
             ----
 `), 0o600))
 
-	r := New(project.At(root), missingUserCfg(t))
+	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
 	rep := r.Check(context.Background())
@@ -253,7 +253,7 @@ sops:
 
 func TestForEnvKeepsNonEnvRows(t *testing.T) {
 	root := writeProjectYAML(t, "environments:\n  dev:\n    name: dev\n  prod:\n    name: prod\n")
-	r := New(project.At(root), missingUserCfg(t))
+	r := NewResolver(project.At(root), missingUserCfg(t))
 	rep := r.Check(context.Background())
 
 	filtered := rep.ForEnv("dev")

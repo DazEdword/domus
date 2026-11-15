@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/forms"
@@ -11,7 +12,6 @@ import (
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
 	"github.com/dazedword/domus/internal/secrets"
-	"github.com/dazedword/domus/internal/stages"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -58,7 +58,7 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 					}
 				}
 			}
-			walkOpts, err := sequenceOptions(stageFlag, fromFlag, yes, skipDeploy, root)
+			walkOpts, err := sequenceOptions(stageFlag, fromFlag, yes, root)
 			if err != nil {
 				return err
 			}
@@ -77,39 +77,51 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 			}
 
 			deps := onboard.Deps{
-				Shell:    walkShell{render: root.render},
-				Runner:   stageRunner{root: root, paths: paths},
+				Shell: walkShell{render: root.render},
+				// --skip-deploy is registration, not sequencer policy:
+				// the walk simply cannot run the deploy-side stages.
+				Runner:   stageRunner{root: root, paths: paths}.runner(skipDeploy),
 				Resolver: res,
 			}
 			return onboard.Sequence(cmd.Context(), deps, walkOpts)
 		},
 	}
 
-	cmd.Flags().StringVar(&stageFlag, "stage", "", "run exactly one stage and exit (config|project|generation|keys|secrets|deployment|bootstrap)")
+	cmd.Flags().StringVar(&stageFlag, "stage", "", "run exactly one stage and exit (one of: "+strings.Join(stageIDs(), "|")+")")
 	cmd.Flags().StringVar(&fromFlag, "from", "", "start the walk at this stage, leaving earlier ones alone")
 	cmd.Flags().BoolVar(&yes, "yes", false, "accept every stage offer (risk gates and editors stay interactive)")
 	cmd.Flags().BoolVar(&skipDeploy, "skip-deploy", false, "stop before the deployment stage")
 	return cmd
 }
 
+// stageIDs lists the walk's vocabulary from the stage table itself — the
+// flag help can never drift from what the sequencer accepts.
+func stageIDs() []string {
+	out := make([]string, 0, len(onboard.Order()))
+	for _, id := range onboard.Order() {
+		out = append(out, string(id))
+	}
+	return out
+}
+
 // sequenceOptions validates and translates the flags into the walker's
 // vocabulary. Unknown stage names fail at the door, listing the truth.
-func sequenceOptions(stageFlag, fromFlag string, yes, skipDeploy bool, root *RootCommand) (onboard.SequenceOptions, error) {
-	opts := onboard.SequenceOptions{Yes: yes, SkipDeploy: skipDeploy}
+func sequenceOptions(stageFlag, fromFlag string, yes bool, root *RootCommand) (onboard.SequenceOptions, error) {
+	opts := onboard.SequenceOptions{Yes: yes}
 	if root.envExplicit() {
 		opts.Envs = []string{root.envName()}
 	}
 	if stageFlag != "" {
-		if !stages.Valid(stageFlag) {
-			return opts, fmt.Errorf("unknown stage %q — stages are: %v", stageFlag, stages.Order())
+		if !onboard.Valid(stageFlag) {
+			return opts, fmt.Errorf("unknown stage %q — stages are: %v", stageFlag, onboard.Order())
 		}
-		opts.Only = stages.ID(stageFlag)
+		opts.Only = onboard.ID(stageFlag)
 	}
 	if fromFlag != "" {
-		if !stages.Valid(fromFlag) {
-			return opts, fmt.Errorf("unknown stage %q — stages are: %v", fromFlag, stages.Order())
+		if !onboard.Valid(fromFlag) {
+			return opts, fmt.Errorf("unknown stage %q — stages are: %v", fromFlag, onboard.Order())
 		}
-		opts.From = stages.ID(fromFlag)
+		opts.From = onboard.ID(fromFlag)
 	}
 	return opts, nil
 }
@@ -120,7 +132,7 @@ type walkShell struct {
 	render ui.Renderer
 }
 
-func (s walkShell) Show(rep stages.Report) {
+func (s walkShell) Show(rep onboard.Report) {
 	s.render.Blank()
 	renderChecklist(s.render, rep)
 }
@@ -149,7 +161,24 @@ type stageRunner struct {
 	paths project.Paths
 }
 
-func (a stageRunner) Wizard(ctx context.Context) error {
+// runner registers this walk's completing actions. --skip-deploy simply
+// leaves the deploy-side stages out: an unregistered stage is never
+// offered, only reported.
+func (a stageRunner) runner(skipDeploy bool) onboard.Runner {
+	r := onboard.Runner{
+		onboard.Project:    a.Wizard,
+		onboard.Generation: a.Generate,
+		onboard.Keys:       a.Scaffold,
+		onboard.Secrets:    a.EditSecrets,
+	}
+	if !skipDeploy {
+		r[onboard.Deployment] = a.Deploy
+		r[onboard.Bootstrap] = a.Bootstrap
+	}
+	return r
+}
+
+func (a stageRunner) Wizard(ctx context.Context, _ string) error {
 	_, err := runInitWizard(ctx, a.root, a.paths)
 	if errors.Is(err, forms.ErrAborted) {
 		return onboard.ErrDeclined
@@ -157,7 +186,7 @@ func (a stageRunner) Wizard(ctx context.Context) error {
 	return err
 }
 
-func (a stageRunner) Generate(_ context.Context) error {
+func (a stageRunner) Generate(_ context.Context, _ string) error {
 	svc := render.NewService(a.paths, a.root.progress())
 	res, err := svc.GenerateAll(render.ApplyOptions{})
 	if err != nil {

@@ -14,7 +14,6 @@ import (
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
-	"github.com/dazedword/domus/internal/stages"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,10 +25,10 @@ type fakeShell struct {
 	prompts []string
 	notes   []string
 	shows   int
-	last    stages.Report
+	last    Report
 }
 
-func (s *fakeShell) Show(rep stages.Report) { s.shows++; s.last = rep }
+func (s *fakeShell) Show(rep Report) { s.shows++; s.last = rep }
 
 func (s *fakeShell) Note(text string) { s.notes = append(s.notes, text) }
 
@@ -64,12 +63,22 @@ func (r *fakeRunner) record(key, envName string) error {
 	return nil
 }
 
-func (r *fakeRunner) Wizard(context.Context) error                  { return r.record("wizard", "") }
-func (r *fakeRunner) Generate(context.Context) error                { return r.record("generate", "") }
-func (r *fakeRunner) Scaffold(_ context.Context, e string) error    { return r.record("scaffold", e) }
-func (r *fakeRunner) EditSecrets(_ context.Context, e string) error { return r.record("edit", e) }
-func (r *fakeRunner) Deploy(_ context.Context, e string) error      { return r.record("deploy", e) }
-func (r *fakeRunner) Bootstrap(_ context.Context, e string) error   { return r.record("bootstrap", e) }
+// runner registers every stage the production walk registers, so tests
+// exercise the sequencer's real capability-map behavior: an offered
+// stage must be in the map.
+func (r *fakeRunner) runner() Runner {
+	rec := func(key string) StageFunc {
+		return func(_ context.Context, e string) error { return r.record(key, e) }
+	}
+	return Runner{
+		Project:    rec("wizard"),
+		Generation: rec("generate"),
+		Keys:       rec("scaffold"),
+		Secrets:    rec("edit"),
+		Deployment: rec("deploy"),
+		Bootstrap:  rec("bootstrap"),
+	}
+}
 
 // --- stages seams: vault decrypt + deployment listing under test control ---
 
@@ -142,14 +151,14 @@ func newWalkFixture(t *testing.T) *walkFixture {
 		vault:  &fakeVault{},
 		ps:     &fakePs{},
 	}
-	res := stages.New(project.At(root), filepath.Join(t.TempDir(), "config.yaml"))
+	res := NewResolver(project.At(root), filepath.Join(t.TempDir(), "config.yaml"))
 	res.Loader = f.vault
 	res.LookPath = func(string) (string, error) { return "/usr/bin/sops", nil }
 	res.PsProbe = f.ps.ps
 	// fast=true keeps remote dials out of walk tests entirely; local
 	// listings (dev is local) still run, which is what we're testing.
 	res.Fast = true
-	f.deps = Deps{Shell: f.shell, Runner: f.runner, Resolver: res}
+	f.deps = Deps{Shell: f.shell, Runner: f.runner.runner(), Resolver: res}
 	return f
 }
 
@@ -204,7 +213,7 @@ func (f *walkFixture) keys(t *testing.T, e string) {
 	require.NoError(t, fm.WriteFile(paths.SecretsFile(e), []byte("enc\n"), 0o600))
 }
 
-func rowStatus(rep stages.Report, id stages.ID, envName string) (stages.Status, bool) {
+func rowStatus(rep Report, id ID, envName string) (Status, bool) {
 	for _, res := range rep {
 		if res.Stage == id && res.Env == envName {
 			return res.Status, true
@@ -213,11 +222,11 @@ func rowStatus(rep stages.Report, id stages.ID, envName string) (stages.Status, 
 	return 0, false
 }
 
-func requireRowDone(t *testing.T, rep stages.Report, id stages.ID, envName string) {
+func requireRowDone(t *testing.T, rep Report, id ID, envName string) {
 	t.Helper()
 	st, ok := rowStatus(rep, id, envName)
 	require.True(t, ok, "no %s/%s row in %+v", id, envName, rep)
-	assert.Equal(t, stages.Done, st, "%s/%s", id, envName)
+	assert.Equal(t, Done, st, "%s/%s", id, envName)
 }
 
 // --- the walk ---
@@ -234,11 +243,11 @@ func TestSequenceFullHappyWalk(t *testing.T) {
 	assert.Len(t, f.shell.prompts, 4, "one confirmation each")
 
 	for _, tc := range []struct {
-		id  stages.ID
+		id  ID
 		env string
 	}{
-		{stages.Project, ""}, {stages.Generation, ""}, {stages.Keys, "dev"},
-		{stages.Secrets, "dev"}, {stages.Deployment, "dev"},
+		{Project, ""}, {Generation, ""}, {Keys, "dev"},
+		{Secrets, "dev"}, {Deployment, "dev"},
 	} {
 		requireRowDone(t, f.shell.last, tc.id, tc.env)
 	}
@@ -255,9 +264,9 @@ func TestSequenceSkipOneThenStop(t *testing.T) {
 
 	assert.Empty(t, f.runner.calls, "the skipped stage never ran")
 	assert.Len(t, f.shell.prompts, 1, "later rows are blocked, so nothing was re-asked")
-	st, ok := rowStatus(f.shell.last, stages.Secrets, "dev")
+	st, ok := rowStatus(f.shell.last, Secrets, "dev")
 	require.True(t, ok)
-	assert.Equal(t, stages.Blocked, st)
+	assert.Equal(t, Blocked, st)
 }
 
 func TestSequenceSkipAllLeavesHonestChecklist(t *testing.T) {
@@ -268,9 +277,9 @@ func TestSequenceSkipAllLeavesHonestChecklist(t *testing.T) {
 
 	assert.Empty(t, f.runner.calls)
 	require.NotEmpty(t, f.shell.notes)
-	st, ok := rowStatus(f.shell.last, stages.Generation, "")
+	st, ok := rowStatus(f.shell.last, Generation, "")
 	require.True(t, ok)
-	assert.Equal(t, stages.Blocked, st, "the receipt still reports what remains")
+	assert.Equal(t, Blocked, st, "the receipt still reports what remains")
 }
 
 func TestSequenceYesAcceptsOffersButNeverGates(t *testing.T) {
@@ -287,9 +296,9 @@ func TestSequenceYesAcceptsOffersButNeverGates(t *testing.T) {
 	assert.Empty(t, f.shell.prompts, "--yes asks nothing of the walk…")
 	assert.Equal(t, []string{"wizard", "generate", "scaffold", "deploy"}, f.runner.calls,
 		"…yet every stage ran, gate included")
-	st, ok := rowStatus(f.shell.last, stages.Deployment, "dev")
+	st, ok := rowStatus(f.shell.last, Deployment, "dev")
 	require.True(t, ok)
-	assert.Equal(t, stages.Missing, st, "a declined gate keeps the row honest")
+	assert.Equal(t, Missing, st, "a declined gate keeps the row honest")
 }
 
 func TestSequenceSecretsLoopReaudits(t *testing.T) {
@@ -313,7 +322,7 @@ func TestSequenceSecretsLoopReaudits(t *testing.T) {
 	require.NotEmpty(t, f.shell.notes)
 	assert.Contains(t, f.shell.notes[0], "POSTGRES_PASSWORD", "guidance BEFORE the editor offer")
 	assert.Equal(t, []string{"edit", "deploy"}, f.runner.calls)
-	requireRowDone(t, f.shell.last, stages.Secrets, "dev")
+	requireRowDone(t, f.shell.last, Secrets, "dev")
 }
 
 func TestSequenceSecretsSkipLeavesOpenGuidance(t *testing.T) {
@@ -331,7 +340,7 @@ func TestSequenceSecretsSkipLeavesOpenGuidance(t *testing.T) {
 	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
 
 	assert.Equal(t, []string{"deploy"}, f.runner.calls)
-	requireRowDone(t, f.shell.last, stages.Secrets, "dev")
+	requireRowDone(t, f.shell.last, Secrets, "dev")
 }
 
 func TestSequenceStageStillOpenAfterRunIsNotReoffered(t *testing.T) {
@@ -363,7 +372,7 @@ environments:
 		}
 	}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Only: stages.Keys}))
+	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Only: Keys}))
 
 	assert.Equal(t, []string{"scaffold", "scaffold"}, f.runner.calls, "both envs, no prompts")
 	assert.Empty(t, f.shell.prompts, "--stage IS the confirmation")
@@ -373,7 +382,7 @@ func TestSequenceStageAlreadyDoneNotesInsteadOfRunning(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Only: stages.Project}))
+	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Only: Project}))
 
 	assert.Empty(t, f.runner.calls)
 	require.NotEmpty(t, f.shell.notes)
@@ -388,9 +397,9 @@ func TestSequenceWizardDeclineEndsQuietly(t *testing.T) {
 	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
 
 	assert.Equal(t, []string{"wizard"}, f.runner.calls)
-	st, ok := rowStatus(f.shell.last, stages.Generation, "")
+	st, ok := rowStatus(f.shell.last, Generation, "")
 	require.True(t, ok)
-	assert.Equal(t, stages.Blocked, st, "everything downstream stayed honestly blocked")
+	assert.Equal(t, Blocked, st, "everything downstream stayed honestly blocked")
 }
 
 func TestSequenceFromGateStartsWhereTold(t *testing.T) {
@@ -403,7 +412,7 @@ func TestSequenceFromGateStartsWhereTold(t *testing.T) {
 	// something to walk — and earlier stages are honored, not re-run.
 	f.shell.answers = []string{"y"}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{From: stages.Deployment}))
+	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{From: Deployment}))
 
 	assert.Equal(t, []string{"deploy"}, f.runner.calls)
 	assert.Len(t, f.shell.prompts, 1)

@@ -7,7 +7,7 @@ import (
 )
 
 // CheckStatus is the presentation role of one derived onboarding verdict.
-// The domain semantics live in internal/stages; the CLI maps verdicts to
+// The domain semantics live in internal/onboard; the CLI maps verdicts to
 // these four values so the renderers know markers and colors, not stages.
 type CheckStatus uint8
 

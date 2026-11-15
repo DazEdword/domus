@@ -1,4 +1,4 @@
-package stages
+package onboard
 
 import (
 	"context"
@@ -20,7 +20,7 @@ func stepProbe(steps []FirstStartStep, err error) StepsProbe {
 
 func newBootstrapResolver(t *testing.T, probe StepsProbe) *Resolver {
 	t.Helper()
-	r := New(project.At(auditFixture(t)), "")
+	r := NewResolver(project.At(auditFixture(t)), "")
 	r.LookPath = lookAll
 	r.StepsProbe = probe
 	return r
@@ -96,7 +96,7 @@ func TestCheckBootstrapWaitsOnItsOwnDeployment(t *testing.T) {
 	generateToDone(t, root)
 	keysDev(t, root)
 
-	r := New(project.At(root), missingUserCfg(t))
+	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
 	// dev: empty listing → deployment Missing…

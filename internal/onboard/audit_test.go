@@ -1,4 +1,4 @@
-package stages
+package onboard
 
 import (
 	"context"
@@ -92,7 +92,7 @@ func auditFixture(t *testing.T) string {
 func newAuditResolver(t *testing.T, loader *fakeLoader, lookPath func(string) (string, error)) *Resolver {
 	t.Helper()
 
-	r := New(project.At(auditFixture(t)), "")
+	r := NewResolver(project.At(auditFixture(t)), "")
 	r.Loader = loader
 	r.LookPath = lookPath
 	return r
@@ -154,7 +154,7 @@ sops:
 `), 0o600))
 
 	loader := &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
-	r := New(paths, "")
+	r := NewResolver(paths, "")
 	r.Loader = loader
 	r.LookPath = lookAll
 

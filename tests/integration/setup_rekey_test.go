@@ -14,8 +14,8 @@ import (
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/stages"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -139,7 +139,7 @@ func TestAuditPreflightsForeignVaultEndToEnd(t *testing.T) {
 	require.NoError(t, newService(sb.root, &bytes.Buffer{}).Encrypt(context.Background(), "dev"))
 	rotateIdentity(t, sb, false)
 
-	rep, err := stages.New(project.At(sb.root), "").AuditSecrets(context.Background(), "dev")
+	rep, err := onboard.NewResolver(project.At(sb.root), "").AuditSecrets(context.Background(), "dev")
 	require.Error(t, err)
 	assert.Nil(t, rep)
 	assert.Contains(t, err.Error(), "sealed to a different age key")

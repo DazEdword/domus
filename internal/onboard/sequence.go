@@ -4,21 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/dazedword/domus/internal/stages"
 )
 
 // The sequencer: `domus onboard` walks the derived stage checklist and
-// runs the open stages one confirmation each. It is pure choreography —
-// all execution goes through the Runner (the CLI wires it to the real
-// services), all human contact through the Shell (the CLI wires it to
-// the ui.Renderer). That split is what keeps internal/onboard free of
-// the presentation layer (depguard) and free of the deploy/secrets/render
-// imports: the walker decides WHEN things run; only the seams decide HOW.
-//
-// Everything resumable falls out of the model for free: the walk's
-// starting state is a fresh stages.Check, so "start over" and "pick up
-// where I left off" are the same act, never a mode.
+// runs the open stages one confirmation each. Everything resumable falls
+// out of the model for free: the walk's starting state is a fresh
+// Resolver.Check, so "start over" and "pick up where I left off" are the
+// same act, never a mode.
 
 // ErrDeclined reports a human "no" — a risk gate that declined, an
 // interrupted wizard, an editor offer skipped. It ends one stage's turn,
@@ -38,51 +30,47 @@ type Choice struct {
 // input — the walk then ends, softly, exactly as if the user quit.
 type Shell interface {
 	// Show renders the current checklist.
-	Show(rep stages.Report)
+	Show(rep Report)
 	// Prompt asks one question and returns the chosen Key.
 	Prompt(prompt string, choices ...Choice) (string, error)
 	// Note writes a single line of walk commentary.
 	Note(text string)
 }
 
-// Runner executes the completing action of each stage. Idempotency of
-// the underlying commands is the contract that makes re-walking safe.
-type Runner interface {
-	// Wizard runs the project.yaml form (stage project).
-	Wizard(ctx context.Context) error
-	// Generate renders the deploy/ tree (stage generation).
-	Generate(ctx context.Context) error
-	// Scaffold prepares one environment's keys and vault (stage keys).
-	Scaffold(ctx context.Context, envName string) error
-	// EditSecrets opens the SOPS editor for one environment.
-	EditSecrets(ctx context.Context, envName string) error
-	// Deploy brings one environment's stack up. It carries its own
-	// protected-environment gate: --yes accepts the walk's OFFERS and
-	// never swallows a RISK gate — those are different confirmations.
-	Deploy(ctx context.Context, envName string) error
-	// Bootstrap runs the automatable open first-startup steps and
-	// renders the rest as the guidance table. Phase 0: the table.
-	Bootstrap(ctx context.Context, envName string) error
-}
+// StageFunc completes one stage for the named environment ("" for
+// user- and project-scope stages). Implementations are the same services
+// the individual commands use, idempotent, and they never bypass a risk
+// gate.
+type StageFunc func(ctx context.Context, envName string) error
+
+// Runner registers the completing action per stage — the walk's ONE
+// capability list. A stage is offered only when it appears here, so
+// --skip-deploy is expressed by the CLI leaving the deploy-side entries
+// out, not by a second hardcoded switch that can drift from the first.
+// Two stages get sequencer attention beyond their entry: Secrets is a
+// check→edit→re-audit loop around its action (the action opens the
+// editor; trust lands in the re-audit), and a clean Project run
+// invalidates the resolver, the wizard having rewritten the source of
+// truth.
+type Runner map[ID]StageFunc
 
 type Deps struct {
 	Shell    Shell
 	Runner   Runner
-	Resolver *stages.Resolver
+	Resolver *Resolver
 }
 
-// SequenceOptions maps 1:1 onto the CLI flags of `domus onboard`.
+// SequenceOptions is the walk's selection: which stage(s) are in play
+// and how much asking is waived.
 type SequenceOptions struct {
 	// Only names a single stage to run and exit (--stage).
-	Only stages.ID
+	Only ID
 	// From starts the walk at a stage, skipping anything earlier (--from).
-	From stages.ID
+	From ID
 	// Envs restricts environment-scoped stages (-e). Empty: all.
 	Envs []string
 	// Yes accepts every offer. Risk gates stay interactive regardless.
 	Yes bool
-	// SkipDeploy stops the walk before the deployment stage.
-	SkipDeploy bool
 }
 
 // Sequence walks the checklist. It returns nil for every human outcome
@@ -105,30 +93,24 @@ type walker struct {
 	tried map[string]bool // "stage/env" rows already offered or attempted
 }
 
-func rowKey(res stages.Result) string { return string(res.Stage) + "/" + res.Env }
+func rowKey(res Result) string { return string(res.Stage) + "/" + res.Env }
 
-var fromIndex = func() map[stages.ID]int {
-	m := map[stages.ID]int{}
-	for i, id := range stages.Order() {
+var fromIndex = func() map[ID]int {
+	m := map[ID]int{}
+	for i, id := range Order() {
 		m[id] = i
 	}
 	return m
 }()
 
-// runnable are the stages this build's Runner can complete. Bootstrap is
-// absent on purpose: its registry lands with the bootstrap increment;
-// until then the row is never offered, only reported.
-func (w *walker) runnable(id stages.ID) bool {
-	switch id {
-	case stages.Project, stages.Generation, stages.Keys, stages.Secrets:
-		return true
-	case stages.Deployment, stages.Bootstrap:
-		return !w.opts.SkipDeploy
-	}
-	return false
+// runnable is registration, not a switch: the CLI decided what this
+// walk can complete when it built the Runner map.
+func (w *walker) runnable(id ID) bool {
+	_, ok := w.deps.Runner[id]
+	return ok
 }
 
-func (w *walker) visible(res stages.Result) bool {
+func (w *walker) visible(res Result) bool {
 	if w.opts.Only != "" {
 		return res.Stage == w.opts.Only
 	}
@@ -198,15 +180,15 @@ func (w *walker) run(ctx context.Context) error {
 // No offers: naming the stage IS the confirmation; risk gates still run.
 func (w *walker) runOnly(ctx context.Context) error {
 	rep := w.deps.Resolver.Check(ctx)
-	var open []stages.Result
-	var seen *stages.Result
+	var open []Result
+	var seen *Result
 	for _, res := range rep {
 		if res.Stage != w.opts.Only || !w.visible(res) {
 			continue
 		}
 		row := res
 		seen = &row
-		if res.Status == stages.Missing {
+		if res.Status == Missing {
 			open = append(open, res)
 		}
 	}
@@ -231,11 +213,11 @@ func (w *walker) runOnly(ctx context.Context) error {
 	return nil
 }
 
-func stageStateNote(res stages.Result) string {
+func stageStateNote(res Result) string {
 	switch res.Status {
-	case stages.Done:
+	case Done:
 		return "Stage " + string(res.Stage) + " is already complete."
-	case stages.Blocked:
+	case Blocked:
 		return "Stage " + string(res.Stage) + " cannot run yet — " + res.Detail + "."
 	default:
 		return "Stage " + string(res.Stage) + " is not open: " + res.Detail + "."
@@ -245,14 +227,14 @@ func stageStateNote(res stages.Result) string {
 // firstOpen finds the first checklist row the walk should offer. The
 // report's own order (env-major after the project rows) is the walk's
 // order: finish one environment before starting the next.
-func (w *walker) firstOpen(rep stages.Report) (stages.Result, bool) {
+func (w *walker) firstOpen(rep Report) (Result, bool) {
 	for _, res := range rep {
-		if res.Status != stages.Missing || !w.runnable(res.Stage) || !w.visible(res) || w.tried[rowKey(res)] {
+		if res.Status != Missing || !w.runnable(res.Stage) || !w.visible(res) || w.tried[rowKey(res)] {
 			continue
 		}
 		return res, true
 	}
-	return stages.Result{}, false
+	return Result{}, false
 }
 
 // stageChoices: y runs the stage, n skips this row, s stops the walk
@@ -264,7 +246,7 @@ var stageChoices = []Choice{
 	{Key: "q"},
 }
 
-func (w *walker) offer(res stages.Result) (string, error) {
+func (w *walker) offer(res Result) (string, error) {
 	if w.opts.Yes {
 		return "y", nil
 	}
@@ -275,36 +257,30 @@ func (w *walker) offer(res stages.Result) (string, error) {
 	return w.deps.Shell.Prompt(where+" — "+res.Detail+". Run now?", stageChoices...)
 }
 
-// execute runs the stage's completing action, reporting through notes.
-// ErrDeclined means a human said no somewhere in the chain (wizard
-// abort, risk gate, editor skip): the walk continues, the row is tried.
-func (w *walker) execute(ctx context.Context, res stages.Result) error {
+// execute runs the stage's registered completing action, reporting
+// through notes. ErrDeclined means a human said no somewhere in the
+// chain (wizard abort, risk gate, editor skip): the walk continues, the
+// row is tried.
+func (w *walker) execute(ctx context.Context, res Result) error {
+	fn, ok := w.deps.Runner[res.Stage]
+	if !ok {
+		return ErrDeclined
+	}
 	var err error
 	switch res.Stage {
-	case stages.Project:
-		err = w.deps.Runner.Wizard(ctx)
-		if err == nil {
+	case Secrets:
+		// The registered action opens the editor; the loop around it
+		// re-audits, which is where trust actually lands.
+		err = w.secretsLoop(ctx, res.Env, fn)
+	default:
+		err = fn(ctx, res.Env)
+		if err == nil && res.Stage == Project {
 			// The wizard rewrote the source of truth: every memoized
 			// read — environment lists included — must go.
 			w.deps.Resolver.Invalidate()
 		}
-	case stages.Generation:
-		err = w.deps.Runner.Generate(ctx)
-	case stages.Keys:
-		err = w.deps.Runner.Scaffold(ctx, res.Env)
-	case stages.Secrets:
-		err = w.secretsLoop(ctx, res.Env)
-	case stages.Deployment:
-		err = w.deps.Runner.Deploy(ctx, res.Env)
-		// Nothing to invalidate: deployment state is never memoized —
-		// the next Check re-dials, which is exactly the point.
-	case stages.Bootstrap:
-		// The offer machinery here is deliberately generic: once any
-		// registry step gains a probe and is confirmed open, the row
-		// turns Missing and THIS line offers it — no sequencer change.
-		err = w.deps.Runner.Bootstrap(ctx, res.Env)
-	default:
-		err = ErrDeclined
+		// Deployment state is never memoized: the next Check re-dials,
+		// which is exactly the point.
 	}
 	if errors.Is(err, ErrDeclined) {
 		return ErrDeclined
@@ -327,7 +303,7 @@ func envSuffix(env string) string {
 // clean editor exit. Guidance for every unset key comes from the
 // requirements table's Purpose column; a second round labels the
 // stubborn ones "still empty".
-func (w *walker) secretsLoop(ctx context.Context, envName string) error {
+func (w *walker) secretsLoop(ctx context.Context, envName string, edit StageFunc) error {
 	first := true
 	prev := map[string]bool{}
 	for {
@@ -371,7 +347,7 @@ func (w *walker) secretsLoop(ctx context.Context, envName string) error {
 		if key != "e" {
 			return ErrDeclined
 		}
-		if err := w.deps.Runner.EditSecrets(ctx, envName); err != nil {
+		if err := edit(ctx, envName); err != nil {
 			if !errors.Is(err, ErrDeclined) {
 				w.note("Editor run failed for " + envName + ": " + err.Error())
 			}

@@ -1,4 +1,4 @@
-package stages
+package onboard
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func newProbeResolver(t *testing.T, probe *stubProbe, fast bool) *Resolver {
 	t.Helper()
 
 	// auditFixture: dev is local, homelab carries a remote_host.
-	r := New(project.At(auditFixture(t)), "")
+	r := NewResolver(project.At(auditFixture(t)), "")
 	r.LookPath = lookAll
 	if probe != nil {
 		r.PsProbe = probe.ps
@@ -110,7 +110,7 @@ func TestCheckWiresDeploymentRow(t *testing.T) {
 	generateToDone(t, root)
 	keysDev(t, root)
 
-	r := New(project.At(root), missingUserCfg(t))
+	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: nil} // zero secrets — only deployment matters here
 	r.LookPath = lookNone
 	r.PsProbe = (&stubProbe{containers: []compose.ContainerSummary{csum("caddy", "Up 1 minute")}}).ps

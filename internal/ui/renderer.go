@@ -60,7 +60,7 @@ type Renderer interface {
 	Blank()
 	Table(t Table)
 	// Checklist renders derived status rows: marker, label, detail and an
-	// indented completing-command hint per open row (see internal/stages
+	// indented completing-command hint per open row (see internal/onboard
 	// for the verdict semantics; the mapping lives in the CLI).
 	Checklist(rows []CheckRow)
 	// ConfirmText requires the user to type expected verbatim (e.g. "destroy").

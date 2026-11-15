@@ -1,4 +1,4 @@
-package stages
+package onboard
 
 import (
 	"context"
