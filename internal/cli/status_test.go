@@ -34,10 +34,12 @@ func TestStatusPlainChecklist(t *testing.T) {
 	assert.Contains(t, out, "keys prod")
 	assert.Contains(t, out, "waiting on generation")
 	assert.Contains(t, out, "unverified")
-	assert.Contains(t, out, "not checked by this build")
-	// Hints never advertise commands this build does not have.
-	assert.NotContains(t, out, "secrets check")
-	assert.NotContains(t, out, "deploy bootstrap")
+	assert.Contains(t, out, "not yet automatable")
+	// Hints never advertise commands this build lacks, and unwired or
+	// unverified rows advertise none at all: the bootstrap pointer is
+	// detail text, not a hint arrow.
+	assert.NotContains(t, out, "→ domus deploy bootstrap")
+	assert.NotContains(t, out, "→ domus secrets check")
 }
 
 func TestStatusHeaderActiveEnv(t *testing.T) {

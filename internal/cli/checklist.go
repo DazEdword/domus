@@ -30,6 +30,18 @@ func (c *RootCommand) stageResolver(paths project.Paths, fast bool) *stages.Reso
 		return st.Containers, nil
 	}
 	res.Fast = fast
+	// Stage 7 reads the step registry through a neutral adapter — the
+	// cycle rule (stages never imports deploy) stays intact.
+	res.StepsProbe = func(context.Context, string) ([]stages.FirstStartStep, error) {
+		registered := deploy.Steps()
+		out := make([]stages.FirstStartStep, 0, len(registered))
+		for _, s := range registered {
+			out = append(out, stages.FirstStartStep{
+				ID: s.ID, Service: s.Service, Title: s.Title, Automated: s.Auto,
+			})
+		}
+		return out, nil
+	}
 	return res
 }
 

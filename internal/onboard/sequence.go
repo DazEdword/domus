@@ -60,6 +60,9 @@ type Runner interface {
 	// protected-environment gate: --yes accepts the walk's OFFERS and
 	// never swallows a RISK gate — those are different confirmations.
 	Deploy(ctx context.Context, envName string) error
+	// Bootstrap runs the automatable open first-startup steps and
+	// renders the rest as the guidance table. Phase 0: the table.
+	Bootstrap(ctx context.Context, envName string) error
 }
 
 type Deps struct {
@@ -119,7 +122,7 @@ func (w *walker) runnable(id stages.ID) bool {
 	switch id {
 	case stages.Project, stages.Generation, stages.Keys, stages.Secrets:
 		return true
-	case stages.Deployment:
+	case stages.Deployment, stages.Bootstrap:
 		return !w.opts.SkipDeploy
 	}
 	return false
@@ -295,6 +298,11 @@ func (w *walker) execute(ctx context.Context, res stages.Result) error {
 		err = w.deps.Runner.Deploy(ctx, res.Env)
 		// Nothing to invalidate: deployment state is never memoized —
 		// the next Check re-dials, which is exactly the point.
+	case stages.Bootstrap:
+		// The offer machinery here is deliberately generic: once any
+		// registry step gains a probe and is confirmed open, the row
+		// turns Missing and THIS line offers it — no sequencer change.
+		err = w.deps.Runner.Bootstrap(ctx, res.Env)
 	default:
 		err = ErrDeclined
 	}

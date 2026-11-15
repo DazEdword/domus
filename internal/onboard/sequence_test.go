@@ -69,6 +69,7 @@ func (r *fakeRunner) Generate(context.Context) error                { return r.r
 func (r *fakeRunner) Scaffold(_ context.Context, e string) error    { return r.record("scaffold", e) }
 func (r *fakeRunner) EditSecrets(_ context.Context, e string) error { return r.record("edit", e) }
 func (r *fakeRunner) Deploy(_ context.Context, e string) error      { return r.record("deploy", e) }
+func (r *fakeRunner) Bootstrap(_ context.Context, e string) error   { return r.record("bootstrap", e) }
 
 // --- stages seams: vault decrypt + deployment listing under test control ---
 

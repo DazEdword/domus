@@ -212,3 +212,16 @@ func (a stageRunner) Deploy(ctx context.Context, envName string) error {
 	RenderDeployOutcome(a.root.render, res)
 	return nil
 }
+
+// Bootstrap walks through the first-startup checklist: same table as
+// `domus deploy bootstrap`, same gate, same honest Phase 0 answer.
+func (a stageRunner) Bootstrap(ctx context.Context, envName string) error {
+	automatable, _, err := renderBootstrapTable(ctx, a.root.render, envName, "")
+	if err != nil {
+		return err
+	}
+	if declined := bootstrapPhase0(a.root.render, automatable); declined != nil {
+		return declined
+	}
+	return bootstrapGateAndRun(ctx, a.root, envName)
+}

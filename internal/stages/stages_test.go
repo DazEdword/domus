@@ -204,10 +204,13 @@ func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
 	assert.Equal(t, Done, rowFor(t, rep, Keys, "dev").Status)
 
 	// dev's keys are complete: secrets now gets a real verdict from the
-	// (fake) decrypt; deployment stays an un-wired row for now.
+	// (fake) decrypt; deployment and bootstrap stay un-wired rows.
 	secretsRow := rowFor(t, rep, Secrets, "dev")
 	assert.Equal(t, Done, secretsRow.Status)
 	assert.Contains(t, secretsRow.Detail, "required secrets set")
+	// The deployment checker exists now; the production probe is wired
+	// by the CLI, and this bare resolver has none — an honest
+	// "not wired", never a guessed verdict.
 	assert.Equal(t, Unverified, rowFor(t, rep, Deployment, "dev").Status)
 	assert.Equal(t, Unverified, rowFor(t, rep, Bootstrap, "dev").Status)
 

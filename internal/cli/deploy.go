@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/spf13/cobra"
 )
 
@@ -242,7 +244,55 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(up, down, destroy, logs, health, ps, shell, restart, validate, setup, newOtelCommand(root))
+	// The line the two words risk blurring, stated in help:
+	// setup scaffolds files before the stack exists; bootstrap
+	// initializes app state after the stack is up.
+	var bootstrapStep string
+	var bootstrapCheck bool
+	bootstrap := &cobra.Command{
+		Use:   "bootstrap",
+		Short: "First-startup app initialization for a running stack (setup is before; bootstrap is after)",
+		Long: "A healthy `deploy up` leaves the stack started but not usable: directory admins\n" +
+			"must set passwords, object stores need their first account, workspaces and\n" +
+			"backup repositories must be created, and the mail promise is unproven. This\n" +
+			"registry lists those steps in order, with exact entry points and vault keys.\n" +
+			"Phase 0 ships them as guidance — none are automatable yet, and that honest\n" +
+			"state is what the onboarding checklist shows; as automation lands, steps flip\n" +
+			"to open/done here and in domus status without anything else changing.\n" +
+			"--check prints the same table for scripts; guidance-only steps never fail it\n" +
+			"(no verdict exists to fail on). --step narrows to one step.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if _, err := root.requireProject(); err != nil {
+				return err
+			}
+			envName := root.envName()
+
+			automatable, matched, err := renderBootstrapTable(cmd.Context(), root.render, envName, bootstrapStep)
+			if err != nil {
+				return err
+			}
+			if bootstrapCheck || matched == 0 {
+				return nil
+			}
+			if automatable == 0 {
+				root.render.Note("No steps are automatable yet — the table above is the checklist.")
+				return nil
+			}
+
+			// As soon as Done/Run implementations land, the offer and the
+			// run below become real; Phase 0 never reaches them.
+			err = bootstrapGateAndRun(cmd.Context(), root, envName)
+			if errors.Is(err, onboard.ErrDeclined) {
+				return nil // approve() already said "Cancelled"
+			}
+			return err
+		},
+	}
+	bootstrap.Flags().StringVar(&bootstrapStep, "step", "", "limit the table to one step id")
+	bootstrap.Flags().BoolVar(&bootstrapCheck, "check", false, "print the table only — no offers (CI-safe; guidance never fails)")
+
+	cmd.AddCommand(up, down, destroy, logs, health, ps, shell, restart, validate, setup, bootstrap, newOtelCommand(root))
 	return cmd
 }
 

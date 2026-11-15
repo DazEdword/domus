@@ -1,10 +1,10 @@
 // Package stages derives onboarding progress from artifacts and never
-// records it. Every condition is a fresh read of files or of project.yaml,
-// so the same honest answer holds in any clone, any checkout, at any
-// interruption point and under any binary — "start over" stays a re-run
-// of the idempotent completing command, not a reset. The package renders
-// nothing: Results carry detail text and the completing command;
-// presentation lives in internal/cli (see renderChecklist there).
+// records it. Every condition is a fresh read of files, of project.yaml, or
+// of the running stack, so the same honest answer holds in any clone, any
+// checkout, at any interruption point and under any binary — "start over"
+// stays a re-run of the idempotent completing command, not a reset. The
+// package renders nothing: Results carry detail text and the completing
+// command; presentation lives in internal/cli (see renderChecklist there).
 package stages
 
 import (
@@ -197,6 +197,11 @@ type Resolver struct {
 	// daemon/SSH was unreachable — also unverified, not "missing".
 	PsProbe func(ctx context.Context, envName string) ([]compose.ContainerSummary, error)
 
+	// StepsProbe reports the first-startup step registry for an
+	// environment (see bootstrap.go). The CLI wires it to the registry
+	// in internal/deploy; stages stays free of that import.
+	StepsProbe StepsProbe
+
 	// Fast skips remote deployment probes (each is an SSH dial); local
 	// listings are cheap and always run. A skipped row is unverified
 	// with an honest detail, never a stale claim.
@@ -236,7 +241,7 @@ func (r *Resolver) Project() *config.Project { return r.proj }
 // threads cancellation into the decrypt probe now, and into the compose
 // and HTTP probes as they land, without an API change.
 func (r *Resolver) Check(ctx context.Context) Report {
-	rep := make(Report, 0, 3+4*len(r.envNames()))
+	rep := make(Report, 0, 3+3*len(r.envNames()))
 	rep = append(rep, r.checkConfig(), r.checkProject())
 	rep = append(rep, r.checkGeneration(rep))
 
@@ -259,6 +264,8 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, r.checkSecrets(ctx, def, name))
 			case Deployment:
 				rep = append(rep, r.checkDeployment(ctx, def, name))
+			case Bootstrap:
+				rep = append(rep, r.checkBootstrap(ctx, def, name))
 			default:
 				rep = append(rep, unwiredRow(def, name))
 			}
@@ -413,7 +420,10 @@ func blockedRow(def stageDef, envName string, upstream ID) Result {
 }
 
 // unwiredRow is what a stage still without a checker owes the user: an
-// honest "no verdict" — no hint, no claim.
+// honest "no verdict" — no hint, no claim. As of the bootstrap
+// increment every stage has a checker; this remains the safe answer for
+// a seam a caller never wired (tests, foreign embeds) and for any stage
+// the table grows later.
 func unwiredRow(def stageDef, envName string) Result {
 	return Result{Stage: def.id, Env: envName,
 		Detail: "not checked by this build"}
