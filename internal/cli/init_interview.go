@@ -1,4 +1,4 @@
-package wizard
+package cli
 
 import (
 	"context"
@@ -23,12 +23,12 @@ type (
 )
 
 // Result reports what init wrote so the CLI can render next steps.
-type Result struct {
+type interviewResult struct {
 	Path         string
 	Environments []string
 }
 
-// Run drives the onboarding wizard and writes project.yaml under paths.
+// runProjectInterview drives the init interview and writes project.yaml under paths.
 // ctx cancels every prompt: Ctrl+C (SIGINT cancels the context in main)
 // aborts mid-form, styled and accessible alike — nothing is ever written
 // after a cancellation.
@@ -40,8 +40,8 @@ type Result struct {
 // starts from the built-in defaults (see project.DefaultBase), so init can create
 // the template in any directory. cfg reads project.yaml — the CLI passes a
 // *config.Manager.
-func Run(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts Options) (*Result, error) {
-	w := &wizard{Session: forms.New(ctx, opts)}
+func runProjectInterview(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts forms.Options) (*interviewResult, error) {
+	w := &projectInterview{Session: forms.New(ctx, opts)}
 
 	existing, err := project.ExistingOrDefaults(cfg, paths)
 	if err != nil {
@@ -77,13 +77,13 @@ func Run(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opt
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Path: paths.ProjectFile, Environments: proj.SortedEnvironmentNames()}, nil
+	return &interviewResult{Path: paths.ProjectFile, Environments: proj.SortedEnvironmentNames()}, nil
 }
 
-// wizard binds the shared form session to the project prompts: every
+// projectInterview binds the shared form session to the project prompts: every
 // section builds groups through Session.Group, whose current values
 // double as their defaults.
-type wizard struct {
+type projectInterview struct {
 	*forms.Session
 }
 
@@ -91,7 +91,7 @@ type wizard struct {
 // projectSlugPattern): the value becomes the docker compose project name
 // and the /opt/<slug> folder, so the wizard refuses on the spot anything
 // the generator would later reject.
-func (w *wizard) slugInput(title string, value *string) *huh.Input {
+func (w *projectInterview) slugInput(title string, value *string) *huh.Input {
 	return w.Input(title, value).Validate(func(v string) error {
 		if strings.TrimSpace(v) == "" {
 			if w.Accessible() && *value != "" {

@@ -1,4 +1,4 @@
-package wizard
+package cli
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	paths := project.At(t.TempDir())
 	loader := stubLoader{proj: &config.Project{Shared: project.DefaultBase()}}
 
-	res, err := Run(ctx, paths, loader, Options{Accessible: true})
+	res, err := runProjectInterview(ctx, paths, loader, Options{Accessible: true})
 	require.ErrorIs(t, err, forms.ErrAborted)
 	assert.Nil(t, res)
 	_, statErr := os.Stat(filepath.Join(t.TempDir(), "nothing"))
@@ -44,7 +44,7 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 // it last read) only to be refused by the belt-and-braces project.Spec guard —
 // nothing invalid ever reaches project.yaml.
 func TestAccessibleSlugAnswerKeepsCurrent(t *testing.T) {
-	w := &wizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
+	w := &projectInterview{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
 
 	slug := "familycloud"
 	require.NoError(t, w.slugInput("Project Slug", &slug).RunAccessible(io.Discard, strings.NewReader("\n")))

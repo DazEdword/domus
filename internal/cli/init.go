@@ -10,7 +10,6 @@ import (
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
-	"github.com/dazedword/domus/internal/wizard"
 	"github.com/spf13/cobra"
 )
 
@@ -99,8 +98,8 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 // command and the onboarding sequencer run it — one wizard, two entry
 // points, so "embedded in the walk" can never behave differently from
 // "run standalone".
-func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizard.Result, error) {
-	res, err := wizard.Run(ctx, paths, root.config, root.wizardOptions())
+func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*interviewResult, error) {
+	res, err := runProjectInterview(ctx, paths, root.config, root.wizardOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -137,13 +136,13 @@ func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
 // piped stdout — all resolved by ui.New) opts into huh's accessibility
 // mode, and styled runs inherit the renderer's resolved palette so forms
 // and line output share one color scheme.
-func (c *RootCommand) wizardOptions() wizard.Options {
+func (c *RootCommand) wizardOptions() forms.Options {
 	plain := c.render == nil || c.render.Plain()
 	if plain {
-		return wizard.Options{Accessible: true}
+		return forms.Options{Accessible: true}
 	}
 	colors := ui.StylesFor(c.cfg.GetString("theme")).Colors()
-	return wizard.Options{Palette: wizard.Palette{
+	return forms.Options{Palette: forms.Palette{
 		Header:  colors.Header,
 		Info:    colors.Info,
 		Success: colors.Success,
@@ -156,7 +155,7 @@ func (c *RootCommand) wizardOptions() wizard.Options {
 // initPaths resolves the target root for init itself. Unlike every other
 // command, init runs BEFORE a project marker exists, so a not-found result
 // falls back to the current directory: the wizard then seeds the new
-// project.yaml from the built-in defaults (see wizard.DefaultBase). Any
+// project.yaml from the built-in defaults (see project.DefaultBase). Any
 // other discovery failure (permissions, unreadable cwd) surfaces rather
 // than being masked as "fresh start". Pass --dir to choose the target root
 // explicitly.

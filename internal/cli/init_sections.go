@@ -1,4 +1,4 @@
-package wizard
+package cli
 
 import (
 	"fmt"
@@ -14,7 +14,7 @@ import (
 // collectAnswers walks the wizard sections in order. Each section is a
 // small form boundary, so defaults and validation stay testable on the
 // project.Answers model and the user can cancel between any two sections.
-func (w *wizard) collectAnswers(a *project.Answers, existing *config.Project) error {
+func (w *projectInterview) collectAnswers(a *project.Answers, existing *config.Project) error {
 	// "Your project" opens the wizard: the slug names the /opt/<slug>
 	// deploy folder, the compose project, and every volume, so every
 	// later answer can show a default derived from it.
@@ -42,7 +42,7 @@ func (w *wizard) collectAnswers(a *project.Answers, existing *config.Project) er
 	return w.remote(a)
 }
 
-func (w *wizard) start(a *project.Answers, existing *config.Project) error {
+func (w *projectInterview) start(a *project.Answers, existing *config.Project) error {
 	hosting := a.Hosting
 	hostOptions := make([]huh.Option[string], 0, len(project.HostingOptions))
 	for _, option := range project.HostingOptions {
@@ -74,7 +74,7 @@ func (w *wizard) start(a *project.Answers, existing *config.Project) error {
 // Both screens validate: the name must not be empty, and whatever slug
 // leaves this section — derived or hand-typed — must satisfy the tight
 // slug contract.
-func (w *wizard) yourProject(a *project.Answers) error {
+func (w *projectInterview) yourProject(a *project.Answers) error {
 	prevName := a.ProjectName
 	if err := w.Group("Your project",
 		w.RequiredInput("Project name", &a.ProjectName),
@@ -92,7 +92,7 @@ func (w *wizard) yourProject(a *project.Answers) error {
 	)
 }
 
-func (w *wizard) identity(a *project.Answers) error {
+func (w *projectInterview) identity(a *project.Answers) error {
 	if err := w.Group("Identity and network",
 		w.RequiredInput("Primary domain", &a.Domain),
 		w.Input("Auth realm", &a.Realm).
@@ -110,7 +110,7 @@ func (w *wizard) identity(a *project.Answers) error {
 	return nil
 }
 
-func (w *wizard) hostnames(a *project.Answers) error {
+func (w *projectInterview) hostnames(a *project.Answers) error {
 	if err := w.Group("Service hostnames",
 		huh.NewConfirm().Title("Use the standard service hostnames?").Value(&a.StandardHostnames),
 	); err != nil {
@@ -127,7 +127,7 @@ func (w *wizard) hostnames(a *project.Answers) error {
 	return w.Group("Custom service hostnames", fields...)
 }
 
-func (w *wizard) mail(a *project.Answers) error {
+func (w *projectInterview) mail(a *project.Answers) error {
 	if err := w.Group("Outbound mail",
 		huh.NewConfirm().Title("Configure outbound SMTP?").Value(&a.SMTPEnabled),
 	); err != nil {
@@ -152,7 +152,7 @@ func (w *wizard) mail(a *project.Answers) error {
 	return nil
 }
 
-func (w *wizard) family(a *project.Answers) error {
+func (w *projectInterview) family(a *project.Answers) error {
 	count := strconv.Itoa(a.VisibleUserCount())
 	if err := w.Group("Family accounts",
 		w.Input("How many family members will use this?", &count),
@@ -192,7 +192,7 @@ func (w *wizard) family(a *project.Answers) error {
 	return nil
 }
 
-func (w *wizard) backups(a *project.Answers) error {
+func (w *projectInterview) backups(a *project.Answers) error {
 	// dev is generated automatically and never reaches this form. The chosen
 	// homelab/prod environment is the only environment whose backup settings
 	// can be edited here.
@@ -209,7 +209,7 @@ func (w *wizard) backups(a *project.Answers) error {
 	)
 }
 
-func (w *wizard) remote(a *project.Answers) error {
+func (w *projectInterview) remote(a *project.Answers) error {
 	if err := w.Group("Remote server",
 		w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost),
 		w.Input("SSH user", &a.RemoteUser),
