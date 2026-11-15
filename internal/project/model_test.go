@@ -1,4 +1,4 @@
-package wizard
+package project
 
 import (
 	"testing"

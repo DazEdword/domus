@@ -4,14 +4,19 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/dazedword/domus/internal/project"
 )
 
 type EnvName string
 
+// The names themselves are canonical in internal/project (project.Env*):
+// the environment vocabulary belongs to what a project is, this package
+// just types it for loading what one declares.
 const (
-	EnvDev     EnvName = "dev"
-	EnvProd    EnvName = "prod"
-	EnvHomelab EnvName = "homelab"
+	EnvDev     EnvName = project.EnvDev
+	EnvProd    EnvName = project.EnvProd
+	EnvHomelab EnvName = project.EnvHomelab
 )
 
 var validEnvs = []EnvName{EnvDev, EnvProd, EnvHomelab}

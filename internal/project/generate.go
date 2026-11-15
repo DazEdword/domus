@@ -1,20 +1,19 @@
-// Package wizard generates the fundamental project.yaml source of truth.
-// It is the prerequisite of the rest of onboarding: `domus init` collects
-// answers, this package turns them into a fully explicit config.Project —
-// every knob the config loader deliberately does NOT default (see the
-// loader's hands-off policy) is written out here from profile presets.
-package wizard
+// This file holds the spec itself: the explicit project.yaml document a
+// domus project is built from, its hosting profiles, and the slug
+// contract. See the package comment for the domain; the interactive
+// authoring of these answers lives in internal/cli.
+package project
 
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/env"
 )
 
 // Header is the source-of-truth preamble written above a generated
@@ -44,20 +43,20 @@ const (
 )
 
 // EnvName is the project.yaml environment a hosting profile deploys to.
-// The names are the canonical env.Env* constants — one source of truth for
+// The names are this package's canonical Env* constants — one source of truth for
 // wizard defaulting, the summary line, and the generated environment key.
 func (h Hosting) EnvName() string {
 	if h == HostingHomelab {
-		return string(env.EnvHomelab)
+		return EnvHomelab
 	}
-	return string(env.EnvProd)
+	return EnvProd
 }
 
 // Shared fallbacks for the wizard, normalization, and presets: naming them
 // here keeps every layer spelling the same default the same way.
 const (
-	defaultSMTPPort         = "587"
-	defaultSSHPort          = "22"
+	DefaultSMTPPort         = "587"
+	DefaultSSHPort          = "22"
 	defaultLocalBackupMount = "/srv/backups"
 	remoteDirPrefix         = "/opt/"
 	devDomain               = "dev.home"
@@ -88,9 +87,9 @@ func DefaultSubdomains() map[string]string {
 // it (<slug>-<service>-<n>) stay comfortable.
 var projectSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-// validateProjectSlug is the shared guard for the wizard prompt and
+// ValidateSlug is the shared guard for the wizard prompt and
 // Spec.Validate: whatever the wizard accepts, the generator must accept.
-func validateProjectSlug(slug string) error {
+func ValidateSlug(slug string) error {
 	if !projectSlugPattern.MatchString(slug) {
 		return fmt.Errorf("must start with a lowercase letter or digit, use only lowercase letters, digits, hyphens, and underscores, and be at most 63 characters (it becomes the docker compose project name and the /opt/<slug> folder)")
 	}
@@ -100,7 +99,7 @@ func validateProjectSlug(slug string) error {
 // projectSlugFrom derives the machine slug from a human project name:
 // lowercased, words joined by single hyphens, punctuation folded away,
 // capped at the pattern's length limit. The result is always exactly what
-// validateProjectSlug accepts — or empty, when the name holds nothing a
+// ValidateSlug accepts — or empty, when the name holds nothing a
 // slug could be built from (the caller then falls back to asking).
 func projectSlugFrom(name string) string {
 	var b strings.Builder
@@ -183,7 +182,7 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
-	if err := validateProjectSlug(s.ProjectSlug); err != nil {
+	if err := ValidateSlug(s.ProjectSlug); err != nil {
 		return fmt.Errorf("project slug %q is invalid: %w", s.ProjectSlug, err)
 	}
 	if len(s.Users) == 0 {
@@ -223,7 +222,7 @@ func (s Spec) Project() (config.Project, error) {
 	shared.AppTimezone = orDefault(s.Timezone, config.DefaultTimezone)
 
 	envs := map[string]config.Deployment{
-		string(env.EnvDev):  s.devEnv(),
+		EnvDev:              s.devEnv(),
 		s.Hosting.EnvName(): s.hostingEnv(groups),
 	}
 	return config.Project{Shared: shared, Environments: envs}, nil
@@ -261,7 +260,7 @@ func (s Spec) remoteDir() string {
 }
 
 func (s Spec) remotePort() string {
-	return orDefault(s.RemotePort, defaultSSHPort)
+	return orDefault(s.RemotePort, DefaultSSHPort)
 }
 
 func (s Spec) provisionAliases() (host, group string) {
@@ -277,4 +276,21 @@ func (s Spec) provisionAliases() (host, group string) {
 		return s.ProjectSlug, "homelab_servers"
 	}
 	return s.ProjectSlug, "vps_servers"
+}
+
+// WriteSpec persists the rendered project.yaml and reads it back
+// through the config seam: a generated file the loader rejects can never
+// report success. Mode 0o644 is deliberate: project.yaml carries no
+// credentials (SOPS placeholders only, asserted by tests), and keeping it
+// world-readable lets every reader of the source of truth — backup jobs,
+// other deploy users, hand-edit tooling — do its job without sudo.
+func WriteSpec(cfg ConfigLoader, paths Paths, data []byte) (*config.Project, error) {
+	if err := os.WriteFile(paths.ProjectFile, data, 0o644); err != nil {
+		return nil, fmt.Errorf("failed to write %s: %w", paths.ProjectFile, err)
+	}
+	proj, err := cfg.Load(paths.ProjectFile)
+	if err != nil { // should not happen; we just generated it
+		return nil, err
+	}
+	return proj, nil
 }

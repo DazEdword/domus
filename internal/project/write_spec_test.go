@@ -1,4 +1,4 @@
-package wizard
+package project
 
 import (
 	"os"
@@ -9,17 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/project"
 )
 
 // TestWriteAndReloadRoundTrip covers the disk-touching half of the wizard
 // without a terminal: what init writes must be what the loader reads back.
 func TestWriteAndReloadRoundTrip(t *testing.T) {
-	paths := project.At(t.TempDir())
+	paths := At(t.TempDir())
 	data, err := testSpec(HostingVPS).YAML()
 	require.NoError(t, err)
 
-	proj, err := writeAndReload(&config.Manager{}, paths, data)
+	proj, err := WriteSpec(&config.Manager{}, paths, data)
 	require.NoError(t, err)
 	require.FileExists(t, paths.ProjectFile)
 	assert.Equal(t, []string{"dev", "prod"}, proj.SortedEnvironmentNames())
@@ -31,10 +30,10 @@ func TestWriteAndReloadRoundTrip(t *testing.T) {
 }
 
 // TestWriteAndReloadSurfacesWriteError pins that a failed write never
-// reaches the reload — the loader must not see a half-written project.
+// reaches the reload — the loader must not see a half-written
 func TestWriteAndReloadSurfacesWriteError(t *testing.T) {
-	paths := project.At(filepath.Join(t.TempDir(), "missing", "dir"))
-	_, err := writeAndReload(&config.Manager{}, paths, []byte("{}\n"))
+	paths := At(filepath.Join(t.TempDir(), "missing", "dir"))
+	_, err := WriteSpec(&config.Manager{}, paths, []byte("{}\n"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write")
 }

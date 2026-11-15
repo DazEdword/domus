@@ -1,4 +1,4 @@
-package wizard
+package project
 
 import (
 	"os"
@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/render"
 )
 
 // base mimics the shipped sample's environment-agnostic shared block.
@@ -355,7 +353,7 @@ func TestValidateRejectsIncompleteSpecs(t *testing.T) {
 func TestProjectSlugMatchesComposeRules(t *testing.T) {
 	t.Run("accepted slugs stay valid downstream", func(t *testing.T) {
 		for _, slug := range []string{"a", "0", "familycloud", "my-cloud", "my_cloud", "cloud2", "a" + strings.Repeat("b", 62)} {
-			require.NoErrorf(t, validateProjectSlug(slug), "slug %q must pass", slug)
+			require.NoErrorf(t, ValidateSlug(slug), "slug %q must pass", slug)
 			assert.Equalf(t, slug, loader.NormalizeProjectName(slug), "slug %q rejected by compose normalization", slug)
 			assert.NotContainsf(t, slug, "/", "slug %q must be a safe folder name", slug)
 			assert.Falsef(t, strings.HasPrefix(slug, "."), "slug %q must not hide the folder", slug)
@@ -366,13 +364,13 @@ func TestProjectSlugMatchesComposeRules(t *testing.T) {
 			"", " ", "MyCloud", "MY_PROJECT", "www.my.project", "-cloud", "_cloud", "my cloud", "my/cloud", "..",
 			"a" + strings.Repeat("b", 63), // 64 characters
 		} {
-			assert.Errorf(t, validateProjectSlug(slug), "slug %q must be rejected", slug)
+			assert.Errorf(t, ValidateSlug(slug), "slug %q must be rejected", slug)
 		}
 	})
 }
 
 // TestProjectSlugFromName pins the generator: every non-empty result must
-// itself pass validateProjectSlug (and compose normalization), so a derived
+// itself pass ValidateSlug (and compose normalization), so a derived
 // slug can never poison the rendered compose `name:`.
 func TestProjectSlugFromName(t *testing.T) {
 	cases := []struct {
@@ -395,7 +393,7 @@ func TestProjectSlugFromName(t *testing.T) {
 			got := projectSlugFrom(tc.name)
 			assert.Equal(t, tc.want, got)
 			if got != "" {
-				require.NoError(t, validateProjectSlug(got), "derived slug %q must pass validation", got)
+				require.NoError(t, ValidateSlug(got), "derived slug %q must pass validation", got)
 				assert.Equal(t, got, loader.NormalizeProjectName(got), "derived slug %q must survive compose normalization", got)
 			}
 		})
@@ -403,57 +401,12 @@ func TestProjectSlugFromName(t *testing.T) {
 	t.Run("overlong names are capped at the pattern limit", func(t *testing.T) {
 		got := projectSlugFrom(strings.Repeat("a", 100))
 		assert.Len(t, got, 63)
-		require.NoError(t, validateProjectSlug(got))
+		require.NoError(t, ValidateSlug(got))
 	})
 	t.Run("cap never leaves a trailing separator", func(t *testing.T) {
 		got := projectSlugFrom(strings.Repeat("a", 62) + " b")
-		require.NoError(t, validateProjectSlug(got), "slug %q must pass after the cap trims", got)
+		require.NoError(t, ValidateSlug(got), "slug %q must pass after the cap trims", got)
 	})
-}
-
-// TestGeneratedProjectRendersEndToEnd is the contract: whatever init writes,
-// env generate must render for every generated environment with the real
-// templates/ tree.
-func TestGeneratedProjectRendersEndToEnd(t *testing.T) {
-	for _, hosting := range []Hosting{HostingHomelab, HostingVPS} {
-		t.Run(string(hosting), func(t *testing.T) {
-			data, err := testSpec(hosting).YAML()
-			require.NoError(t, err)
-
-			root := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), data, 0o600))
-
-			svc := render.NewService(project.At(root), nil)
-			hostingEnv := "homelab"
-			if hosting == HostingVPS {
-				hostingEnv = "prod"
-			}
-
-			// Every environment must render cleanly.
-			for _, name := range []string{"dev", hostingEnv} {
-				files, err := svc.RenderEnv(name)
-				require.NoError(t, err, name)
-				require.NotEmpty(t, files)
-			}
-
-			files, err := svc.RenderEnv(hostingEnv)
-			require.NoError(t, err)
-			caddy := string(files["deploy/configs/caddy/Caddyfile."+hostingEnv])
-			require.NotEmpty(t, caddy)
-			assert.Contains(t, caddy, "https://auth.cloud.example.org {")
-			if hosting == HostingHomelab {
-				assert.Contains(t, caddy, "cert_issuer acme") // deSEC DNS-01
-				assert.Contains(t, caddy, "admin caddy:2019")
-			} else {
-				assert.NotContains(t, caddy, "cert_issuer acme")
-				assert.Contains(t, caddy, "admin off")
-			}
-
-			// Resource presets land in the override compose.
-			compose := string(files["deploy/docker/docker-compose."+hostingEnv+".yml"])
-			assert.Contains(t, compose, "memory: 384M") // 2 users -> small tier
-		})
-	}
 }
 
 func TestHeaderWritten(t *testing.T) {

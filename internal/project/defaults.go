@@ -1,4 +1,4 @@
-package wizard
+package project
 
 import (
 	"errors"
@@ -6,11 +6,20 @@ import (
 	"os"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/project"
+)
+
+// The canonical environment names. The env package aliases these into its
+// typed EnvName values: the vocabulary of a project's environments block
+// has exactly one home — this package describes the project, env loads
+// what the project declares.
+const (
+	EnvDev     = "dev"
+	EnvHomelab = "homelab"
+	EnvProd    = "prod"
 )
 
 // ConfigLoader is the read seam for project.yaml. config.Manager satisfies
-// it; the wizard entry points take it as a dependency so every starting
+// it; the project-authoring entry points take it as a dependency so every starting
 // state — missing file, existing file, corrupt file — and the post-write
 // validation reload can be exercised without touching a filesystem.
 type ConfigLoader interface {
@@ -71,18 +80,18 @@ func DefaultBase() config.Shared {
 	}
 }
 
-// loadExistingOrDefaults resolves the wizard's starting project through the
+// ExistingOrDefaults resolves the wizard's starting project through the
 // injected loader: an existing project.yaml is an editable source of truth
 // (re-init keeps its values and pins); a missing one starts from the
 // built-in defaults so `domus init` can create the template anywhere. An
 // unparseable file is a hard error — never silently re-seed over user data.
-func loadExistingOrDefaults(cfg ConfigLoader, paths project.Paths) (*config.Project, error) {
+func ExistingOrDefaults(cfg ConfigLoader, paths Paths) (*config.Project, error) {
 	existing, err := cfg.Load(paths.ProjectFile)
 	if err == nil {
 		return existing, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("existing %s is not readable: %w", project.MarkerRelPath, err)
+		return nil, fmt.Errorf("existing %s is not readable: %w", MarkerRelPath, err)
 	}
 	return &config.Project{Shared: DefaultBase()}, nil
 }

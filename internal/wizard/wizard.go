@@ -3,13 +3,10 @@ package wizard
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"strings"
 
 	"charm.land/huh/v2"
 
-	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 )
@@ -40,18 +37,18 @@ type Result struct {
 // editable source of truth: every user-facing value loads into the answers
 // model, while the generator rebuilds dev plus exactly one selected hosting
 // environment from the resulting spec. Without an existing file the wizard
-// starts from the built-in defaults (see DefaultBase), so init can create
+// starts from the built-in defaults (see project.DefaultBase), so init can create
 // the template in any directory. cfg reads project.yaml — the CLI passes a
 // *config.Manager.
-func Run(ctx context.Context, paths project.Paths, cfg ConfigLoader, opts Options) (*Result, error) {
+func Run(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts Options) (*Result, error) {
 	w := &wizard{Session: forms.New(ctx, opts)}
 
-	existing, err := loadExistingOrDefaults(cfg, paths)
+	existing, err := project.ExistingOrDefaults(cfg, paths)
 	if err != nil {
 		return nil, err
 	}
 
-	answers := NewAnswers(existing)
+	answers := project.NewAnswers(existing)
 	if err := w.collectAnswers(answers, existing); err != nil {
 		return nil, err
 	}
@@ -76,7 +73,7 @@ func Run(ctx context.Context, paths project.Paths, cfg ConfigLoader, opts Option
 	if err != nil {
 		return nil, err
 	}
-	proj, err := writeAndReload(cfg, paths, data)
+	proj, err := project.WriteSpec(cfg, paths, data)
 	if err != nil {
 		return nil, err
 	}
@@ -102,23 +99,6 @@ func (w *wizard) slugInput(title string, value *string) *huh.Input {
 			}
 			return errors.New("a value is required")
 		}
-		return validateProjectSlug(v)
+		return project.ValidateSlug(v)
 	})
-}
-
-// writeAndReload persists the rendered project.yaml and reads it back
-// through the config seam: a generated file the loader rejects can never
-// report success. Mode 0o644 is deliberate: project.yaml carries no
-// credentials (SOPS placeholders only, asserted by tests), and keeping it
-// world-readable lets every reader of the source of truth — backup jobs,
-// other deploy users, hand-edit tooling — do its job without sudo.
-func writeAndReload(cfg ConfigLoader, paths project.Paths, data []byte) (*config.Project, error) {
-	if err := os.WriteFile(paths.ProjectFile, data, 0o644); err != nil {
-		return nil, fmt.Errorf("failed to write %s: %w", paths.ProjectFile, err)
-	}
-	proj, err := cfg.Load(paths.ProjectFile)
-	if err != nil { // should not happen; we just generated it
-		return nil, err
-	}
-	return proj, nil
 }

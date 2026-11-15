@@ -1,4 +1,4 @@
-package wizard
+package project
 
 import (
 	"errors"
@@ -11,12 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/project"
 )
 
 // fakeLoader is the ConfigLoader double: canned responses in call order
 // (exhausted => empty project) plus the observed paths for call-order
-// assertions. Every branch of loadExistingOrDefaults is reachable through
+// assertions. Every branch of ExistingOrDefaults is reachable through
 // it without a filesystem.
 type fakeLoader struct {
 	canned []func() (*config.Project, error)
@@ -33,16 +32,16 @@ func (f *fakeLoader) Load(path string) (*config.Project, error) {
 	return &config.Project{}, nil
 }
 
-// repoSample copies the shipped sample project.yaml into a temp root,
+// repoSample copies the shipped sample yaml into a temp root,
 // mimicking a fresh clone. Without it, the wizard seeds itself from the
 // built-in defaults (see DefaultBase).
-func repoSample(t *testing.T) project.Paths {
+func repoSample(t *testing.T) Paths {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "project.sample.yaml"))
 	require.NoError(t, err)
 	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), data, 0o644))
-	return project.At(root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, MarkerRelPath), data, 0o644))
+	return At(root)
 }
 
 // TestDefaultBaseMatchesShippedSample is the drift guard: DefaultBase is the
@@ -55,7 +54,7 @@ func repoSample(t *testing.T) project.Paths {
 func TestDefaultBaseMatchesShippedSample(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "project.sample.yaml"))
 	require.NoError(t, err)
-	path := filepath.Join(t.TempDir(), project.MarkerRelPath)
+	path := filepath.Join(t.TempDir(), MarkerRelPath)
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 
 	sample, err := (&config.Manager{}).Load(path)
@@ -73,7 +72,7 @@ func TestDefaultBaseMatchesShippedSample(t *testing.T) {
 }
 
 // TestAnswersSeedFromBuiltInDefaults drives the same prefill path the
-// wizard uses when there is no project.yaml: repo pins present, personal
+// wizard uses when there is no yaml: repo pins present, personal
 // fields empty so their prompts demand real answers.
 func TestAnswersSeedFromBuiltInDefaults(t *testing.T) {
 	a := NewAnswers(&config.Project{Shared: DefaultBase()})
@@ -100,7 +99,7 @@ func TestAnswersSeedFromBuiltInDefaults(t *testing.T) {
 // TestLoadExistingOrDefaultsBranches covers the three starting states
 // through the injected seam alone — no filesystem involved.
 func TestLoadExistingOrDefaultsBranches(t *testing.T) {
-	paths := project.At(t.TempDir())
+	paths := At(t.TempDir())
 	edited := &config.Project{Shared: config.Shared{Branding: config.Branding{ProjectSlug: "user-edited"}}}
 
 	cases := []struct {
@@ -130,7 +129,7 @@ func TestLoadExistingOrDefaultsBranches(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeLoader{canned: []func() (*config.Project, error){tc.canned}}
-			got, err := loadExistingOrDefaults(fake, paths)
+			got, err := ExistingOrDefaults(fake, paths)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -148,8 +147,8 @@ func TestLoadExistingOrDefaultsBranches(t *testing.T) {
 // wrapping keeps errors.Is(err, os.ErrNotExist) honest for the seed branch.
 func TestLoadExistingOrDefaultsRealFiles(t *testing.T) {
 	t.Run("missing file seeds defaults", func(t *testing.T) {
-		paths := project.At(t.TempDir())
-		got, err := loadExistingOrDefaults(&config.Manager{}, paths)
+		paths := At(t.TempDir())
+		got, err := ExistingOrDefaults(&config.Manager{}, paths)
 		require.NoError(t, err)
 		assert.Equal(t, DefaultBase(), got.Shared)
 		assert.Empty(t, got.Environments)
@@ -157,7 +156,7 @@ func TestLoadExistingOrDefaultsRealFiles(t *testing.T) {
 
 	t.Run("existing file is the source of truth", func(t *testing.T) {
 		paths := repoSample(t)
-		got, err := loadExistingOrDefaults(&config.Manager{}, paths)
+		got, err := ExistingOrDefaults(&config.Manager{}, paths)
 		require.NoError(t, err)
 		assert.Equal(t, "domusclouddemo", got.Shared.Branding.ProjectSlug)
 		assert.Contains(t, got.Environments, "prod")
@@ -165,8 +164,8 @@ func TestLoadExistingOrDefaultsRealFiles(t *testing.T) {
 
 	t.Run("corrupt file is a hard error", func(t *testing.T) {
 		root := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), []byte("\tnot: [yaml"), 0o644))
-		_, err := loadExistingOrDefaults(&config.Manager{}, project.At(root))
+		require.NoError(t, os.WriteFile(filepath.Join(root, MarkerRelPath), []byte("\tnot: [yaml"), 0o644))
+		_, err := ExistingOrDefaults(&config.Manager{}, At(root))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "is not readable")
 	})
