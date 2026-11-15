@@ -27,12 +27,15 @@ type fakeWalkUI struct {
 	prompts []string
 	notes   []string
 	shows   int
+	waits   int
 	last    onboard.Report
 }
 
 func (u *fakeWalkUI) Show(rep onboard.Report) { u.shows++; u.last = rep }
 
 func (u *fakeWalkUI) Note(text string) { u.notes = append(u.notes, text) }
+
+func (u *fakeWalkUI) Wait(string) func() { u.waits++; return func() {} }
 
 func (u *fakeWalkUI) Prompt(prompt string, _ ...ui.Choice) (string, error) {
 	u.prompts = append(u.prompts, prompt)
@@ -113,9 +116,11 @@ func fullVault(empties ...string) *env.EnvConfig {
 
 type fakePs struct {
 	containers []compose.ContainerSummary
+	calls      int
 }
 
 func (p *fakePs) ps(context.Context, string) (compose.HealthReport, error) {
+	p.calls++
 	return compose.Health(p.containers), nil
 }
 
@@ -456,4 +461,43 @@ func TestWalkInputDeathEndsWalkWithoutError(t *testing.T) {
 
 	assert.Empty(t, f.runner.calls)
 	assert.Equal(t, 2, f.ui.shows, "map + receipt even when input dies mid-walk")
+}
+
+// The "q takes ages" fix: quitting (or running out of input) must not
+// re-pay a full derivation of a map nothing has changed since. The
+// receipt reuses the last honest answer; only a run stage — even a
+// failed one — marks the report stale.
+func TestWalkQuitDoesNotRedial(t *testing.T) {
+	f := newWalkFixture(t)
+	f.write(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.ui.answers = []string{"q"} // deployment is the only open row
+
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
+
+	assert.Empty(t, f.runner.calls, "q runs nothing")
+	assert.Equal(t, 1, f.ps.calls, "one derivation: the opening map; the receipt reuses it")
+	assert.Equal(t, 1, f.ui.waits, "…and the spinner waited exactly once")
+	assert.Equal(t, 2, f.ui.shows, "map + receipt still both render")
+	st, ok := rowStatus(f.ui.last, onboard.Deployment, "dev")
+	require.True(t, ok)
+	assert.Equal(t, onboard.Missing, st, "the receipt is the map it reuses — still true")
+}
+
+func TestWalkRunStageReDerives(t *testing.T) {
+	f := newWalkFixture(t)
+	f.write(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.advanceAll(t) // the deploy runner lands a running container
+	f.ui.answers = []string{"y"}
+
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
+
+	assert.Equal(t, []string{"deploy"}, f.runner.calls)
+	assert.Greater(t, f.ps.calls, 1, "after a stage ran, the walk re-dials — the receipt verifies, it does not reuse the pre-run world")
+	requireRowDone(t, f.ui.last, onboard.Deployment, "dev")
 }

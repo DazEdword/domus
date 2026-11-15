@@ -52,6 +52,9 @@ type walkUI interface {
 	Prompt(prompt string, choices ...ui.Choice) (string, error)
 	// Note writes a single line of walk commentary.
 	Note(text string)
+	// Wait animates while a blocking derivation runs and returns its
+	// stop function; callers defer it. The fake is a no-op.
+	Wait(text string) func()
 }
 
 // walkOptions is the walk's selection: which stage(s) are in play and
@@ -73,10 +76,36 @@ type walk struct {
 	resolver *onboard.Resolver
 	opts     walkOptions
 	tried    map[string]bool // "stage/env" rows already offered or attempted
+
+	// last is the most recent derivation, fresh until a stage runs.
+	// A derivation means the whole checklist's probes: a decrypt and a
+	// compose listing per environment, SSH dials included — expensive
+	// enough that quitting with "q" must not re-pay it for a map that
+	// has not changed. stale is set by execute and starts true, so the
+	// walk opens on fresh truth and re-dials after everything it does;
+	// between confirmations the last honest answer IS the honest
+	// answer, and the next command's Check catches the outside world.
+	last  onboard.Report
+	stale bool
 }
 
 func newWalk(u walkUI, actions stageActions, resolver *onboard.Resolver) *walk {
-	return &walk{ui: u, actions: actions, resolver: resolver, tried: map[string]bool{}}
+	return &walk{ui: u, actions: actions, resolver: resolver,
+		tried: map[string]bool{}, stale: true}
+}
+
+// check derives the report through the seam, animating the wait —
+// unless nothing has run since the last derivation, in which case the
+// fresh answer is the one already on screen.
+func (w *walk) check(ctx context.Context) onboard.Report {
+	if !w.stale && w.last != nil {
+		return w.last
+	}
+	stop := w.ui.Wait("Deriving onboarding state…")
+	defer stop()
+	w.last = w.resolver.Check(ctx)
+	w.stale = false
+	return w.last
 }
 
 // run walks the checklist. It returns nil for every human outcome
@@ -86,7 +115,7 @@ func newWalk(u walkUI, actions stageActions, resolver *onboard.Resolver) *walk {
 func (w *walk) run(ctx context.Context, opts walkOptions) error {
 	w.opts = opts
 	err := w.loop(ctx)
-	w.ui.Show(w.resolver.Check(ctx))
+	w.ui.Show(w.check(ctx))
 	return err
 }
 
@@ -134,14 +163,14 @@ func (w *walk) visible(res onboard.Result) bool {
 func (w *walk) loop(ctx context.Context) error {
 	if w.opts.Only == "" {
 		// Open by showing where we are; the checklist is the walk's map.
-		w.ui.Show(w.resolver.Check(ctx))
+		w.ui.Show(w.check(ctx))
 	}
 	if w.opts.Only != "" {
 		return w.runOnly(ctx)
 	}
 
 	for {
-		rep := w.resolver.Check(ctx)
+		rep := w.check(ctx)
 		next, ok := w.firstOpen(rep)
 		if !ok {
 			return nil
@@ -176,7 +205,7 @@ func (w *walk) loop(ctx context.Context) error {
 // runOnly executes exactly one stage everywhere it is open (--stage).
 // No offers: naming the stage IS the confirmation; risk gates still run.
 func (w *walk) runOnly(ctx context.Context) error {
-	rep := w.resolver.Check(ctx)
+	rep := w.check(ctx)
 	var open []onboard.Result
 	var seen *onboard.Result
 	for _, res := range rep {
@@ -263,6 +292,11 @@ func (w *walk) execute(ctx context.Context, res onboard.Result) error {
 	if !ok {
 		return ErrDeclined
 	}
+	// Anything a stage does — or tried and failed to do — may have
+	// moved the derived state, including the deployment probes: the
+	// next check re-dials, which is exactly the point. Between
+	// confirmations nothing has, and check() says so.
+	w.stale = true
 	var err error
 	switch res.Stage {
 	case onboard.Secrets:
@@ -276,8 +310,6 @@ func (w *walk) execute(ctx context.Context, res onboard.Result) error {
 			// read — environment lists included — must go.
 			w.resolver.Invalidate()
 		}
-		// Deployment state is never memoized: the next Check re-dials,
-		// which is exactly the point.
 	}
 	if errors.Is(err, ErrDeclined) {
 		return ErrDeclined
@@ -380,4 +412,13 @@ func (s rendererWalk) Prompt(prompt string, choices ...ui.Choice) (string, error
 		return "", err
 	}
 	return c.Key, nil
+}
+
+// Wait is the dot spinner on the renderer's own stream — plain output
+// never animates, matching what the plain renderer already promises.
+func (s rendererWalk) Wait(text string) func() {
+	if s.render.Plain() {
+		return func() {}
+	}
+	return ui.Spin(s.render.Out(), text)
 }

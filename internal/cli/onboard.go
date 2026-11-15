@@ -47,7 +47,7 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 			// a typo is a hard error in both modes, and the scripted
 			// checklist path honors -e too.
 			res := root.stageResolver(paths, false)
-			_ = res.Check(cmd.Context()) // prime the memoized project
+			_, _ = res.LoadProject() // project.yaml only — the probes belong to the walk
 			if err := root.validateEnvSelection(res); err != nil {
 				return err
 			}

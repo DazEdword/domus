@@ -242,10 +242,20 @@ func NewResolver(paths project.Paths, userConfigPath string) *Resolver {
 	}
 }
 
-// Project returns the memoized project.yaml load — nil until Check has run
-// or when the file does not load. Callers render headers from it; the
-// report is derived, this is just what the report was derived from.
+// Project returns the memoized project.yaml load — nil until LoadProject
+// or Check has run, or when the file does not load. Callers render
+// headers from it; the report is derived, this is just what the report
+// was derived from.
 func (r *Resolver) Project() *config.Project { return r.proj }
+
+// LoadProject performs the project.yaml read and memoizes it — the
+// cheap half of a Check, with no probes behind it. Callers that need
+// the environment list (flag validation, header rendering) must not
+// pay for the full checklist derivation they are not going to show:
+// every probe the walk runs belongs to the walk, under its spinner.
+func (r *Resolver) LoadProject() (*config.Project, error) {
+	return r.project()
+}
 
 // Check evaluates every stage: user, project, then env-scoped stages per
 // environment in sorted order. It never fails — a probe that cannot run

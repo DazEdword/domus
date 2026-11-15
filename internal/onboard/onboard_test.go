@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
@@ -265,4 +266,39 @@ func TestForEnvKeepsNonEnvRows(t *testing.T) {
 	// would pass vacuously.
 	assert.NotEqual(t, len(rep), len(filtered))
 	assert.Greater(t, len(rep.ForEnv("prod")), 0)
+}
+
+// LoadProject is the door for callers that only need project.yaml —
+// the cheap half, with no probes behind it. Flag validation must never
+// dial a remote daemon or decrypt a vault it is not going to report on.
+func TestLoadProjectRunsNoProbes(t *testing.T) {
+	root := writeProjectYAML(t, `shared:
+  subdomains: {}
+environments:
+  dev:
+    name: dev
+`)
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	probes := 0
+	r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
+		probes++
+		return compose.HealthReport{}, nil
+	}
+	loader := &fakeLoader{}
+	r.Loader = loader
+	r.LookPath = lookAll
+
+	proj, err := r.LoadProject()
+	require.NoError(t, err)
+	require.NotNil(t, proj)
+	assert.Equal(t, []string{"dev"}, proj.SortedEnvironmentNames())
+	assert.Equal(t, 0, probes, "no deployment dials")
+	assert.Equal(t, 0, loader.calls, "no vault decrypts")
+
+	// And Project() reads the same memoized world, no second load.
+	before := *proj
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"),
+		[]byte("environments:\n  other:\n    name: other\n"), 0o600))
+	assert.Equal(t, before.Environments["dev"].Name, r.Project().Environments["dev"].Name,
+		"memoized, like Check promised")
 }
