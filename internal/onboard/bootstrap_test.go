@@ -99,9 +99,9 @@ func TestCheckBootstrapWaitsOnItsOwnDeployment(t *testing.T) {
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
-	// dev: empty listing → deployment Missing…
-	r.PsProbe = func(context.Context, string) ([]compose.ContainerSummary, error) {
-		return nil, nil
+	// dev: zero verdict (never deployed) → deployment Missing…
+	r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
+		return compose.HealthReport{}, nil
 	}
 	r.StepsProbe = stepProbe([]FirstStartStep{{ID: "backup-init"}}, nil)
 

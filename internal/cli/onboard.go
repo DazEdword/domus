@@ -10,7 +10,6 @@ import (
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
-	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -49,14 +48,10 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 			// checklist path honors -e too.
 			res := root.stageResolver(paths, false)
 			_ = res.Check(cmd.Context()) // prime the memoized project
-			if root.envExplicit() {
-				if proj := res.Project(); proj != nil {
-					if sel := root.envName(); proj.Environments[sel].Name == "" {
-						return fmt.Errorf("invalid environment: %s", sel)
-					}
-				}
+			if err := root.validateEnvSelection(res); err != nil {
+				return err
 			}
-			walkOpts, err := sequenceOptions(stageFlag, fromFlag, yes, root)
+			opts, err := walkSelection(stageFlag, fromFlag, yes, root)
 			if err != nil {
 				return err
 			}
@@ -74,14 +69,12 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 				return nil
 			}
 
-			deps := onboard.Deps{
-				Shell: walkShell{render: root.render},
-				// --skip-deploy is registration, not sequencer policy:
-				// the walk simply cannot run the deploy-side stages.
-				Runner:   stageRunner{root: root, paths: paths}.runner(skipDeploy),
-				Resolver: res,
-			}
-			return onboard.Sequence(cmd.Context(), deps, walkOpts)
+			w := newWalk(
+				rendererWalk{render: root.render},
+				stageRunner{root: root, paths: paths}.actions(skipDeploy),
+				res,
+			)
+			return w.run(cmd.Context(), opts)
 		},
 	}
 
@@ -92,8 +85,23 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 	return cmd
 }
 
+// validateEnvSelection fails a pinned -e that names no environment in
+// the loaded project — the same contract status applies, so a typo is
+// an error before any walk or checklist renders.
+func (c *RootCommand) validateEnvSelection(res *onboard.Resolver) error {
+	if !c.envExplicit() {
+		return nil
+	}
+	if proj := res.Project(); proj != nil {
+		if sel := c.envName(); proj.Environments[sel].Name == "" {
+			return fmt.Errorf("invalid environment: %s", sel)
+		}
+	}
+	return nil
+}
+
 // stageIDs lists the walk's vocabulary from the stage table itself — the
-// flag help can never drift from what the sequencer accepts.
+// flag help can never drift from what the walk accepts.
 func stageIDs() []string {
 	out := make([]string, 0, len(onboard.Order()))
 	for _, id := range onboard.Order() {
@@ -102,10 +110,10 @@ func stageIDs() []string {
 	return out
 }
 
-// sequenceOptions validates and translates the flags into the walker's
+// walkSelection validates and translates the flags into the walk's
 // vocabulary. Unknown stage names fail at the door, listing the truth.
-func sequenceOptions(stageFlag, fromFlag string, yes bool, root *RootCommand) (onboard.SequenceOptions, error) {
-	opts := onboard.SequenceOptions{Yes: yes}
+func walkSelection(stageFlag, fromFlag string, yes bool, root *RootCommand) (walkOptions, error) {
+	opts := walkOptions{Yes: yes}
 	if root.envExplicit() {
 		opts.Envs = []string{root.envName()}
 	}
@@ -124,33 +132,6 @@ func sequenceOptions(stageFlag, fromFlag string, yes bool, root *RootCommand) (o
 	return opts, nil
 }
 
-// walkShell adapts the ui.Renderer to the sequencer's presentation
-// contract.
-type walkShell struct {
-	render ui.Renderer
-}
-
-func (s walkShell) Show(rep onboard.Report) {
-	s.render.Blank()
-	renderChecklist(s.render, rep)
-}
-
-func (s walkShell) Note(text string) {
-	s.render.Note(text)
-}
-
-func (s walkShell) Prompt(prompt string, choices ...onboard.Choice) (string, error) {
-	uiChoices := make([]ui.Choice, 0, len(choices))
-	for _, c := range choices {
-		uiChoices = append(uiChoices, ui.Choice{Key: c.Key, Default: c.Default})
-	}
-	c, err := s.render.Choose(prompt, uiChoices...)
-	if err != nil {
-		return "", err
-	}
-	return c.Key, nil
-}
-
 // stageRunner executes each stage through the SAME services (and the
 // SAME risk gates) the individual commands use — the walk is a
 // conductor, never a bypass.
@@ -159,13 +140,14 @@ type stageRunner struct {
 	paths project.Paths
 }
 
-// runner registers this walk's completing actions. --skip-deploy simply
-// leaves the deploy-side stage out: an unregistered stage is never
-// offered, only reported. Bootstrap is unregistered by design until its
-// first automatable step ships a runner — until then the row's hint
-// ('domus deploy bootstrap -e <env>') is the honest completing path.
-func (a stageRunner) runner(skipDeploy bool) onboard.Runner {
-	r := onboard.Runner{
+// actions registers this walk's completing actions. --skip-deploy
+// simply leaves the deploy-side stage out: an unregistered stage is
+// never offered, only reported. Bootstrap is unregistered by design
+// until its first automatable step ships a runner — until then the
+// row's hint ('domus deploy bootstrap -e <env>') is the honest
+// completing path.
+func (a stageRunner) actions(skipDeploy bool) stageActions {
+	r := stageActions{
 		onboard.Project:    a.Wizard,
 		onboard.Generation: a.Generate,
 		onboard.Keys:       a.Scaffold,
@@ -180,7 +162,7 @@ func (a stageRunner) runner(skipDeploy bool) onboard.Runner {
 func (a stageRunner) Wizard(ctx context.Context, _ string) error {
 	_, err := runInitWizard(ctx, a.root, a.paths)
 	if errors.Is(err, forms.ErrAborted) {
-		return onboard.ErrDeclined
+		return ErrDeclined
 	}
 	return err
 }
@@ -214,21 +196,21 @@ func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 		return err
 	}
 	if !completed {
-		return onboard.ErrDeclined
+		return ErrDeclined
 	}
 	return nil
 }
 
 func (a stageRunner) Deploy(ctx context.Context, envName string) error {
-	// Same performer as `domus deploy up`, same gate: the orchestrator
-	// never bypasses approve() — even under --yes, a protected
-	// environment confirms this run explicitly.
+	// Same performer as `domus deploy up`, same gate: the walk never
+	// bypasses approve() — even under --yes, a protected environment
+	// confirms this run explicitly.
 	completed, err := performDeployUp(ctx, a.root, a.paths, envName, true, false)
 	if err != nil {
 		return err
 	}
 	if !completed {
-		return onboard.ErrDeclined
+		return ErrDeclined
 	}
 	return nil
 }

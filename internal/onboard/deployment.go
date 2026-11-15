@@ -8,29 +8,26 @@ import (
 	"github.com/dazedword/domus/internal/compose"
 )
 
-// checkDeployment is the stage-6 verdict, from one typed listing through
-// the injected seam — the same compose.Health classifier the deploy tail
-// and `domus deploy health` use, so no surface disagrees about "running".
-// The distinction that matters: an EMPTY listing is Missing (a fact —
-// never deployed here), an ERROR is Unverified (the daemon or SSH was
-// unreachable — a truth we simply do not have).
+// checkDeployment is the stage-6 verdict, from the health report the
+// injected probe computed through the deploy service — the same
+// compose.Health classifier the deploy tail and `domus deploy health`
+// use, so no surface disagrees about "running". The distinction that
+// matters: HealthNotDeployed is Missing (a fact — never deployed here),
+// a probe ERROR is Unverified: the daemon or SSH unreachable, or this
+// run chose not to dial (--fast on a remote environment). Both are
+// truths we do not have, never facts we invent.
 func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName string) Result {
 	if r.PsProbe == nil {
 		return Result{Stage: def.id, Env: envName,
 			Detail: "deployment probe not wired"}
 	}
-	if r.Fast && r.isRemote(envName) {
-		return Result{Stage: def.id, Env: envName,
-			Detail: "remote environment — not probed (fast)"}
-	}
 
-	containers, err := r.PsProbe(ctx, envName)
+	report, err := r.PsProbe(ctx, envName)
 	if err != nil {
 		return Result{Stage: def.id, Env: envName,
 			Detail: "probe unavailable: " + brief(err)}
 	}
 
-	report := compose.Health(containers)
 	switch report.Status {
 	case compose.HealthNotDeployed:
 		return Result{Stage: def.id, Env: envName, Status: Missing,
@@ -52,17 +49,6 @@ func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName st
 				" — domus deploy logs <svc> -e " + envName,
 			Hint: def.hintFor(envName)}
 	}
-}
-
-// isRemote reports whether an environment names a remote host — the
-// --fast skip decision, read from the memoized project, never guessed.
-func (r *Resolver) isRemote(envName string) bool {
-	proj, _ := r.project()
-	if proj == nil {
-		return false
-	}
-	depl, ok := proj.Environments[envName]
-	return ok && depl.RemoteHost != ""
 }
 
 // containersWord is the row text for n containers, singular or not.

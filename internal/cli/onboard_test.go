@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
@@ -62,7 +61,7 @@ func TestStageRunnerDeployGateIsNeverSwallowed(t *testing.T) {
 	r := stageRunner{root: rt, paths: project.At(root)}
 	err := r.Deploy(context.Background(), "prod")
 
-	assert.ErrorIs(t, err, onboard.ErrDeclined)
+	assert.ErrorIs(t, err, ErrDeclined)
 	got := buf.String()
 	assert.Contains(t, got, "Protected environment: prod")
 	assert.Contains(t, got, "Cancelled")
@@ -80,6 +79,6 @@ func TestStageRunnerEditSecretsGatesProtected(t *testing.T) {
 	r := stageRunner{root: rt, paths: project.At(root)}
 	err := r.EditSecrets(context.Background(), "homelab")
 
-	assert.ErrorIs(t, err, onboard.ErrDeclined)
+	assert.ErrorIs(t, err, ErrDeclined)
 	assert.Contains(t, buf.String(), "Protected environment")
 }

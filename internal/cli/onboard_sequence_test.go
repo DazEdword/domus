@@ -1,4 +1,4 @@
-package onboard
+package cli
 
 import (
 	"context"
@@ -12,33 +12,35 @@ import (
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// --- presentation fake ---
+// --- walkUI fake ---
 
-type fakeShell struct {
+type fakeWalkUI struct {
 	answers []string // consumed one per Prompt; exhaustion ends the walk
 	prompts []string
 	notes   []string
 	shows   int
-	last    Report
+	last    onboard.Report
 }
 
-func (s *fakeShell) Show(rep Report) { s.shows++; s.last = rep }
+func (u *fakeWalkUI) Show(rep onboard.Report) { u.shows++; u.last = rep }
 
-func (s *fakeShell) Note(text string) { s.notes = append(s.notes, text) }
+func (u *fakeWalkUI) Note(text string) { u.notes = append(u.notes, text) }
 
-func (s *fakeShell) Prompt(prompt string, _ ...Choice) (string, error) {
-	s.prompts = append(s.prompts, prompt)
-	if len(s.answers) == 0 {
+func (u *fakeWalkUI) Prompt(prompt string, _ ...ui.Choice) (string, error) {
+	u.prompts = append(u.prompts, prompt)
+	if len(u.answers) == 0 {
 		return "", errors.New("input died")
 	}
-	a := s.answers[0]
-	s.answers = s.answers[1:]
+	a := u.answers[0]
+	u.answers = u.answers[1:]
 	return a, nil
 }
 
@@ -63,24 +65,24 @@ func (r *fakeRunner) record(key, envName string) error {
 	return nil
 }
 
-// runner registers every stage the production walk registers, so tests
-// exercise the sequencer's real capability-map behavior: an offered
-// stage must be in the map.
-func (r *fakeRunner) runner() Runner {
-	rec := func(key string) StageFunc {
+// actions registers every stage the production walk registers, so tests
+// exercise the walk's real capability-map behavior: an offered stage
+// must be in the map.
+func (r *fakeRunner) actions() stageActions {
+	rec := func(key string) stageAction {
 		return func(_ context.Context, e string) error { return r.record(key, e) }
 	}
-	return Runner{
-		Project:    rec("wizard"),
-		Generation: rec("generate"),
-		Keys:       rec("scaffold"),
-		Secrets:    rec("edit"),
-		Deployment: rec("deploy"),
-		Bootstrap:  rec("bootstrap"),
+	return stageActions{
+		onboard.Project:    rec("wizard"),
+		onboard.Generation: rec("generate"),
+		onboard.Keys:       rec("scaffold"),
+		onboard.Secrets:    rec("edit"),
+		onboard.Deployment: rec("deploy"),
+		onboard.Bootstrap:  rec("bootstrap"),
 	}
 }
 
-// --- stages seams: vault decrypt + deployment listing under test control ---
+// --- stages seams: vault decrypt + deployment verdict under test control ---
 
 type fakeVault struct {
 	cfg *env.EnvConfig
@@ -113,8 +115,8 @@ type fakePs struct {
 	containers []compose.ContainerSummary
 }
 
-func (p *fakePs) ps(context.Context, string) ([]compose.ContainerSummary, error) {
-	return p.containers, nil
+func (p *fakePs) ps(context.Context, string) (compose.HealthReport, error) {
+	return compose.Health(p.containers), nil
 }
 
 // --- fixture ---
@@ -133,11 +135,11 @@ environments:
 
 type walkFixture struct {
 	root   string
-	shell  *fakeShell
+	ui     *fakeWalkUI
 	runner *fakeRunner
 	vault  *fakeVault
 	ps     *fakePs
-	deps   Deps
+	walk   *walk
 }
 
 func newWalkFixture(t *testing.T) *walkFixture {
@@ -146,19 +148,18 @@ func newWalkFixture(t *testing.T) *walkFixture {
 	root := t.TempDir()
 	f := &walkFixture{
 		root:   root,
-		shell:  &fakeShell{},
+		ui:     &fakeWalkUI{},
 		runner: &fakeRunner{},
 		vault:  &fakeVault{},
 		ps:     &fakePs{},
 	}
-	res := NewResolver(project.At(root), filepath.Join(t.TempDir(), "config.yaml"))
+	res := onboard.NewResolver(project.At(root), filepath.Join(t.TempDir(), "config.yaml"))
 	res.Loader = f.vault
 	res.LookPath = func(string) (string, error) { return "/usr/bin/sops", nil }
+	// The fake probe answers directly — no dials, no fast-skip policy
+	// to test here (that wiring lives in deploymentProbe's own test).
 	res.PsProbe = f.ps.ps
-	// fast=true keeps remote dials out of walk tests entirely; local
-	// listings (dev is local) still run, which is what we're testing.
-	res.Fast = true
-	f.deps = Deps{Shell: f.shell, Runner: f.runner.runner(), Resolver: res}
+	f.walk = newWalk(f.ui, f.runner.actions(), res)
 	return f
 }
 
@@ -213,7 +214,7 @@ func (f *walkFixture) keys(t *testing.T, e string) {
 	require.NoError(t, fm.WriteFile(paths.SecretsFile(e), []byte("enc\n"), 0o600))
 }
 
-func rowStatus(rep Report, id ID, envName string) (Status, bool) {
+func rowStatus(rep onboard.Report, id onboard.ID, envName string) (onboard.Status, bool) {
 	for _, res := range rep {
 		if res.Stage == id && res.Env == envName {
 			return res.Status, true
@@ -222,86 +223,86 @@ func rowStatus(rep Report, id ID, envName string) (Status, bool) {
 	return 0, false
 }
 
-func requireRowDone(t *testing.T, rep Report, id ID, envName string) {
+func requireRowDone(t *testing.T, rep onboard.Report, id onboard.ID, envName string) {
 	t.Helper()
 	st, ok := rowStatus(rep, id, envName)
 	require.True(t, ok, "no %s/%s row in %+v", id, envName, rep)
-	assert.Equal(t, Done, st, "%s/%s", id, envName)
+	assert.Equal(t, onboard.Done, st, "%s/%s", id, envName)
 }
 
 // --- the walk ---
 
-func TestSequenceFullHappyWalk(t *testing.T) {
+func TestWalkFullHappyWalk(t *testing.T) {
 	f := newWalkFixture(t)
 	f.advanceAll(t)
 	f.vault.cfg = fullVault()
-	f.shell.answers = []string{"y", "y", "y", "y"}
+	f.ui.answers = []string{"y", "y", "y", "y"}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Equal(t, []string{"wizard", "generate", "scaffold", "deploy"}, f.runner.calls)
-	assert.Len(t, f.shell.prompts, 4, "one confirmation each")
+	assert.Len(t, f.ui.prompts, 4, "one confirmation each")
 
 	for _, tc := range []struct {
-		id  ID
+		id  onboard.ID
 		env string
 	}{
-		{Project, ""}, {Generation, ""}, {Keys, "dev"},
-		{Secrets, "dev"}, {Deployment, "dev"},
+		{onboard.Project, ""}, {onboard.Generation, ""}, {onboard.Keys, "dev"},
+		{onboard.Secrets, "dev"}, {onboard.Deployment, "dev"},
 	} {
-		requireRowDone(t, f.shell.last, tc.id, tc.env)
+		requireRowDone(t, f.ui.last, tc.id, tc.env)
 	}
-	assert.GreaterOrEqual(t, f.shell.shows, 2, "opening map and closing receipt")
+	assert.GreaterOrEqual(t, f.ui.shows, 2, "opening map and closing receipt")
 }
 
-func TestSequenceSkipOneThenStop(t *testing.T) {
+func TestWalkSkipOneThenStop(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 	f.generate(t)
 
-	f.shell.answers = []string{"n"}
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	f.ui.answers = []string{"n"}
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Empty(t, f.runner.calls, "the skipped stage never ran")
-	assert.Len(t, f.shell.prompts, 1, "later rows are blocked, so nothing was re-asked")
-	st, ok := rowStatus(f.shell.last, Secrets, "dev")
+	assert.Len(t, f.ui.prompts, 1, "later rows are blocked, so nothing was re-asked")
+	st, ok := rowStatus(f.ui.last, onboard.Secrets, "dev")
 	require.True(t, ok)
-	assert.Equal(t, Blocked, st)
+	assert.Equal(t, onboard.Blocked, st)
 }
 
-func TestSequenceSkipAllLeavesHonestChecklist(t *testing.T) {
+func TestWalkSkipAllLeavesHonestChecklist(t *testing.T) {
 	f := newWalkFixture(t)
-	f.shell.answers = []string{"s"}
+	f.ui.answers = []string{"s"}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Empty(t, f.runner.calls)
-	require.NotEmpty(t, f.shell.notes)
-	st, ok := rowStatus(f.shell.last, Generation, "")
+	require.NotEmpty(t, f.ui.notes)
+	st, ok := rowStatus(f.ui.last, onboard.Generation, "")
 	require.True(t, ok)
-	assert.Equal(t, Blocked, st, "the receipt still reports what remains")
+	assert.Equal(t, onboard.Blocked, st, "the receipt still reports what remains")
 }
 
-func TestSequenceYesAcceptsOffersButNeverGates(t *testing.T) {
+func TestWalkYesAcceptsOffersButNeverGates(t *testing.T) {
 	f := newWalkFixture(t)
 	f.advanceAll(t)
 	f.vault.cfg = fullVault()
-	f.shell.answers = nil
+	f.ui.answers = nil
 	// The deploy runner simulates the risk gate declining — --yes can
 	// never swallow THAT confirmation.
 	f.runner.errs = map[string]error{"deploy": ErrDeclined}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Yes: true}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{Yes: true}))
 
-	assert.Empty(t, f.shell.prompts, "--yes asks nothing of the walk…")
+	assert.Empty(t, f.ui.prompts, "--yes asks nothing of the walk…")
 	assert.Equal(t, []string{"wizard", "generate", "scaffold", "deploy"}, f.runner.calls,
 		"…yet every stage ran, gate included")
-	st, ok := rowStatus(f.shell.last, Deployment, "dev")
+	st, ok := rowStatus(f.ui.last, onboard.Deployment, "dev")
 	require.True(t, ok)
-	assert.Equal(t, Missing, st, "a declined gate keeps the row honest")
+	assert.Equal(t, onboard.Missing, st, "a declined gate keeps the row honest")
 }
 
-func TestSequenceSecretsLoopReaudits(t *testing.T) {
+func TestWalkSecretsLoopReaudits(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 	f.generate(t)
@@ -315,17 +316,17 @@ func TestSequenceSecretsLoopReaudits(t *testing.T) {
 			f.vault.cfg = fullVault() // the human filled the vault
 		}
 	}
-	f.shell.answers = []string{"y", "e", "y"} // secrets offer → editor → deploy
+	f.ui.answers = []string{"y", "e", "y"} // secrets offer → editor → deploy
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
-	require.NotEmpty(t, f.shell.notes)
-	assert.Contains(t, f.shell.notes[0], "POSTGRES_PASSWORD", "guidance BEFORE the editor offer")
+	require.NotEmpty(t, f.ui.notes)
+	assert.Contains(t, f.ui.notes[0], "POSTGRES_PASSWORD", "guidance BEFORE the editor offer")
 	assert.Equal(t, []string{"edit", "deploy"}, f.runner.calls)
-	requireRowDone(t, f.shell.last, Secrets, "dev")
+	requireRowDone(t, f.ui.last, onboard.Secrets, "dev")
 }
 
-func TestSequenceSecretsSkipLeavesOpenGuidance(t *testing.T) {
+func TestWalkSecretsSkipLeavesOpenGuidance(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 	f.generate(t)
@@ -335,27 +336,27 @@ func TestSequenceSecretsSkipLeavesOpenGuidance(t *testing.T) {
 	// mailpit + no-desec + no-b2: nothing is open for dev even though
 	// one table key is empty — requiredness, not presence, decides.
 	// The probe answers EMPTY, so deployment is the walk's only offer.
-	f.shell.answers = []string{"y"}
+	f.ui.answers = []string{"y"}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Equal(t, []string{"deploy"}, f.runner.calls)
-	requireRowDone(t, f.shell.last, Secrets, "dev")
+	requireRowDone(t, f.ui.last, onboard.Secrets, "dev")
 }
 
-func TestSequenceStageStillOpenAfterRunIsNotReoffered(t *testing.T) {
+func TestWalkStageStillOpenAfterRunIsNotReoffered(t *testing.T) {
 	// "generate" succeeds but mutates nothing (conflicts, say): without
 	// the tried-once rule the walk would offer the same row forever.
 	f := newWalkFixture(t)
 	f.write(t)
-	f.shell.answers = []string{"y", "y"}
+	f.ui.answers = []string{"y", "y"}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Equal(t, []string{"generate", "scaffold"}, f.runner.calls, "each stage is offered at most once")
 }
 
-func TestSequenceStageFlagRunsOneStageEverywhere(t *testing.T) {
+func TestWalkStageFlagRunsOneStageEverywhere(t *testing.T) {
 	f := newWalkFixture(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.root, "project.yaml"), []byte(`shared:
   subdomains: {}
@@ -372,37 +373,37 @@ environments:
 		}
 	}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Only: Keys}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{Only: onboard.Keys}))
 
 	assert.Equal(t, []string{"scaffold", "scaffold"}, f.runner.calls, "both envs, no prompts")
-	assert.Empty(t, f.shell.prompts, "--stage IS the confirmation")
+	assert.Empty(t, f.ui.prompts, "--stage IS the confirmation")
 }
 
-func TestSequenceStageAlreadyDoneNotesInsteadOfRunning(t *testing.T) {
+func TestWalkStageAlreadyDoneNotesInsteadOfRunning(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Only: Project}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{Only: onboard.Project}))
 
 	assert.Empty(t, f.runner.calls)
-	require.NotEmpty(t, f.shell.notes)
-	assert.Contains(t, f.shell.notes[0], "already complete")
+	require.NotEmpty(t, f.ui.notes)
+	assert.Contains(t, f.ui.notes[0], "already complete")
 }
 
-func TestSequenceWizardDeclineEndsQuietly(t *testing.T) {
+func TestWalkWizardDeclineEndsQuietly(t *testing.T) {
 	f := newWalkFixture(t) // no project.yaml anywhere
-	f.shell.answers = []string{"y"}
+	f.ui.answers = []string{"y"}
 	f.runner.errs = map[string]error{"wizard": ErrDeclined}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Equal(t, []string{"wizard"}, f.runner.calls)
-	st, ok := rowStatus(f.shell.last, Generation, "")
+	st, ok := rowStatus(f.ui.last, onboard.Generation, "")
 	require.True(t, ok)
-	assert.Equal(t, Blocked, st, "everything downstream stayed honestly blocked")
+	assert.Equal(t, onboard.Blocked, st, "everything downstream stayed honestly blocked")
 }
 
-func TestSequenceFromGateStartsWhereTold(t *testing.T) {
+func TestWalkFromGateStartsWhereTold(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 	f.generate(t)
@@ -410,16 +411,16 @@ func TestSequenceFromGateStartsWhereTold(t *testing.T) {
 	f.vault.cfg = fullVault()
 	// The probe answers empty: deployment is Missing, so From has
 	// something to walk — and earlier stages are honored, not re-run.
-	f.shell.answers = []string{"y"}
+	f.ui.answers = []string{"y"}
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{From: Deployment}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{From: onboard.Deployment}))
 
 	assert.Equal(t, []string{"deploy"}, f.runner.calls)
-	assert.Len(t, f.shell.prompts, 1)
-	assert.Contains(t, f.shell.prompts[0], "deployment for dev")
+	assert.Len(t, f.ui.prompts, 1)
+	assert.Contains(t, f.ui.prompts[0], "deployment for dev")
 }
 
-func TestSequenceEnvFilterTouchesOneEnvironment(t *testing.T) {
+func TestWalkEnvFilterTouchesOneEnvironment(t *testing.T) {
 	f := newWalkFixture(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.root, "project.yaml"), []byte(`shared:
   subdomains: {}
@@ -436,23 +437,23 @@ environments:
 		}
 	}
 	f.vault.cfg = fullVault()
-	f.shell.answers = []string{"y", "y"} // keys dev, then deployment dev — dev only, never prod
+	f.ui.answers = []string{"y", "y"} // keys dev, then deployment dev — dev only, never prod
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{Envs: []string{"dev"}}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{Envs: []string{"dev"}}))
 
 	assert.Equal(t, []string{"scaffold", "deploy"}, f.runner.calls)
-	for _, p := range f.shell.prompts {
+	for _, p := range f.ui.prompts {
 		assert.NotContains(t, p, "prod")
 	}
 }
 
-func TestSequenceInputDeathEndsWalkWithoutError(t *testing.T) {
+func TestWalkInputDeathEndsWalkWithoutError(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
-	f.shell.answers = nil // the very first prompt hits "input died"
+	f.ui.answers = nil // the very first prompt hits "input died"
 
-	require.NoError(t, Sequence(context.Background(), f.deps, SequenceOptions{}))
+	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Empty(t, f.runner.calls)
-	assert.Equal(t, 2, f.shell.shows, "map + receipt even when input dies mid-walk")
+	assert.Equal(t, 2, f.ui.shows, "map + receipt even when input dies mid-walk")
 }

@@ -1,19 +1,18 @@
-// Package onboard is the onboarding domain: the derived stage model and
-// the sequencer that walks it (sequence.go).
+// Package onboard is the onboarding domain: the stage table and the
+// Resolver that derives a checklist from artifacts, files and probes.
 //
-// Progress is derived from artifacts and never recorded. Every condition
-// is a fresh read of files, of project.yaml, or of the running stack, so
-// the same honest answer holds in any clone, any checkout, at any
-// interruption point and under any binary — "start over" stays a re-run
-// of the idempotent completing command, not a reset. The package renders
-// nothing: Results carry detail text and the completing command;
-// presentation lives in internal/cli (see renderChecklist there).
+// Progress is derived and never recorded. Every condition is a fresh
+// read of files, of project.yaml, or of the running stack, so the same
+// honest answer holds in any clone, any checkout, at any interruption
+// point and under any binary — "start over" stays a re-run of the
+// idempotent completing command, not a reset.
 //
-// The walk is pure choreography — all execution goes through the Runner
-// (the CLI wires it to the real services), all human contact through the
-// Shell (the CLI wires it to the ui.Renderer). That split is what keeps
-// the sequencer free of the presentation layer (depguard): the walker
-// decides WHEN things run; only the seams decide HOW.
+// The package computes only: it renders nothing and executes nothing.
+// Results carry detail text and the completing command; the guided walk
+// over these stages — the offers, the answers, the retries — is CLI
+// choreography (internal/cli/onboard_sequence.go) that runs every stage
+// through the same performers the individual commands use. The walk
+// decides WHEN things run; this package only ever says WHAT IS TRUE.
 package onboard
 
 import (
@@ -107,6 +106,13 @@ func (rep Report) ForEnv(name string) Report {
 	return out
 }
 
+// DeploymentProbe reports the compose health verdict for one
+// environment's stack. The CLI wires it to deploy.Service.Health —
+// including the --fast policy: remote environments are not dialed in a
+// fast run, and the resulting error is an unverified row, never a
+// guessed one.
+type DeploymentProbe func(ctx context.Context, envName string) (compose.HealthReport, error)
+
 // stageDef is one row of the single source of truth: order, scope, the
 // completing command and the dependency edges that drive short-circuiting.
 type stageDef struct {
@@ -144,9 +150,9 @@ var byID = func() map[ID]stageDef {
 	return m
 }()
 
-// Order returns the stage IDs in checklist order — the sequencer's
-// --from gate and the CLI's flag parsing read the table through this
-// instead of hardcoding a list that could drift.
+// Order returns the stage IDs in checklist order — the CLI walk's
+// --from gate and flag parsing read the table through this instead of
+// hardcoding a list that could drift.
 func Order() []ID {
 	out := make([]ID, 0, len(table))
 	for _, def := range table {
@@ -162,7 +168,7 @@ func Valid(s string) bool {
 }
 
 // Invalidate drops every memoized read (project load, vault decrypts).
-// The sequencer calls it after a stage that REWRITES sources of truth —
+// The CLI walk calls it after a stage that REWRITES sources of truth —
 // the project wizard regenerating project.yaml — so the next Check sees
 // the new world instead of the cached old one. Everything else the walk
 // runs is monotonic and needs no invalidation.
@@ -199,23 +205,19 @@ type Resolver struct {
 	LookPath func(string) (string, error)
 
 	// PsProbe is the deployment listing seam: it returns the typed
-	// `compose ps` containers for an environment, dialing the remote
-	// daemon when the deployment names one. The CLI wires it to
-	// deploy.Service.Ps; nil means this build cannot check deployments
-	// (an unverified row, never a guessed one). An error means the
-	// daemon/SSH was unreachable — also unverified, not "missing".
-	PsProbe func(ctx context.Context, envName string) ([]compose.ContainerSummary, error)
+	// health verdict for an environment, dialing the remote daemon when
+	// the deployment names one. The CLI wires it to deploy.Service.Health
+	// (see DeploymentProbe); nil means this build cannot check
+	// deployments (an unverified row, never a guessed one). An error
+	// means the daemon/SSH was unreachable — or this run chose not to
+	// dial (--fast) — also unverified, not "missing".
+	PsProbe DeploymentProbe
 
 	// StepsProbe reports the first-startup step registry for an
 	// environment (see bootstrap.go). The CLI wires it to the registry
 	// in internal/deploy; this package adapts it through StepsProbe so
-	// the dependency arrows keep pointing down.
+	// the model stays free of the deploy service's execution machinery.
 	StepsProbe StepsProbe
-
-	// Fast skips remote deployment probes (each is an SSH dial); local
-	// listings are cheap and always run. A skipped row is unverified
-	// with an honest detail, never a stale claim.
-	Fast bool
 
 	proj    *config.Project // memoized project.yaml load
 	projErr error

@@ -42,14 +42,11 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 			res := root.stageResolver(paths, fast)
 			rep := res.Check(cmd.Context())
 
+			if err := root.validateEnvSelection(res); err != nil {
+				return err
+			}
 			if root.envExplicit() {
-				sel := root.envName()
-				if proj := res.Project(); proj != nil {
-					if _, ok := proj.Environments[sel]; !ok {
-						return fmt.Errorf("invalid environment: %s", sel)
-					}
-				}
-				rep = rep.ForEnv(sel)
+				rep = rep.ForEnv(root.envName())
 			}
 
 			root.render.Blank()
