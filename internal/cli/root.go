@@ -312,16 +312,6 @@ func (c *RootCommand) deployService() (*deploy.Service, error) {
 	return svc, nil
 }
 
-// setupService builds the environment-scaffolding service for the resolved
-// project.
-func (c *RootCommand) setupService() (*deploy.SetupService, error) {
-	paths, err := c.projectPaths()
-	if err != nil {
-		return nil, err
-	}
-	return deploy.NewSetupService(paths, c.progress(), c.streams()), nil
-}
-
 // requireProject renders a fatal error when the project root is unresolved.
 func (c *RootCommand) requireProject() (project.Paths, error) {
 	paths, err := c.projectPaths()

@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
-	"github.com/dazedword/domus/internal/secrets"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -202,44 +200,35 @@ func (a stageRunner) Generate(_ context.Context, _ string) error {
 }
 
 func (a stageRunner) Scaffold(ctx context.Context, envName string) error {
-	// Services are built from the WALK's resolved paths — the same root
+	// performEnvSetup runs on the WALK's resolved paths — the same root
 	// every row was derived from, never a re-discovery from cwd.
-	svc := deploy.NewSetupService(a.paths, a.root.progress(), a.root.streams())
-	_, err := svc.Setup(ctx, envName)
+	_, err := performEnvSetup(ctx, a.root, a.paths, envName)
 	return err
 }
 
 func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 	// The plaintext-exposure gate runs for every editor launch — walk
 	// offers, --yes, everything included.
-	ok, err := a.root.approve(secretsEditRisk(envName), false)
-	if err != nil || !ok {
+	completed, err := performSecretsEdit(ctx, a.root, a.paths, envName, false)
+	if err != nil {
+		return err
+	}
+	if !completed {
 		return onboard.ErrDeclined
 	}
-	svc := secrets.NewService(a.paths, a.root.progress(), a.root.streams())
-	return svc.Edit(ctx, envName)
+	return nil
 }
 
 func (a stageRunner) Deploy(ctx context.Context, envName string) error {
-	svc := deploy.NewService(a.paths, a.root.progress(), a.root.streams())
-	svc.PreferLocal = a.root.cfg.GetBool("local")
-	cfg, err := svc.ConfigFor(envName)
+	// Same performer as `domus deploy up`, same gate: the orchestrator
+	// never bypasses approve() — even under --yes, a protected
+	// environment confirms this run explicitly.
+	completed, err := performDeployUp(ctx, a.root, a.paths, envName, true, false)
 	if err != nil {
 		return err
 	}
-	// The orchestrator never bypasses approve(): even under --yes, a
-	// protected environment confirms this run explicitly.
-	ok, err := a.root.approve(upRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), false)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	if !completed {
 		return onboard.ErrDeclined
 	}
-	res, err := svc.Up(ctx, envName, true)
-	if err != nil {
-		return err
-	}
-	RenderDeployOutcome(a.root.render, res)
 	return nil
 }

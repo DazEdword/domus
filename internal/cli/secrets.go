@@ -1,13 +1,31 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/secrets"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
+
+// performSecretsEdit gates and opens the SOPS editor — the shared body of
+// `secrets edit` and of the walk's editor action, so the plaintext-exposure
+// gate exists in exactly one place. completed=false reports a declined
+// gate (approve has already said "Cancelled"): the command ends softly,
+// the walk reads it as a human "no".
+func performSecretsEdit(ctx context.Context, root *RootCommand, paths project.Paths, envName string, force bool) (completed bool, err error) {
+	// gh-style ordering: the gate runs first; precondition failures
+	// (missing encrypted file or age key) surface as typed errors
+	// from the service.
+	ok, err := root.approve(secretsEditRisk(envName), force)
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, secrets.NewService(paths, root.progress(), root.streams()).Edit(ctx, envName)
+}
 
 func newSecretsCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("secrets", "Manage environment secrets (SOPS + age)")
@@ -25,19 +43,12 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 		Use:   "edit",
 		Short: "Edit encrypted secrets in place via SOPS ($EDITOR)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := newService()
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-			// gh-style ordering: the gate runs first; precondition failures
-			// (missing encrypted file or age key) surface as typed errors
-			// from the service.
-			ok, err := root.approve(secretsEditRisk(envName), editForce)
-			if err != nil || !ok {
-				return err
-			}
-			return svc.Edit(cmd.Context(), envName)
+			_, err = performSecretsEdit(cmd.Context(), root, paths, root.envName(), editForce)
+			return err
 		},
 	}
 	addForceFlag(edit, &editForce, "skip the protected-environment confirmation")

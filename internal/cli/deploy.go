@@ -6,6 +6,7 @@ import (
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -57,6 +58,44 @@ func renderBootstrapTable(ctx context.Context, r ui.Renderer, envName, stepID st
 	return automatable, len(shown), nil
 }
 
+// performDeployUp is `domus deploy up`'s body AND the walk's Deployment
+// action — one place where the service wiring, the protected-environment
+// gate, the run and its receipt meet. completed=false reports a declined
+// risk gate (approve has already rendered its own note) with no error:
+// the command ends softly, the walk converts to onboard.ErrDeclined.
+// The walk always passes force=false: --yes accepts its offers and never
+// swallows a gate.
+func performDeployUp(ctx context.Context, root *RootCommand, paths project.Paths, envName string, wait, force bool) (completed bool, err error) {
+	svc := deploy.NewService(paths, root.progress(), root.streams())
+	svc.PreferLocal = root.cfg.GetBool("local")
+	root.warnStaleScaffold(svc.Paths)
+
+	cfg, err := svc.ConfigFor(envName)
+	if err != nil {
+		return false, err
+	}
+	ok, err := root.approve(upRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), force)
+	if err != nil || !ok {
+		return false, err
+	}
+	res, err := svc.Up(ctx, envName, wait)
+	if err != nil {
+		return false, err
+	}
+	RenderDeployOutcome(root.render, res)
+	return true, nil
+}
+
+// performEnvSetup scaffolds one environment's keys and vault — the body
+// of `domus deploy setup` and of the walk's Keys action alike. The
+// command keeps the verification receipt to itself: the walk renders the
+// same checklist at its own rhythm.
+func performEnvSetup(ctx context.Context, root *RootCommand, paths project.Paths, envName string) (*deploy.SetupResult, error) {
+	svc := deploy.NewSetupService(paths, root.progress(), root.streams())
+	root.warnStaleScaffold(paths)
+	return svc.Setup(ctx, envName)
+}
+
 func newDeployCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("deploy", "Deploy and manage Domus environments")
 
@@ -65,30 +104,12 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 		Use:   "up",
 		Short: "Build/pull images and start the environment (local or remote)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := root.deployService()
+			paths, err := root.projectPaths()
 			if err != nil {
 				return err
 			}
-			root.warnStaleScaffold(svc.Paths)
-			envName := root.envName()
-			cfg, err := svc.ConfigFor(envName)
-			if err != nil {
-				return err
-			}
-
-			ok, err := root.approve(upRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), upForce)
-			if err != nil || !ok {
-				return err
-			}
-
-			res, err := svc.Up(cmd.Context(), envName, !upNoWait)
-			if err != nil {
-				return err
-			}
-
-			RenderDeployOutcome(root.render, res)
-
-			return nil
+			_, err = performDeployUp(cmd.Context(), root, paths, root.envName(), !upNoWait, upForce)
+			return err
 		},
 	}
 	addForceFlag(up, &upForce, "skip the protected-environment confirmation")
@@ -266,12 +287,11 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 			if !root.envExplicit() {
 				return errEnvRequired
 			}
-			svc, err := root.setupService()
+			paths, err := root.projectPaths()
 			if err != nil {
 				return err
 			}
-			root.warnStaleScaffold(svc.Paths)
-			res, err := svc.Setup(cmd.Context(), root.envName())
+			res, err := performEnvSetup(cmd.Context(), root, paths, root.envName())
 			if err != nil {
 				return err
 			}
@@ -283,7 +303,7 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 			root.render.Blank()
 			root.render.Success("Environment setup complete for " + res.EnvName)
 			root.render.Note("Verified against the files this run wrote:")
-			rep := root.stageResolver(svc.Paths, true).Check(cmd.Context())
+			rep := root.stageResolver(paths, true).Check(cmd.Context())
 			renderChecklist(root.render, rep.ForEnv(res.EnvName))
 			root.render.Blank()
 			root.render.Note("Continue: domus onboard -e " + res.EnvName)
