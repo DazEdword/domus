@@ -1,14 +1,61 @@
 package cli
 
 import (
-	"errors"
+	"context"
 	"fmt"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/deploy"
-	"github.com/dazedword/domus/internal/onboard"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
+
+// renderBootstrapTable prints the step registry — STATE, STEP,
+// GUIDANCE — the deliverable of the bootstrap command: the human
+// checklist for a stack that is up but not yet usable. stepID narrows to
+// a single step ("" = all). Returns the registry's automatable count and
+// how many rows matched the filter.
+func renderBootstrapTable(ctx context.Context, r ui.Renderer, envName, stepID string) (automatable, matched int, err error) {
+	registered := deploy.Steps()
+	for _, s := range registered {
+		if s.Auto {
+			automatable++
+		}
+	}
+
+	var shown []deploy.Step
+	for _, s := range registered {
+		if stepID != "" && s.ID != stepID {
+			continue
+		}
+		shown = append(shown, s)
+	}
+	if stepID != "" && len(shown) == 0 {
+		return automatable, 0, fmt.Errorf("unknown bootstrap step %q — see 'domus deploy bootstrap --check -e %s'", stepID, envName)
+	}
+
+	r.Blank()
+	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps (%d automatable in this build)",
+		envName, len(registered), automatable))
+
+	rows := make([][]string, 0, len(shown))
+	for _, s := range shown {
+		// Phase 0: no probe exists, so classification cannot fail;
+		// StepDeps will carry access URLs and the vault once probes land.
+		status, err := s.Status(ctx, deploy.StepDeps{EnvName: envName})
+		if err != nil {
+			r.Warn(fmt.Sprintf("%s: probe failed — %v", s.ID, err))
+			continue
+		}
+		rows = append(rows, []string{status.String(), s.Service + "/" + s.ID + " — " + s.Title, s.Guidance})
+	}
+	r.Table(ui.Table{
+		Headers:   []string{"STATE", "STEP", "GUIDANCE"},
+		Rows:      rows,
+		StatusCol: 0,
+	})
+	return automatable, len(shown), nil
+}
 
 func newDeployCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("deploy", "Deploy and manage Domus environments")
@@ -279,14 +326,11 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 				root.render.Note("No steps are automatable yet — the table above is the checklist.")
 				return nil
 			}
-
-			// As soon as Done/Run implementations land, the offer and the
-			// run below become real; Phase 0 never reaches them.
-			err = bootstrapGateAndRun(cmd.Context(), root, envName)
-			if errors.Is(err, onboard.ErrDeclined) {
-				return nil // approve() already said "Cancelled"
-			}
-			return err
+			// The invariant, enforced by code rather than comment: a step
+			// flips Auto only in the same change that lands its runner.
+			// Until such a change exists this line is unreachable, and
+			// when one exists this error is the bug report it replaces.
+			return fmt.Errorf("%d bootstrap step(s) report Auto without a wired runner — bug in this domus build", automatable)
 		},
 	}
 	bootstrap.Flags().StringVar(&bootstrapStep, "step", "", "limit the table to one step id")

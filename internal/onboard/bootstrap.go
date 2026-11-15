@@ -26,7 +26,8 @@ type StepsProbe func(ctx context.Context, envName string) ([]FirstStartStep, err
 // probes can actually see:
 //
 //   - every step Done                      → ✓
-//   - open steps, all automatable          → ✗ (the sequencer offers it)
+//   - open steps, all automatable          → ✗ (the walk offers the row
+//     once the CLI registers a bootstrap runner alongside its steps)
 //   - any open step without a probe        → ? unverified, never ✗:
 //     guidance the tool cannot audit is not a failure the tool gets to
 //     assert. The pointer to the human table rides in the detail.
