@@ -10,7 +10,7 @@
 //     checkout memory (the activated environment), maintained by
 //     `env activate` through the same Store.
 //   - wizard.go — `domus config set`: the interactive full-file wizard and
-//     the single-key edit, presented through internal/forms.
+//     the single-key edit, collected by the CLI config interview.
 package config
 
 import (

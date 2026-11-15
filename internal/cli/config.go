@@ -174,7 +174,7 @@ func runConfigSetWizard(cmd *cobra.Command, root *RootCommand, path string) erro
 		return nil
 	}
 
-	res, err := config.Run(cmd.Context(), root.userCfg, path, opts)
+	res, err := runConfigInterview(cmd.Context(), root.userCfg, path, opts)
 	if errors.Is(err, forms.ErrAborted) {
 		// Declining the write or hitting Ctrl+C both mean "nothing
 		// happened" — the setup is soft-aborted, never an ERROR.
