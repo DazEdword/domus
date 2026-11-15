@@ -254,7 +254,7 @@ func deployDev(paths Paths) error {
 	if v := os.Getenv("DOMUS_LOCAL"); v != "" {
 		svc.PreferLocal, _ = strconv.ParseBool(v)
 	}
-	res, err := svc.Up(context.Background(), "dev")
+	res, err := svc.Up(context.Background(), "dev", true)
 	if err != nil {
 		return err
 	}

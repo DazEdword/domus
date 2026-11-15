@@ -1,9 +1,37 @@
 package cli
 
 import (
+	"context"
+
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/stages"
 	"github.com/dazedword/domus/internal/ui"
 )
+
+// stageResolver wires a stages.Resolver the way every CLI checklist
+// surface needs: resolved user-config path, the deployment probe seam
+// bound to a SILENT deploy service (checklists never print dial chatter),
+// and the fast flag. Tails (init, setup) pass fast=true — writing a
+// project must never SSH-dial as a side effect; status/onboard honor
+// their own --fast.
+func (c *RootCommand) stageResolver(paths project.Paths, fast bool) *stages.Resolver {
+	userCfgPath, _ := c.userConfigPath()
+	res := stages.New(paths, userCfgPath)
+	dsvc := deploy.NewService(paths, nil, console.Streams{})
+	dsvc.PreferLocal = c.cfg.GetBool("local")
+	res.PsProbe = func(ctx context.Context, envName string) ([]compose.ContainerSummary, error) {
+		st, err := dsvc.Ps(ctx, envName)
+		if err != nil {
+			return nil, err
+		}
+		return st.Containers, nil
+	}
+	res.Fast = fast
+	return res
+}
 
 // renderChecklist maps the derived report onto the renderer's checklist
 // vocabulary. It is the single place onboarding semantics meet styling:

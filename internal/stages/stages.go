@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/env"
@@ -161,6 +162,19 @@ type Resolver struct {
 	Loader   EnvLoader
 	LookPath func(string) (string, error)
 
+	// PsProbe is the deployment listing seam: it returns the typed
+	// `compose ps` containers for an environment, dialing the remote
+	// daemon when the deployment names one. The CLI wires it to
+	// deploy.Service.Ps; nil means this build cannot check deployments
+	// (an unverified row, never a guessed one). An error means the
+	// daemon/SSH was unreachable — also unverified, not "missing".
+	PsProbe func(ctx context.Context, envName string) ([]compose.ContainerSummary, error)
+
+	// Fast skips remote deployment probes (each is an SSH dial); local
+	// listings are cheap and always run. A skipped row is unverified
+	// with an honest detail, never a stale claim.
+	Fast bool
+
 	proj    *config.Project // memoized project.yaml load
 	projErr error
 	loaded  bool
@@ -216,6 +230,8 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, r.checkKeys(def, name))
 			case Secrets:
 				rep = append(rep, r.checkSecrets(ctx, def, name))
+			case Deployment:
+				rep = append(rep, r.checkDeployment(ctx, def, name))
 			default:
 				rep = append(rep, unwiredRow(def, name))
 			}

@@ -74,6 +74,7 @@ environments:
       mailpit: true
   homelab:
     name: homelab
+    remote_host: "home.example"
     smtp:
       host: smtp.example
     restic:

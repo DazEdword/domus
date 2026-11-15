@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
@@ -10,16 +12,54 @@ import (
 	"github.com/dazedword/domus/internal/ui"
 )
 
-// RenderDeployOutcome presents the outcome of a deploy.Up call: the container
-// table (local deploys only — remote runs stream compose output directly),
-// the completion step, and the access summary. Terminal hosts (the CLI and
-// magefiles) share this so the deploy service itself never renders.
+// RenderDeployOutcome presents the outcome of a deploy.Up call: the typed
+// container table (local and remote alike — the tail is structured now),
+// the completion step, the health verdict with its escape hatches, and
+// the access summary. Terminal hosts (the CLI and magefiles) share this
+// so the deploy service itself never renders.
 func RenderDeployOutcome(r ui.Renderer, res *deploy.UpResult) {
-	if !res.Remote {
-		renderContainers(r, res.Containers)
-	}
+	renderContainers(r, res.Containers)
 	r.Step("Deployment Complete")
+	renderHealth(r, res.Health, res.Deployment.Name)
 	renderAccessInfo(r, res.Deployment)
+}
+
+// renderHealth presents the compose classifier's verdict. When it is not
+// green, the escape hatches advertise themselves: per-service logs, and
+// `domus deploy ps --raw` — docker's own words, bypassing domus's
+// parsing entirely — precisely at the moment their absence would hurt.
+func renderHealth(r ui.Renderer, rep compose.HealthReport, envName string) {
+	switch rep.Status {
+	case compose.HealthRunning:
+		noun := "containers"
+		if rep.Total == 1 {
+			noun = "container"
+		}
+		r.Success(fmt.Sprintf("All services healthy (%d %s)", rep.Total, noun))
+	case compose.HealthNotDeployed:
+		r.Warn("No containers reported — is the stack up? Check: domus deploy ps -e " + envName)
+	default:
+		var parts []string
+		if len(rep.Open) > 0 {
+			parts = append(parts, "not running: "+strings.Join(rep.Open, ", "))
+		}
+		if len(rep.Failed) > 0 {
+			parts = append(parts, "exited non-zero: "+strings.Join(rep.Failed, ", "))
+		}
+		r.Warn("Services degraded — " + strings.Join(parts, "; "))
+		r.Blank()
+		r.Note("Not sure domus is reading this right? See docker's own words:")
+		r.Note("  domus deploy ps --raw -e " + envName)
+		first := ""
+		if len(rep.Failed) > 0 {
+			first = rep.Failed[0]
+		} else if len(rep.Open) > 0 {
+			first = rep.Open[0]
+		}
+		if first != "" {
+			r.Note("And its logs:  domus deploy logs " + first + " -e " + envName)
+		}
+	}
 }
 
 // progress exposes the active renderer as the services' console.Progress sink.

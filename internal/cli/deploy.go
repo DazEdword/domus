@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"fmt"
+
+	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/spf13/cobra"
 )
@@ -8,7 +11,7 @@ import (
 func newDeployCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("deploy", "Deploy and manage Domus environments")
 
-	var upForce bool
+	var upForce, upNoWait bool
 	up := &cobra.Command{
 		Use:   "up",
 		Short: "Build/pull images and start the environment (local or remote)",
@@ -29,7 +32,7 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 
-			res, err := svc.Up(cmd.Context(), envName)
+			res, err := svc.Up(cmd.Context(), envName, !upNoWait)
 			if err != nil {
 				return err
 			}
@@ -40,6 +43,7 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 		},
 	}
 	addForceFlag(up, &upForce, "skip the protected-environment confirmation")
+	up.Flags().BoolVar(&upNoWait, "no-wait", false, "return after compose up without polling for healthy containers")
 
 	var downForce bool
 	down := &cobra.Command{
@@ -108,30 +112,42 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 
 	health := &cobra.Command{
 		Use:   "health",
-		Short: "Check the health status of all services",
+		Short: "Check the health status of all services (exits non-zero when not running)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := root.deployService()
 			if err != nil {
 				return err
 			}
-			res, err := svc.Health(cmd.Context(), root.envName())
+			envName := root.envName()
+			res, err := svc.Health(cmd.Context(), envName)
 			if err != nil {
 				return err
 			}
-			if !res.Remote {
-				renderContainers(root.render, res.Containers)
+			// Local and remote render identically: the remote listing
+			// dials the daemon through the same SSH transport Ps uses.
+			renderContainers(root.render, res.Containers)
+			renderHealth(root.render, res.Health, envName)
+			// Like `env generate --check`, the verdict doubles as the
+			// exit code: scripts and CI can gate on health directly.
+			if res.Health.Status != compose.HealthRunning {
+				return fmt.Errorf("environment %s is %s", envName, res.Health.Status)
 			}
 			return nil
 		},
 	}
 
+	var psRaw bool
 	ps := &cobra.Command{
 		Use:   "ps",
 		Short: "Show the status of all services",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := root.deployService()
 			if err != nil {
 				return err
+			}
+			if psRaw {
+				// The escape hatch: docker's own words, unparsed.
+				return svc.RawPs(cmd.Context(), root.envName())
 			}
 			res, err := svc.Ps(cmd.Context(), root.envName())
 			if err != nil {
@@ -141,6 +157,7 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 			return nil
 		},
 	}
+	ps.Flags().BoolVar(&psRaw, "raw", false, "stream unmediated 'docker compose ps' output (local or over SSH) instead of the parsed table")
 
 	shell := &cobra.Command{
 		Use:   "shell [service]",

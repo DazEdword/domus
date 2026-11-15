@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/cli"
@@ -198,7 +199,13 @@ func (m *Manager) Ps(ctx context.Context, envName string, envVars map[string]str
 		return nil, err
 	}
 
-	containers, err := m.service.Ps(ctx, project.Name, api.PsOptions{})
+	// All: true — stopped and exited containers are part of the truth:
+	// a crash-looping service that is currently *not running* would be
+	// invisible otherwise, and every health consumer would call the
+	// remaining list green.
+	containers, err := m.service.Ps(ctx, project.Name, api.PsOptions{
+		All: true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -248,13 +255,14 @@ type serviceStatus struct {
 
 // runningService reports whether a container's status text counts as running
 // for its service kind. Transient services (one-shot init/migration jobs)
-// count when they have completed (exited); long-lived services count only
-// while up/healthy — an exited transient still satisfies its own predicate,
-// which is the pre-existing classification, kept verbatim.
+// count only when they completed cleanly — exited (0); a non-zero exit is a
+// failed deploy step, not a done one. Long-lived services count while
+// up/healthy; an exited transient still satisfies its own predicate, which
+// is the pre-existing classification kept deliberate.
 func runningService(c serviceStatus) bool {
 	lower := strings.ToLower(c.Status)
 	if transientServices[c.Service] {
-		return strings.Contains(lower, "exited")
+		return strings.Contains(lower, "exited (0)")
 	}
 	return strings.Contains(lower, "running") ||
 		strings.Contains(lower, "healthy") ||
@@ -279,6 +287,100 @@ func allRunning(services []string, containers []serviceStatus) bool {
 		}
 	}
 	return true
+}
+
+// HealthStatus is the coarse verdict over a typed compose ps listing.
+type HealthStatus uint8
+
+const (
+	// HealthNotDeployed: the listing is empty — the stack has never been
+	// brought up here. Absence is a fact, not an unknown.
+	HealthNotDeployed HealthStatus = iota
+	// HealthRunning: every service present satisfies its own predicate.
+	HealthRunning
+	// HealthDegraded: something is down, restarting, failed, or still
+	// un-finished.
+	HealthDegraded
+)
+
+func (s HealthStatus) String() string {
+	switch s {
+	case HealthRunning:
+		return "running"
+	case HealthDegraded:
+		return "degraded"
+	}
+	return "not-deployed"
+}
+
+// HealthReport is the classified outcome of one compose ps listing. Open
+// lists services that never reached a satisfied state; Failed lists the
+// subset whose containers exited non-zero — a crash loop is not merely
+// "still waiting", and the row text should say so.
+type HealthReport struct {
+	Status HealthStatus
+	Total  int      // containers seen
+	Open   []string // services not running (sorted, deduplicated)
+	Failed []string // services exited non-zero (sorted, deduplicated)
+}
+
+// Health classifies a typed compose ps listing using the same predicate
+// the demo wait already relies on: transient one-shot services count when
+// they exited (0), long-lived services count while up/healthy. Empty
+// input is NotDeployed, never Running — that distinction is what keeps a
+// never-deployed environment from reading as a healthy one.
+func Health(containers []ContainerSummary) HealthReport {
+	rep := HealthReport{Status: HealthNotDeployed, Total: len(containers)}
+	if len(containers) == 0 {
+		return rep
+	}
+
+	var services []string
+	ok := map[string]bool{}
+	failed := map[string]bool{}
+	for _, c := range containers {
+		if !seen(services, c.Service) {
+			services = append(services, c.Service)
+		}
+		if runningService(serviceStatus{Service: c.Service, Status: c.Status}) {
+			ok[c.Service] = true
+		}
+		lower := strings.ToLower(c.Status)
+		if strings.Contains(lower, "exited (") && !strings.Contains(lower, "exited (0)") {
+			failed[c.Service] = true
+		}
+	}
+	slices.Sort(services)
+
+	// A service counts as satisfied if ANY of its containers passes its
+	// own predicate — a fresh replica outranks a stale non-zero exit.
+	// Among unsatisfied ones, a non-zero exit is named as failed;
+	// everything else (down, restarting, unfinished one-shot) is open.
+	for _, s := range services {
+		if ok[s] {
+			continue
+		}
+		if failed[s] {
+			rep.Failed = append(rep.Failed, s)
+		} else {
+			rep.Open = append(rep.Open, s)
+		}
+	}
+	if len(rep.Open) == 0 && len(rep.Failed) == 0 {
+		rep.Status = HealthRunning
+	} else {
+		rep.Status = HealthDegraded
+	}
+	return rep
+}
+
+func seen(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) IsRunning(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) (bool, error) {

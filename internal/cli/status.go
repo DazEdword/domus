@@ -10,7 +10,7 @@ import (
 )
 
 func newStatusCommand(root *RootCommand) *cobra.Command {
-	var strict bool
+	var strict, fast bool
 
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -29,7 +29,9 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 			"              does not check it) — never an error, never a lie\n" +
 			"--strict exits non-zero when a required stage is missing or blocked,\n" +
 			"for scripts and CI; the informational user-config row never fails.\n" +
-			"-e narrows the environment-scoped rows to one environment.",
+			"-e narrows the environment-scoped rows to one environment. --fast\n" +
+			"skips remote deployment probes — each one dials the remote Docker\n" +
+			"daemon over SSH; local listings are cheap and always run.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.projectPaths()
@@ -37,10 +39,7 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 
-			// An unresolvable user-config path surfaces as the
-			// informational config row, not as a hard failure.
-			userCfgPath, _ := root.userConfigPath()
-			res := stages.New(paths, userCfgPath)
+			res := root.stageResolver(paths, fast)
 			rep := res.Check(cmd.Context())
 
 			if root.envExplicit() {
@@ -76,6 +75,7 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit non-zero when a required stage is missing or blocked")
+	cmd.Flags().BoolVar(&fast, "fast", false, "skip deployment probes for remote environments (local listings always run)")
 	return cmd
 }
 
