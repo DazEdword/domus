@@ -135,6 +135,33 @@ var byID = func() map[ID]stageDef {
 	return m
 }()
 
+// Order returns the stage IDs in checklist order — the sequencer's
+// --from gate and the CLI's flag parsing read the table through this
+// instead of hardcoding a list that could drift.
+func Order() []ID {
+	out := make([]ID, 0, len(table))
+	for _, def := range table {
+		out = append(out, def.id)
+	}
+	return out
+}
+
+// Valid reports whether s names a stage.
+func Valid(s string) bool {
+	_, ok := byID[ID(s)]
+	return ok
+}
+
+// Invalidate drops every memoized read (project load, vault decrypts).
+// The sequencer calls it after a stage that REWRITES sources of truth —
+// the project wizard regenerating project.yaml — so the next Check sees
+// the new world instead of the cached old one. Everything else the walk
+// runs is monotonic and needs no invalidation.
+func (r *Resolver) Invalidate() {
+	r.proj, r.projErr, r.loaded = nil, nil, false
+	r.secrets = nil
+}
+
 func (d stageDef) hintFor(envName string) string {
 	if d.scope == EnvScope {
 		return fmt.Sprintf(d.hint, envName)

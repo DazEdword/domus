@@ -227,17 +227,17 @@ func newDeployCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 
+			// The old static "Next steps" block asserted success; the
+			// shared checklist VERIFIES it — an operator who never fills
+			// DESEC_TOKEN sees the open secrets row immediately, with the
+			// command that would surface it.
 			root.render.Blank()
-			root.render.Success("Environment setup complete!")
+			root.render.Success("Environment setup complete for " + res.EnvName)
+			root.render.Note("Verified against the files this run wrote:")
+			rep := root.stageResolver(svc.Paths, true).Check(cmd.Context())
+			renderChecklist(root.render, rep.ForEnv(res.EnvName))
 			root.render.Blank()
-			root.render.Note("Next steps:")
-			root.render.Note("  1. Edit secrets: domus secrets edit -e " + res.EnvName)
-			root.render.Note("     - Fill in SMTP_PASSWORD, DESEC_TOKEN, B2 credentials")
-			root.render.Note("     - AUTHELIA_OIDC_KEY has been generated as an RSA key")
-			root.render.Note("  2. Edit env config: " + res.EnvFile)
-			root.render.Note("  3. Deploy: domus deploy up -e " + res.EnvName)
-			root.render.Note("Tip: setting up on a fresh machine? Create your own")
-			root.render.Note("project.yaml first with 'domus init', then 'domus env generate --all'.")
+			root.render.Note("Continue: domus onboard -e " + res.EnvName)
 			return nil
 		},
 	}

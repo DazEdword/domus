@@ -67,6 +67,11 @@ type Renderer interface {
 	ConfirmText(prompt, expected string) (bool, error)
 	// ConfirmYesNo accepts y/yes (case-insensitive); anything else declines.
 	ConfirmYesNo(prompt string) (bool, error)
+	// Choose asks a bracketed multi-choice question. The default choice
+	// answers an empty line; input that dies reports ErrNoInput, a
+	// cancelled context ErrInterrupted, and unrecognised answers are
+	// simply re-asked.
+	Choose(prompt string, choices ...Choice) (Choice, error)
 	// Plain reports whether this renderer emits ANSI-free output.
 	Plain() bool
 	// Out exposes the underlying writer for streaming subprocess output.

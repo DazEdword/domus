@@ -141,6 +141,7 @@ func (c *RootCommand) Command() *cobra.Command {
 		newEnvCommand(c),
 		newDeployCommand(c),
 		newInitCommand(c),
+		newOnboardCommand(c),
 		newUpgradeCommand(c),
 		newBackupCommand(c),
 		newRestoreCommand(c),
