@@ -146,6 +146,7 @@ func (c *RootCommand) Command() *cobra.Command {
 		newRestoreCommand(c),
 		newSecretsCommand(c),
 		newProvisionCommand(c),
+		newStatusCommand(c),
 		newVersionCommand(c),
 	)
 

@@ -1,0 +1,369 @@
+// Package stages derives onboarding progress from artifacts and never
+// records it. Every condition is a fresh read of files or of project.yaml,
+// so the same honest answer holds in any clone, any checkout, at any
+// interruption point and under any binary — "start over" stays a re-run
+// of the idempotent completing command, not a reset. The package renders
+// nothing: Results carry detail text and the completing command;
+// presentation lives in internal/cli (see renderChecklist there).
+package stages
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/render"
+)
+
+// ID names one onboarding stage.
+type ID string
+
+const (
+	Config     ID = "config"     // user config file (informational: every key has a default)
+	Project    ID = "project"    // project.yaml exists and loads
+	Generation ID = "generation" // deploy/ matches the render plan (zero drift)
+	Keys       ID = "keys"       // per env: age key + creation rule + encrypted secrets
+	Secrets    ID = "secrets"    // per env: decrypts, and every required key is set
+	Deployment ID = "deployment" // per env: stack up and running
+	Bootstrap  ID = "bootstrap"  // per env: first-startup app initialization
+)
+
+// Scope says how often a stage is evaluated.
+type Scope uint8
+
+const (
+	UserScope    Scope = iota // once per machine
+	ProjectScope              // once per project.yaml
+	EnvScope                  // once per environment discovered from it
+)
+
+// Status is the derived verdict for one stage. Unverified is the zero
+// value on purpose: an unset verdict means "no verdict", never a silent
+// pass — and never a silent failure either.
+type Status uint8
+
+const (
+	// Unverified: no verdict available — the probe failed, tooling is
+	// absent, or this build does not check the stage yet.
+	Unverified Status = iota
+	// Done: the check passed.
+	Done
+	// Missing: the condition is false; Hint names the completing command.
+	Missing
+	// Blocked: an upstream stage is Missing, so this check was not run.
+	Blocked
+)
+
+// Result is one checklist row.
+type Result struct {
+	Stage  ID
+	Env    string // "" for user- and project-scope rows
+	Status Status
+	Detail string
+	Hint   string // copy-pasteable completing command; set only for Missing rows, so it never advertises a command for a verdict we do not have
+}
+
+// Report is a checklist in table order.
+type Report []Result
+
+// Failed reports whether res is an incomplete REQUIRED stage — the
+// --strict criterion. The user-config stage is informational: every key
+// has a built-in default, so its absence is a hint, never a failure.
+func Failed(res Result) bool {
+	if res.Stage == Config {
+		return false
+	}
+	return res.Status == Missing || res.Status == Blocked
+}
+
+// ForEnv narrows the report to one environment, keeping the user- and
+// project-scope rows.
+func (rep Report) ForEnv(name string) Report {
+	out := make(Report, 0, len(rep))
+	for _, res := range rep {
+		if res.Env == "" || res.Env == name {
+			out = append(out, res)
+		}
+	}
+	return out
+}
+
+// stageDef is one row of the single source of truth: order, scope, the
+// completing command and the dependency edges that drive short-circuiting.
+type stageDef struct {
+	id       ID
+	scope    Scope
+	hint     string // %s is the environment name for env-scoped stages
+	upstream []ID   // a Missing upstream blocks this stage; unverified and
+	// blocked upstreams do not — their own rows already tell the truth, and
+	// the check here would merely repeat it
+}
+
+var table = []stageDef{
+	{id: Config, scope: UserScope, hint: "domus config init"},
+	{id: Project, scope: ProjectScope, hint: "domus init"},
+	{id: Generation, scope: ProjectScope, hint: "domus env generate --all", upstream: []ID{Project}},
+	// Environment discovery reads project.yaml; everything else below is
+	// pure filesystem stats. The .env file is NOT a keys-row fact — the
+	// render manifest produces it (generation); setup only guarantees it.
+	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project}},
+	// Decrypt runs through env.Loader, which parses the generated .env
+	// first: with generation open the attempt fails on plumbing, not
+	// secrets. Empty-but-decryptable values make Secrets Missing; that
+	// does NOT block Deployment — a stack can be up with empty keys, and
+	// the checklist reports both truths side by side.
+	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys}},
+	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys}},
+	{id: Bootstrap, scope: EnvScope, hint: "domus deploy bootstrap -e %s", upstream: []ID{Deployment}},
+}
+
+var byID = func() map[ID]stageDef {
+	m := make(map[ID]stageDef, len(table))
+	for _, def := range table {
+		m[def.id] = def
+	}
+	return m
+}()
+
+func (d stageDef) hintFor(envName string) string {
+	if d.scope == EnvScope {
+		return fmt.Sprintf(d.hint, envName)
+	}
+	return d.hint
+}
+
+// Resolver computes reports for one project. Build one per CLI run: the
+// project load is memoized, and the later increments (decrypt, compose
+// probes) attach their caches here.
+type Resolver struct {
+	Paths project.Paths
+	// UserConfigPath is the resolved user config file. "" means it could
+	// not be determined and the config row reports unverified.
+	UserConfigPath string
+
+	FS     file.FileManager
+	Config *config.Manager
+	Render *render.Service
+
+	proj    *config.Project // memoized project.yaml load
+	projErr error
+	loaded  bool
+}
+
+// New wires a resolver with production dependencies.
+func New(paths project.Paths, userConfigPath string) *Resolver {
+	return &Resolver{
+		Paths:          paths,
+		UserConfigPath: userConfigPath,
+		FS:             file.NewFileManager(),
+		Config:         &config.Manager{},
+		Render:         render.NewService(paths, console.Nop),
+	}
+}
+
+// Project returns the memoized project.yaml load — nil until Check has run
+// or when the file does not load. Callers render headers from it; the
+// report is derived, this is just what the report was derived from.
+func (r *Resolver) Project() *config.Project { return r.proj }
+
+// Check evaluates every stage: user, project, then env-scoped stages per
+// environment in sorted order. It never fails — a probe that cannot run
+// degrades to an Unverified row, it does not abort the report. ctx is
+// taken now so the later increments (decrypt, compose, HTTP bootstrap
+// probes) thread cancellation through without an API change.
+func (r *Resolver) Check(ctx context.Context) Report {
+	rep := make(Report, 0, 3+4*len(r.envNames()))
+	rep = append(rep, r.checkConfig(), r.checkProject())
+	rep = append(rep, r.checkGeneration(rep))
+
+	// Environments are discovered FROM project.yaml: a file that does not
+	// load leaves them unknown, and inventing env-scoped rows for envs we
+	// cannot name would be exactly the lie this package exists to avoid.
+	for _, name := range r.envNames() {
+		for _, def := range table {
+			if def.scope != EnvScope {
+				continue
+			}
+			if up, blocked := missingUpstream(def, name, rep); blocked {
+				rep = append(rep, blockedRow(def, name, up))
+				continue
+			}
+			if def.id == Keys {
+				rep = append(rep, r.checkKeys(def, name))
+				continue
+			}
+			rep = append(rep, unwiredRow(def, name))
+		}
+	}
+	return rep
+}
+
+func (r *Resolver) envNames() []string {
+	proj, _ := r.project()
+	if proj == nil {
+		return nil
+	}
+	return proj.SortedEnvironmentNames()
+}
+
+func (r *Resolver) project() (*config.Project, error) {
+	if !r.loaded {
+		r.proj, r.projErr = r.Config.Load(r.Paths.ProjectFile)
+		r.loaded = true
+	}
+	return r.proj, r.projErr
+}
+
+func (r *Resolver) checkConfig() Result {
+	res := Result{Stage: Config, Detail: "config path could not be determined"}
+	if r.UserConfigPath == "" {
+		return res
+	}
+	if _, err := r.FS.Stat(r.UserConfigPath); err == nil {
+		return Result{Stage: Config, Status: Done, Detail: "user config present"}
+	} else if errors.Is(err, fs.ErrNotExist) {
+		res.Status = Missing
+		res.Detail = "no user config — built-in defaults in effect"
+		res.Hint = byID[Config].hint
+		return res
+	} else {
+		res.Detail = "user config unreadable: " + brief(err)
+		return res
+	}
+}
+
+func (r *Resolver) checkProject() Result {
+	def := byID[Project]
+	_, err := r.FS.Stat(r.Paths.ProjectFile)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Result{Stage: Project, Status: Missing, Detail: "project.yaml not found", Hint: def.hint}
+	case err != nil:
+		return Result{Stage: Project, Detail: "project.yaml unreadable: " + brief(err)}
+	}
+	if _, err := r.project(); err != nil {
+		return Result{Stage: Project, Status: Missing,
+			Detail: "project.yaml does not load: " + brief(err), Hint: def.hint}
+	}
+	return Result{Stage: Project, Status: Done,
+		Detail: "project.yaml loads (envs: " + strings.Join(r.envNames(), ", ") + ")"}
+}
+
+func (r *Resolver) checkGeneration(rep Report) Result {
+	def := byID[Generation]
+	if up, blocked := missingUpstream(def, "", rep); blocked {
+		return blockedRow(def, "", up)
+	}
+	drifted, err := r.Render.Check(nil) // all environments
+	switch {
+	case len(drifted) > 0:
+		// Check also returns a count-summary error here; at least these
+		// files are demonstrably open, whatever else it hit on the way.
+		return Result{Stage: Generation, Status: Missing,
+			Detail: fmt.Sprintf("%d generated file(s) drift from project.yaml/payload", len(drifted)),
+			Hint:   def.hint}
+	case err != nil:
+		return Result{Stage: Generation, Detail: "drift check failed: " + brief(err)}
+	}
+	return Result{Stage: Generation, Status: Done, Detail: "deploy/ matches project.yaml/payload"}
+}
+
+// checkKeys verifies the three artifacts deploy setup produces per
+// environment: the age identity key, its .sops.yaml creation rule and the
+// encrypted secrets file. (The env file belongs to generation: the render
+// manifest produces it; setup only copies a missing one from dev.)
+func (r *Resolver) checkKeys(def stageDef, envName string) Result {
+	var absent []string
+	missing, err := r.statAbsent(r.Paths.SopsKeysFile(envName))
+	if err != nil {
+		return Result{Stage: def.id, Env: envName, Detail: "keys check failed: " + brief(err)}
+	}
+	if missing {
+		absent = append(absent, "age key")
+	}
+	if _, err := env.AgeRecipientForEnv(r.FS, r.Paths.SopsConfigFile(), envName); err != nil {
+		// Absent file, absent rule or unreadable yaml — all mean the same
+		// thing for this row: this env is not registered in .sops.yaml.
+		absent = append(absent, "creation rule")
+	}
+	missing, err = r.statAbsent(r.Paths.SecretsFile(envName))
+	if err != nil {
+		return Result{Stage: def.id, Env: envName, Detail: "keys check failed: " + brief(err)}
+	}
+	if missing {
+		absent = append(absent, "encrypted secrets")
+	}
+	if len(absent) > 0 {
+		return Result{Stage: def.id, Env: envName, Status: Missing,
+			Detail: "missing: " + strings.Join(absent, ", "),
+			Hint:   def.hintFor(envName)}
+	}
+	return Result{Stage: def.id, Env: envName, Status: Done,
+		Detail: "age key, creation rule, encrypted secrets present"}
+}
+
+// statAbsent reports whether path does not exist; any other stat error
+// surfaces so an unreadable file never reads as an absent one.
+func (r *Resolver) statAbsent(path string) (bool, error) {
+	if _, err := r.FS.Stat(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	}
+	return false, nil
+}
+
+// missingUpstream reports the first upstream whose row is Missing.
+// Env-scoped upstreams are matched within the same environment.
+func missingUpstream(def stageDef, envName string, rep Report) (ID, bool) {
+	for _, up := range def.upstream {
+		for i := range rep {
+			row := &rep[i]
+			if row.Stage != up {
+				continue
+			}
+			if byID[up].scope == EnvScope && row.Env != envName {
+				continue
+			}
+			if row.Status == Missing {
+				return up, true
+			}
+			break
+		}
+	}
+	return "", false
+}
+
+func blockedRow(def stageDef, envName string, upstream ID) Result {
+	detail := "waiting on " + string(upstream)
+	if byID[upstream].scope == EnvScope {
+		detail += " " + envName
+	}
+	return Result{Stage: def.id, Env: envName, Status: Blocked, Detail: detail}
+}
+
+// unwiredRow is what a stage still without a checker owes the user: an
+// honest "no verdict" — no hint, no claim.
+func unwiredRow(def stageDef, envName string) Result {
+	return Result{Stage: def.id, Env: envName,
+		Detail: "not checked by this build"}
+}
+
+// brief flattens an error onto one short line for a checklist row: full
+// detail belongs in the dedicated command (secrets check, deploy ps), not
+// in a status table.
+func brief(err error) string {
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(s); len(r) > 100 {
+		return string(r[:100]) + "…"
+	}
+	return s
+}

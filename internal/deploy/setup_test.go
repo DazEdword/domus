@@ -100,3 +100,26 @@ func TestSetupFailsWhenBootstrapFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to bootstrap encrypted secrets")
 }
+
+// The env file is the render manifest's artifact; setup only guarantees
+// it exists. Without a rendered deploy/ tree the copy has no source — and
+// for dev there is no source at all, so both paths must point at
+// `env generate` instead of copying onto themselves.
+func TestSetupDevEnvFileMissingPointsAtGenerate(t *testing.T) {
+	svc, _, root, _ := newTestSetupService(t)
+	require.NoError(t, os.Remove(filepath.Join(root, "deploy", "env", ".env.dev")))
+
+	_, err := svc.Setup(context.Background(), "dev")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "domus env generate --all")
+}
+
+func TestSetupEnvFileCopyNeedsRenderedDev(t *testing.T) {
+	svc, _, root, _ := newTestSetupService(t)
+	require.NoError(t, os.Remove(filepath.Join(root, "deploy", "env", ".env.dev")))
+
+	_, err := svc.Setup(context.Background(), "newenv")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "dev env file")
+	assert.Contains(t, err.Error(), "domus env generate --all")
+}
