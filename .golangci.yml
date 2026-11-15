@@ -35,6 +35,40 @@ linters:
           deny:
             - pkg: github.com/dazedword/domus/internal/ui
               desc: internal services must not depend on the terminal presentation layer; use console.Progress/console.Streams and let internal/cli render
+        onboarding-layering:
+          # The onboarding domain and the init interview sit above the
+          # base schema packages and beside — not inside — the deploy
+          # services. First-startup registry knowledge reaches internal/
+          # onboard through the neutral StepsProbe seam (see
+          # onboard/bootstrap.go); importing the service package here
+          # would invert that arrow. Tests are exempt: they fake the
+          # seam, which is the point of having it.
+          files:
+            - "**/internal/onboard/**"
+            - "**/internal/wizard/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: github.com/dazedword/domus/internal/cli
+              desc: commands adapt services to humans; domain packages must not import them
+            - pkg: github.com/dazedword/domus/internal/deploy
+              desc: the first-startup registry arrives via StepsProbe/PsProbe seams; import it and the walk starts knowing how deploys run
+            - pkg: github.com/dazedword/domus/internal/secrets
+              desc: the vault schema and audit live in internal/env; onboard consumes them through the resolver seams
+        env-base-layer:
+          # internal/env owns the vault vocabulary (Secrets schema,
+          # requirements table, audit). It is the floor the onboarding
+          # domain stands on — anything pointing back up re-creates the
+          # secrets->onboarding inversion this replaced.
+          files:
+            - "**/internal/env/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: github.com/dazedword/domus/internal/onboard
+              desc: env is the base layer; onboarding builds on it, never into it
+            - pkg: github.com/dazedword/domus/internal/deploy
+              desc: env is the base layer; deploy builds on it, never into it
+            - pkg: github.com/dazedword/domus/internal/secrets
+              desc: env is the base layer; the SOPS service builds on it, never into it
 
   exclusions:
     rules:

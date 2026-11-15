@@ -6,9 +6,9 @@ import (
 )
 
 // FirstStartStep is the neutral view of one registry step — the same
-// trick as PsProbe keeps the cycle rule intact: the registry lives in
-// internal/deploy, and this package does not import it (the dependency
-// would point services at the onboarding domain). The CLI adapts.
+// trick as PsProbe keeps the layering intact: the registry lives in
+// internal/deploy, and the onboarding domain does not import the deploy
+// service (enforced by depguard). The CLI adapts.
 type FirstStartStep struct {
 	ID        string
 	Service   string

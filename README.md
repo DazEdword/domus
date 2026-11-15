@@ -584,6 +584,7 @@ For detailed guides, see:
 - **[Environment Profiles](docs/ENVIRONMENTS.md)** - Dev/homelab/production configurations
 - **[Production Operations](docs/PRODUCTION.md)** - User admin, troubleshooting
 - **[Quick Reference](docs/QUICK_REF.md)** - Command cheat sheet
+- **[Onboarding Architecture](docs/ONBOARDING.md)** - Derived state, the three surfaces, layering rules
 - **[Project Structure](docs/STRUCTURE.md)** - Codebase layout
 
 ### DNS Configuration
