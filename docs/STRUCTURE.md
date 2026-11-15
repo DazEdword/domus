@@ -65,6 +65,9 @@ domus/
 │   ├── cli/                           # domus CLI command wiring (Cobra)
 │   │   ├── root.go                    # Root command, Viper config, plain/styled mode
 │   │   ├── config.go                  # config init|set|edit|remove (CLI user config file)
+│   │   ├── config_interview.go        # the `config set` conversation (huh forms)
+│   │   ├── init_interview.go          # the `init` conversation (huh forms -> project spec)
+│   │   ├── init_sections.go           # init form sections
 │   │   ├── env.go                     # env list|get|activate|generate (gcloud-style)
 │   │   ├── deploy.go                  # deploy up|down|destroy|logs|ps|shell|setup|bootstrap (+ performers)
 │   │   ├── init.go                    # init: the project.yaml interview (drives internal/wizard)
@@ -85,13 +88,13 @@ domus/
 │   │   └── compose_test.go
 │   ├── config/                        # Both config surfaces: project.yaml + user config file
 │   │   ├── manager.go                 # Config manager for deployment settings (project.yaml)
+│   │   ├── set.go                     # `config set` store half: schema merge + value validation
 │   │   ├── manager_test.go
 │   │   ├── userconfig.go              # CLI user config file: schema, commented rendering
 │   │   ├── userconfig_test.go
 │   │   ├── read_test.go
 │   │   ├── workspaces.go              # workspaces.yaml: per-checkout state (activated env)
 │   │   ├── workspaces_test.go
-│   │   ├── wizard.go                  # `config set`: user-config wizard + single-key edit
 │   │   └── wizard_test.go
 │   ├── deploy/
 │   │   ├── service.go                 # DeployService (local + remote orchestration, bounded health wait)
@@ -113,18 +116,15 @@ domus/
 │   │   ├── deployment.go              # deployment row (compose ps probe through PsProbe)
 │   │   ├── bootstrap.go               # first-startup row (registry through StepsProbe)
 │   │   └── *_test.go
-│   ├── wizard/                        # the project.yaml interview (`domus init`)
-│   │   ├── wizard.go                  # Run: form flow, summary, write
-│   │   ├── generate.go                # the project.yaml generator + source-of-truth header
-│   │   ├── defaults.go                # DefaultBase: compiled-in pins, load-existing handling
-│   │   ├── presets.go                 # hosting profiles (homelab|vps)
-│   │   ├── sections.go                # form sections
-│   │   └── *_test.go
 │   ├── forms/
 │   │   ├── forms.go                   # Shared huh wizard machinery (init + config set): theme, keymap, a11y
 │   │   └── forms_test.go
-│   ├── project/
-│   │   ├── project.go                 # Project root discovery (upward search)
+│   ├── project/                       # what a project IS: location + source of truth
+│   │   ├── project.go                 # marker, upward discovery, the path vocabulary
+│   │   ├── defaults.go                # DefaultBase + Env* names; starting-point resolution
+│   │   ├── presets.go                 # hosting profiles (homelab|vps)
+│   │   ├── model.go                   # Answers: the project draft an interview fills in
+│   │   ├── generate.go                # the explicit project.yaml spec, slug contract, WriteSpec
 │   │   └── project_test.go
 │   ├── provision/
 │   │   ├── service.go                 # Ansible playbook runner (vps, homelab)

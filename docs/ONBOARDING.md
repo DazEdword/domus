@@ -25,7 +25,7 @@ onboarding semantics meet styling.
 
 | Surface | Mechanism | Where allowed |
 | --- | --- | --- |
-| **Interview** — many fields, forms | huh via `internal/wizard` | `domus init`, `domus config set` |
+| **Interview** — many fields, forms | huh via `internal/forms`, driven from `internal/cli` | `domus init`, `domus config set` |
 | **Walk** — a sequence of confirmations | `ui.Renderer.Choose` line prompts, driven by `onboard.Sequence` | `domus onboard` only |
 | **Verbs** — single-shot commands | flags, `--yes`/`--force`, exit codes | everything else |
 
@@ -52,20 +52,40 @@ Rules that keep them from diverging:
 
 ## Layering
 
+Two laws, one direction: arrows point down, and depguard says so.
+
 ```
-internal/env        vault schema (requirements table + audit), loader, age helpers
-internal/onboard    the onboarding domain: derived stage model + sequencer (no ui)
-internal/wizard     the project.yaml interview (no deploy/secrets onboarding knowledge)
-internal/deploy     deployment services + the first-startup step registry (guidance Phase 0)
-internal/secrets    SOPS service (edit stays the only writer path)
-internal/cli        cobra adapters, performers, renderers — presentation, wiring, no domain policy
-internal/ui         the renderer vocabulary: Table, Checklist, Choose, wizard styling
+internal/cli        the human edge: cobra adapters, performers, renderers, and the
+                    interviews (init_interview.go, config_interview.go)
+internal/ui         the renderer vocabulary — reachable from the CLI edge only
+internal/forms      huh session machinery — reachable from the CLI edge only
+internal/onboard    the onboarding domain: derived stage model + sequencer
+internal/deploy secrets render backup provision     the services
+─────────────────────────────────────────────────────────────────────────
+internal/project    what a project IS: location (marker, paths, discovery) and
+                    source-of-truth authoring (spec, defaults, profiles)
+internal/env        the vault vocabulary: Secrets schema, requirements table, audit
+internal/config     the file schemas and stores (project.yaml loader, user config)
+internal/compose file command console state assets   the seams
 ```
 
-Enforced by `depguard` (`.golangci.yml`): services are presentation-free;
-`internal/env` is the base layer and imports no onboarding, deploy or
-secrets packages; `internal/onboard` and `internal/wizard` never touch
-`internal/cli` presentation.
+- **presentation-at-the-edge**: `ui`, `forms` and `charm.land/huh` may be
+  imported only by `internal/cli` (and the terminal hosts in `cmd/`,
+  `magefiles/`). Interviews used to live inside domain packages —
+  `config/wizard.go` dragged huh's engine into every service's transitive
+  dependency graph through the config import — and this law is what stops
+  that ever being merely a style preference again.
+- **domain-floor**: the bottom block describes things and imports nothing
+  from above it — no services, no onboarding, no CLI, no presentation.
+  (Most violations here are also import cycles; Go itself refuses, and the
+  law catches the rest.)
+
+`internal/onboard` imports the floor directly (env, project, config,
+compose) and reaches the deploy step registry and deployment listing
+through the neutral `StepsProbe`/`PsProbe` seams, wired by the CLI. That
+one is a *convention* (it keeps the model fake-able and the resolver
+constructible without service plumbing), not a law — the resolver already
+builds a render service directly where the dependency is honest.
 
 The first-startup **bootstrap stage** is deliberately a guidance table
 today (`domus deploy bootstrap`, Phase 0): the registry in
