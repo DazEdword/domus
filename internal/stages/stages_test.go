@@ -196,15 +196,18 @@ func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
 	require.NoError(t, os.WriteFile(userCfg, []byte("env: dev\n"), 0o600))
 
 	r := New(project.At(root), userCfg)
+	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+	r.LookPath = lookAll
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Done, rowFor(t, rep, Config, "").Status)
 	assert.Equal(t, Done, rowFor(t, rep, Keys, "dev").Status)
 
-	// dev's keys are complete: secrets/deployment lose their blockers and
-	// land on "this build does not check it" — the first increments wire
-	// those checkers one at a time.
-	assert.Equal(t, Unverified, rowFor(t, rep, Secrets, "dev").Status)
+	// dev's keys are complete: secrets now gets a real verdict from the
+	// (fake) decrypt; deployment stays an un-wired row for now.
+	secretsRow := rowFor(t, rep, Secrets, "dev")
+	assert.Equal(t, Done, secretsRow.Status)
+	assert.Contains(t, secretsRow.Detail, "required secrets set")
 	assert.Equal(t, Unverified, rowFor(t, rep, Deployment, "dev").Status)
 	assert.Equal(t, Unverified, rowFor(t, rep, Bootstrap, "dev").Status)
 

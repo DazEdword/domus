@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"fmt"
+
 	"github.com/dazedword/domus/internal/secrets"
+	"github.com/dazedword/domus/internal/stages"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -69,6 +73,62 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	}
 	addForceFlag(decrypt, &decryptForce, "skip the protected-environment confirmation")
 
-	cmd.AddCommand(edit, encrypt, decrypt)
+	var checkStrict bool
+	check := &cobra.Command{
+		Use:   "check",
+		Short: "Audit which required secrets are set (read-only; never prints values)",
+		Long: "Decrypts the vault in memory and judges every secret the resolved\n" +
+			"project.yaml requires for this environment. Requiredness is derived, not\n" +
+			"hardcoded: DESEC_TOKEN only with caddy_desec on, SMTP_PASSWORD only for a\n" +
+			"real SMTP relay (Mailpit environments need none), B2 credentials only for\n" +
+			"a b2:// restic repository — everything else is always required. Unset\n" +
+			"rows carry the guidance for where to mint the credential. Nothing is\n" +
+			"written and no value is ever displayed: SOPS stays the only writer\n" +
+			"('domus secrets edit'). --strict exits non-zero when any required secret\n" +
+			"is unset. This is the same computation the onboarding checklist's\n" +
+			"secrets row derives from.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			paths, err := root.requireProject()
+			if err != nil {
+				return err
+			}
+			envName := root.envName()
+
+			// The audit lives in internal/stages: this command and the
+			// checklist row are two views of one computation, so neither
+			// can drift from the other.
+			rep, err := stages.New(paths, "").AuditSecrets(cmd.Context(), envName)
+			if err != nil {
+				return err
+			}
+
+			rows := make([]ui.CheckRow, 0, len(rep.Findings))
+			for _, f := range rep.Findings {
+				row := ui.CheckRow{Status: ui.CheckDone, Label: f.Key, Detail: "set"}
+				if !f.Set {
+					row.Status = ui.CheckMissing
+					row.Detail = "unset"
+					if f.Purpose != "" {
+						row.Detail = f.Purpose
+					}
+				}
+				rows = append(rows, row)
+			}
+			root.render.Blank()
+			root.render.Header(fmt.Sprintf("Secrets: %s — %d/%d required set", envName, rep.Required-len(rep.Open), rep.Required))
+			root.render.Checklist(rows)
+
+			if checkStrict && !rep.Complete() {
+				return fmt.Errorf("%d required secret(s) unset for %s", len(rep.Open), envName)
+			}
+			return nil
+		},
+	}
+	// Read-only by design: unlike decrypt, check never displays values,
+	// so no protected-environment gate applies.
+	check.Flags().BoolVar(&checkStrict, "strict", false, "exit non-zero when any required secret is unset")
+
+	cmd.AddCommand(edit, encrypt, decrypt, check)
 	return cmd
 }

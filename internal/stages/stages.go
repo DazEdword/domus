@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os/exec"
 	"strings"
 
+	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/env"
@@ -152,9 +154,21 @@ type Resolver struct {
 	Config *config.Manager
 	Render *render.Service
 
+	// Loader is the vault decrypt seam (env.Loader in production; a fake
+	// in tests) and LookPath the tooling preflight seam. Both exist so a
+	// check never dies on a spawn error: missing binaries yield
+	// unverified rows.
+	Loader   EnvLoader
+	LookPath func(string) (string, error)
+
 	proj    *config.Project // memoized project.yaml load
 	projErr error
 	loaded  bool
+
+	// secrets memoizes decryption per environment (perf trick #2): one
+	// sops run serves the stage-5 row, the secrets check, and — once the
+	// deployment probe lands — the compose env load.
+	secrets map[string]vaultLoad
 }
 
 // New wires a resolver with production dependencies.
@@ -165,6 +179,8 @@ func New(paths project.Paths, userConfigPath string) *Resolver {
 		FS:             file.NewFileManager(),
 		Config:         &config.Manager{},
 		Render:         render.NewService(paths, console.Nop),
+		Loader:         env.NewLoader(&command.Manager{Dir: paths.ProjectRoot}, paths.ProjectRoot),
+		LookPath:       exec.LookPath,
 	}
 }
 
@@ -175,9 +191,9 @@ func (r *Resolver) Project() *config.Project { return r.proj }
 
 // Check evaluates every stage: user, project, then env-scoped stages per
 // environment in sorted order. It never fails — a probe that cannot run
-// degrades to an Unverified row, it does not abort the report. ctx is
-// taken now so the later increments (decrypt, compose, HTTP bootstrap
-// probes) thread cancellation through without an API change.
+// degrades to an Unverified row, it does not abort the report. ctx
+// threads cancellation into the decrypt probe now, and into the compose
+// and HTTP probes as they land, without an API change.
 func (r *Resolver) Check(ctx context.Context) Report {
 	rep := make(Report, 0, 3+4*len(r.envNames()))
 	rep = append(rep, r.checkConfig(), r.checkProject())
@@ -195,11 +211,14 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, blockedRow(def, name, up))
 				continue
 			}
-			if def.id == Keys {
+			switch def.id {
+			case Keys:
 				rep = append(rep, r.checkKeys(def, name))
-				continue
+			case Secrets:
+				rep = append(rep, r.checkSecrets(ctx, def, name))
+			default:
+				rep = append(rep, unwiredRow(def, name))
 			}
-			rep = append(rep, unwiredRow(def, name))
 		}
 	}
 	return rep

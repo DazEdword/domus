@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/dazedword/domus/internal/command"
@@ -14,6 +13,7 @@ import (
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/stages"
 )
 
 // Executor runs local commands with streamed IO.
@@ -230,64 +230,56 @@ func (s *Service) Decrypt(ctx context.Context, envName string) error {
 	return nil
 }
 
-// GenerateSecretsTemplate builds the secrets template from the env.Secrets
-// schema, generating fresh keys. It is only ever materialized transiently and
+// GenerateSecretsTemplate builds the secrets template from the required-
+// secrets table in internal/stages: every schema key is materialized (the
+// FULL set, so flipping a config knob later finds its key present), and
+// the table's Seed kind decides how each value starts — random, long
+// random, fixed default, RSA PEM, or deliberately empty for the operator.
+// Requiredness itself (the When column) is the audit's business, not the
+// create path's. The template is only ever materialized transiently and
 // encrypted immediately; it is never written into the repository.
 func (s *Service) GenerateSecretsTemplate() (string, error) {
 	var buf strings.Builder
 	buf.WriteString("# Secrets for environment\n")
 	buf.WriteString("# Edit with: domus secrets edit\n\n")
 
-	emptyFields := map[string]bool{
-		"SMTP_PASSWORD":  true,
-		"DESEC_TOKEN":    true,
-		"B2_ACCOUNT_ID":  true,
-		"B2_ACCOUNT_KEY": true,
-	}
+	reqs := stages.SecretRequirements()
 
-	defaultValues := map[string]string{
-		"GRAFANA_ADMIN_USER": "admin",
-	}
-
-	longSecretFields := map[string]bool{
-		"IMMICH_OIDC_SECRET":     true,
-		"SEAFILE_OIDC_SECRET":    true,
-		"AFFINE_OIDC_SECRET":     true,
-		"KITCHENOWL_OIDC_SECRET": true,
-	}
-
-	s.prog().Note("  Generating RSA key for AUTHELIA_OIDC_KEY...")
-	rsaKey, err := s.KeyGen.GenerateRSAKey()
-	if err != nil {
-		return "", fmt.Errorf("failed to generate RSA key: %w", err)
-	}
-
-	secretsType := reflect.TypeOf(env.Secrets{})
-	for i := 0; i < secretsType.NumField(); i++ {
-		field := secretsType.Field(i)
-		jsonTag := field.Tag.Get("json")
-		if jsonTag == "" {
-			continue
+	var rsaKey string
+	if hasSeed(reqs, stages.SeedRSAKey) {
+		s.prog().Note("  Generating RSA key for AUTHELIA_OIDC_KEY...")
+		var err error
+		rsaKey, err = s.KeyGen.GenerateRSAKey()
+		if err != nil {
+			return "", fmt.Errorf("failed to generate RSA key: %w", err)
 		}
+	}
 
+	for _, req := range reqs {
 		var value string
-		switch {
-		case jsonTag == "AUTHELIA_OIDC_KEY":
+		switch req.Seed {
+		case stages.SeedRSAKey:
 			value = "|\n" + env.IndentString(rsaKey, "    ")
-		case emptyFields[jsonTag]:
+		case stages.SeedUserSupplied:
 			value = `""`
+		case stages.SeedDefault:
+			value = req.Default
+		case stages.SeedLongSecret:
+			value = s.SecretGen.GenerateSecret(32)
 		default:
-			if defaultVal, ok := defaultValues[jsonTag]; ok {
-				value = defaultVal
-			} else if longSecretFields[jsonTag] {
-				value = s.SecretGen.GenerateSecret(32)
-			} else {
-				value = s.SecretGen.GenerateSecret(16)
-			}
+			value = s.SecretGen.GenerateSecret(16)
 		}
-
-		fmt.Fprintf(&buf, "%s: %s\n", jsonTag, value)
+		fmt.Fprintf(&buf, "%s: %s\n", req.Key, value)
 	}
 
 	return buf.String(), nil
+}
+
+func hasSeed(reqs []stages.Requirement, want stages.SeedKind) bool {
+	for _, req := range reqs {
+		if req.Seed == want {
+			return true
+		}
+	}
+	return false
 }

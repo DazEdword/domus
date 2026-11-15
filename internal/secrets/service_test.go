@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -224,4 +225,23 @@ func TestGenerateSecretsTemplate(t *testing.T) {
 	// Protected/user-supplied fields are left empty for `secrets edit`.
 	assert.Contains(t, outStr, "SMTP_PASSWORD: \"\"")
 	assert.Contains(t, outStr, "B2_ACCOUNT_KEY: \"\"")
+	assert.Contains(t, outStr, "DESEC_TOKEN: \"\"")
+	// Fixed defaults come from the requirements table, not a local map.
+	assert.Contains(t, outStr, "GRAFANA_ADMIN_USER: admin")
+}
+
+// The create path materializes the FULL schema — flipping a config knob
+// later must find its key already present in the vault.
+func TestGenerateSecretsTemplateCoversEverySchemaKey(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+
+	outStr, err := svc.GenerateSecretsTemplate()
+	require.NoError(t, err)
+
+	secretsType := reflect.TypeOf(env.Secrets{})
+	for i := 0; i < secretsType.NumField(); i++ {
+		key := secretsType.Field(i).Tag.Get("json")
+		require.NotEmpty(t, key)
+		assert.Contains(t, outStr, key+":", "template missing schema key %q", key)
+	}
 }
