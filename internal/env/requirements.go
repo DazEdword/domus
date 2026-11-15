@@ -1,11 +1,10 @@
-package stages
+package env
 
 import (
 	"reflect"
 	"strings"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/env"
 )
 
 // SeedKind tells the create path (secrets.Service.GenerateSecretsTemplate)
@@ -31,8 +30,8 @@ const (
 // Requirement is one row of the required-secrets vocabulary: the only
 // place any key's requiredness, purpose and seed are written down. Four
 // consumers read it — create-path emptiness, the secrets audit, the
-// stage-5 checklist row, and the sequencer's check→edit→re-audit guidance —
-// and none of them may keep a private list.
+// onboarding checklist's secrets row, and the walk's check→edit→re-audit
+// guidance — and none of them may keep a private list.
 type Requirement struct {
 	Key     string
 	Purpose string // guidance for user-supplied keys: where to mint, which scope
@@ -87,7 +86,7 @@ var overrideByKey = func() map[string]Requirement {
 // env.Secrets, in field order. The struct IS the schema — the template it
 // generates and the audit that reads it can never drift apart.
 func schemaKeys() []string {
-	t := reflect.TypeOf(env.Secrets{})
+	t := reflect.TypeOf(Secrets{})
 	keys := make([]string, 0, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
 		if tag := t.Field(i).Tag.Get("json"); tag != "" {

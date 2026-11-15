@@ -3,8 +3,8 @@ package cli
 import (
 	"fmt"
 
+	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/secrets"
-	"github.com/dazedword/domus/internal/stages"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -95,10 +95,19 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 			}
 			envName := root.envName()
 
-			// The audit lives in internal/stages: this command and the
-			// checklist row are two views of one computation, so neither
-			// can drift from the other.
-			rep, err := stages.New(paths, "").AuditSecrets(cmd.Context(), envName)
+			proj, err := root.config.Load(paths.ProjectFile)
+			if err != nil {
+				return err
+			}
+			depl, ok := proj.Environments[envName]
+			if !ok {
+				return fmt.Errorf("invalid environment: %s", envName)
+			}
+
+			// The audit lives in internal/env: this command, the onboarding
+			// checklist row and the walk's edit loop are views of one
+			// computation, so none of them can drift from the others.
+			rep, err := env.NewAuditor(paths).Audit(cmd.Context(), &depl, envName)
 			if err != nil {
 				return err
 			}

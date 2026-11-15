@@ -13,7 +13,6 @@ import (
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/stages"
 )
 
 // Executor runs local commands with streamed IO.
@@ -274,7 +273,7 @@ func (s *Service) Decrypt(ctx context.Context, envName string) error {
 }
 
 // GenerateSecretsTemplate builds the secrets template from the required-
-// secrets table in internal/stages: every schema key is materialized (the
+// secrets table in internal/env: every schema key is materialized (the
 // FULL set, so flipping a config knob later finds its key present), and
 // the table's Seed kind decides how each value starts — random, long
 // random, fixed default, RSA PEM, or deliberately empty for the operator.
@@ -286,10 +285,10 @@ func (s *Service) GenerateSecretsTemplate() (string, error) {
 	buf.WriteString("# Secrets for environment\n")
 	buf.WriteString("# Edit with: domus secrets edit\n\n")
 
-	reqs := stages.SecretRequirements()
+	reqs := env.SecretRequirements()
 
 	var rsaKey string
-	if hasSeed(reqs, stages.SeedRSAKey) {
+	if hasSeed(reqs, env.SeedRSAKey) {
 		s.prog().Note("  Generating RSA key for AUTHELIA_OIDC_KEY...")
 		var err error
 		rsaKey, err = s.KeyGen.GenerateRSAKey()
@@ -301,13 +300,13 @@ func (s *Service) GenerateSecretsTemplate() (string, error) {
 	for _, req := range reqs {
 		var value string
 		switch req.Seed {
-		case stages.SeedRSAKey:
+		case env.SeedRSAKey:
 			value = "|\n" + env.IndentString(rsaKey, "    ")
-		case stages.SeedUserSupplied:
+		case env.SeedUserSupplied:
 			value = `""`
-		case stages.SeedDefault:
+		case env.SeedDefault:
 			value = req.Default
-		case stages.SeedLongSecret:
+		case env.SeedLongSecret:
 			value = s.SecretGen.GenerateSecret(32)
 		default:
 			value = s.SecretGen.GenerateSecret(16)
@@ -318,7 +317,7 @@ func (s *Service) GenerateSecretsTemplate() (string, error) {
 	return buf.String(), nil
 }
 
-func hasSeed(reqs []stages.Requirement, want stages.SeedKind) bool {
+func hasSeed(reqs []env.Requirement, want env.SeedKind) bool {
 	for _, req := range reqs {
 		if req.Seed == want {
 			return true

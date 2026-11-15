@@ -185,8 +185,8 @@ type Resolver struct {
 	// Loader is the vault decrypt seam (env.Loader in production; a fake
 	// in tests) and LookPath the tooling preflight seam. Both exist so a
 	// check never dies on a spawn error: missing binaries yield
-	// unverified rows.
-	Loader   EnvLoader
+	// unverified rows. The audit built on them lives in internal/env.
+	Loader   env.VaultLoader
 	LookPath func(string) (string, error)
 
 	// PsProbe is the deployment listing seam: it returns the typed

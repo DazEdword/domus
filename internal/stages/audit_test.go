@@ -53,15 +53,6 @@ func allSetSecrets(empties ...string) env.Secrets {
 	return s
 }
 
-func findFinding(rep *SecretsReport, key string) (SecretFinding, bool) {
-	for _, f := range rep.Findings {
-		if f.Key == key {
-			return f, true
-		}
-	}
-	return SecretFinding{}, false
-}
-
 const auditProjectYAML = `shared:
   branding:
     project_name: Audit Home
@@ -107,42 +98,49 @@ func newAuditResolver(t *testing.T, loader *fakeLoader, lookPath func(string) (s
 	return r
 }
 
-func TestAuditSecretsClassifiesRequiredOnly(t *testing.T) {
+// What the resolver adds on top of the env-layer audit (classified
+// findings, preflight remedies, tooling states — pinned in
+// internal/env/audit_test.go): project.yaml resolution into a deployment,
+// the per-run decrypt memoization, and the checklist-row verdicts.
+
+func TestAuditSecretsResolvesDeploymentFromProject(t *testing.T) {
 	r := newAuditResolver(t, &fakeLoader{cfg: &env.EnvConfig{
 		Secrets: allSetSecrets("DESEC_TOKEN", "SMTP_PASSWORD"),
 	}}, lookAll)
 
-	// dev: mailpit suppresses SMTP_PASSWORD; no desec, no b2 repo.
 	dev, err := r.AuditSecrets(context.Background(), "dev")
 	require.NoError(t, err)
-	assert.Equal(t, len(schemaKeys())-4, dev.Required)
-	for _, key := range []string{"DESEC_TOKEN", "SMTP_PASSWORD", "B2_ACCOUNT_ID", "B2_ACCOUNT_KEY"} {
-		_, found := findFinding(dev, key)
-		assert.False(t, found, "%q must not be judged on dev (mailpit, no desec, no b2)", key)
-	}
-	assert.True(t, dev.Complete(), "everything dev requires is set")
+	assert.Equal(t, "dev", dev.Env)
+	assert.True(t, dev.Complete(), "mailpit suppresses SMTP_PASSWORD on dev")
 
-	// homelab: all three conditions fire, and every key is judged.
 	home, err := r.AuditSecrets(context.Background(), "homelab")
 	require.NoError(t, err)
-	assert.Equal(t, len(schemaKeys()), home.Required)
-	for _, key := range []string{"DESEC_TOKEN", "SMTP_PASSWORD"} {
-		f, found := findFinding(home, key)
-		require.True(t, found, "%q required on homelab", key)
-		assert.False(t, f.Set)
-		assert.NotEmpty(t, f.Purpose, "user-supplied keys carry guidance")
-	}
-	for _, key := range []string{"B2_ACCOUNT_ID", "B2_ACCOUNT_KEY"} {
-		f, found := findFinding(home, key)
-		require.True(t, found, "%q required on homelab: b2:// repository", key)
-		assert.True(t, f.Set, "seeded in the fixture: required AND satisfied")
-	}
-	assert.Len(t, home.Open, 2, "only the two unset keys are open work")
+	assert.Len(t, home.Open, 2, "the resolved homelab deployment requires desec + smtp")
 }
 
-// The audit's preflight must name the repairing command when the vault is
-// sealed to a foreign recipient, not surface sops' exit-128 stderr wall —
-// this is the voice '--stage secrets' and 'secrets check' get.
+func TestAuditSecretsDecryptsOncePerRun(t *testing.T) {
+	loader := &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+	r := newAuditResolver(t, loader, lookAll)
+
+	_, err := r.AuditSecrets(context.Background(), "homelab")
+	require.NoError(t, err)
+	_, err = r.AuditSecrets(context.Background(), "homelab")
+	require.NoError(t, err)
+	assert.Equal(t, 1, loader.calls, "perf trick #2: one decrypt per environment per run")
+}
+
+func TestAuditSecretsRejectsUnknownEnv(t *testing.T) {
+	loader := &fakeLoader{}
+	r := newAuditResolver(t, loader, lookAll)
+
+	_, err := r.AuditSecrets(context.Background(), "staging")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment: staging")
+	assert.Equal(t, 0, loader.calls, "the lookup fails before any decrypt")
+}
+
+// The resolver must carry the env audit's remedy voice through to the
+// walk: '--stage secrets' gets guidance, not a sops wall.
 func TestAuditSecretsForeignVaultPreflightsWithRemedy(t *testing.T) {
 	root := auditFixture(t)
 	paths := project.At(root)
@@ -167,74 +165,20 @@ sops:
 	assert.Zero(t, loader.calls, "the verdict lands before any decrypt is attempted")
 }
 
-func TestAuditSecretsTreatsWhitespaceAsUnset(t *testing.T) {
-	sec := allSetSecrets()
-	sec.ResticPassword = "   "
-	r := newAuditResolver(t, &fakeLoader{cfg: &env.EnvConfig{Secrets: sec}}, lookAll)
-
-	dev, err := r.AuditSecrets(context.Background(), "dev")
-	require.NoError(t, err)
-	f, found := findFinding(dev, "RESTIC_PASSWORD")
-	require.True(t, found)
-	assert.False(t, f.Set, "whitespace-only is unset, not a secret")
-}
-
-func TestAuditSecretsDecryptsOncePerRun(t *testing.T) {
-	loader := &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
-	r := newAuditResolver(t, loader, lookAll)
-
-	_, err := r.AuditSecrets(context.Background(), "homelab")
-	require.NoError(t, err)
-	_, err = r.AuditSecrets(context.Background(), "homelab")
-	require.NoError(t, err)
-	assert.Equal(t, 1, loader.calls, "perf trick #2: one decrypt per environment per run")
-}
-
 func TestAuditSecretsToolingMissingIsUnverified(t *testing.T) {
 	loader := &fakeLoader{}
 	r := newAuditResolver(t, loader, lookNone)
 
 	_, err := r.AuditSecrets(context.Background(), "dev")
-	var te *ToolingError
+	var te *env.ToolingError
 	require.ErrorAs(t, err, &te)
 	assert.Contains(t, err.Error(), "sops not found on PATH")
-	assert.Contains(t, err.Error(), "install it")
 	assert.Equal(t, 0, loader.calls, "no spawn attempted")
 
 	row := r.checkSecrets(context.Background(), byID[Secrets], "dev")
 	assert.Equal(t, Unverified, row.Status, "absent tooling is never a vault verdict")
 	assert.Empty(t, row.Hint, "unverified rows advertise no command")
 	assert.Contains(t, row.Detail, "sops")
-}
-
-func TestAuditSecretsPreflightNamesTheCompletingStage(t *testing.T) {
-	root := writeProjectYAML(t, auditProjectYAML)
-	r := New(project.At(root), "")
-	r.Loader = &fakeLoader{}
-	r.LookPath = lookAll
-
-	// Nothing rendered and nothing scaffolded: generation is the earlier
-	// stage, so it gets the pointer.
-	_, err := r.AuditSecrets(context.Background(), "dev")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "domus env generate")
-
-	// Generated env file, un-scaffolded vault: setup is the open stage.
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "deploy", "env"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", ".env.dev"), []byte("DOMAIN=x\n"), 0o600))
-	_, err = r.AuditSecrets(context.Background(), "dev")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "domus deploy setup -e dev")
-}
-
-func TestAuditSecretsRejectsUnknownEnv(t *testing.T) {
-	loader := &fakeLoader{}
-	r := newAuditResolver(t, loader, lookAll)
-
-	_, err := r.AuditSecrets(context.Background(), "staging")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid environment: staging")
-	assert.Equal(t, 0, loader.calls, "the lookup fails before any decrypt")
 }
 
 func TestCheckSecretsRows(t *testing.T) {
@@ -261,17 +205,4 @@ func TestCheckSecretsRows(t *testing.T) {
 		assert.Contains(t, row.Detail, "decrypt")
 		assert.Equal(t, "domus secrets check -e dev", row.Hint)
 	})
-}
-
-// The report counts must survive the whitespace/derivation split: dev
-// excludes exactly the four conditionally-required keys that are off.
-func TestAuditRequiredCounts(t *testing.T) {
-	r := newAuditResolver(t, &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets("POSTGRES_PASSWORD")}}, lookAll)
-
-	dev, err := r.AuditSecrets(context.Background(), "dev")
-	require.NoError(t, err)
-	require.Len(t, dev.Open, 1)
-	assert.Equal(t, "POSTGRES_PASSWORD", dev.Open[0].Key,
-		"an always-required key found empty is open work even when it should have been seeded")
-	assert.Equal(t, len(schemaKeys())-4, dev.Required)
 }
