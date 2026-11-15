@@ -1,4 +1,4 @@
-package onboard
+package wizard
 
 import (
 	"context"
@@ -31,7 +31,7 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	loader := stubLoader{proj: &config.Project{Shared: DefaultBase()}}
 
 	res, err := Run(ctx, paths, loader, Options{Accessible: true})
-	require.ErrorIs(t, err, ErrAborted)
+	require.ErrorIs(t, err, forms.ErrAborted)
 	assert.Nil(t, res)
 	_, statErr := os.Stat(filepath.Join(t.TempDir(), "nothing"))
 	assert.True(t, os.IsNotExist(statErr))

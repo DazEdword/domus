@@ -9,7 +9,7 @@ import (
 )
 
 // knownStepServices: the canonical hostname catalog (one vocabulary with
-// onboard.DefaultSubdomains and the render manifest) plus the
+// wizard.DefaultSubdomains and the render manifest) plus the
 // cross-cutting domains that own first-startup proofs.
 var knownStepServices = map[string]bool{
 	"auth": true, "calendar": true, "contacts": true, "drive": true,

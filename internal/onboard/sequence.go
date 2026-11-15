@@ -306,7 +306,7 @@ func (w *walker) execute(ctx context.Context, res stages.Result) error {
 	default:
 		err = ErrDeclined
 	}
-	if errors.Is(err, ErrDeclined) || errors.Is(err, ErrAborted) {
+	if errors.Is(err, ErrDeclined) {
 		return ErrDeclined
 	}
 	if err != nil {

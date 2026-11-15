@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
@@ -150,7 +151,7 @@ type stageRunner struct {
 
 func (a stageRunner) Wizard(ctx context.Context) error {
 	_, err := runInitWizard(ctx, a.root, a.paths)
-	if errors.Is(err, onboard.ErrAborted) {
+	if errors.Is(err, forms.ErrAborted) {
 		return onboard.ErrDeclined
 	}
 	return err

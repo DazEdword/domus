@@ -1,9 +1,9 @@
-// Package onboard generates the fundamental project.yaml source of truth.
+// Package wizard generates the fundamental project.yaml source of truth.
 // It is the prerequisite of the rest of onboarding: `domus init` collects
 // answers, this package turns them into a fully explicit config.Project —
 // every knob the config loader deliberately does NOT default (see the
 // loader's hands-off policy) is written out here from profile presets.
-package onboard
+package wizard
 
 import (
 	"bytes"

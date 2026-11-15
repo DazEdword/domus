@@ -1,4 +1,4 @@
-package onboard
+package wizard
 
 import (
 	"context"
@@ -16,10 +16,10 @@ import (
 
 // The wizard vocabulary — the abort sentinel, the presentation options,
 // and the palette — lives in internal/forms, shared with the config
-// wizard so both flows look and behave identically. These aliases keep
-// onboard's exported API (and its callers in internal/cli) stable.
-var ErrAborted = forms.ErrAborted
-
+// wizard so both flows look and behave identically. These aliases let
+// callers spell them wizard.Options / wizard.Palette; the sentinel is
+// referred to as forms.ErrAborted, the one name every aborting flow
+// shares (see internal/cli/config.go).
 type (
 	Options = forms.Options
 	Palette = forms.Palette
@@ -69,7 +69,7 @@ func Run(ctx context.Context, paths project.Paths, cfg ConfigLoader, opts Option
 		return nil, err
 	}
 	if !write {
-		return nil, ErrAborted
+		return nil, forms.ErrAborted
 	}
 
 	data, err := spec.YAML()

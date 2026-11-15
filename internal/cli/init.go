@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 
 	"github.com/dazedword/domus/internal/forms"
-	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/wizard"
 	"github.com/spf13/cobra"
 )
 
@@ -66,7 +66,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			}
 
 			_, err = runInitWizard(cmd.Context(), root, paths)
-			if errors.Is(err, onboard.ErrAborted) {
+			if errors.Is(err, forms.ErrAborted) {
 				// Declining the write or hitting Ctrl+C both mean "nothing
 				// happened" — the setup is soft-aborted, never an ERROR.
 				root.render.Warn("Setup aborted — nothing written.")
@@ -99,8 +99,8 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 // command and the onboarding sequencer run it — one wizard, two entry
 // points, so "embedded in the walk" can never behave differently from
 // "run standalone".
-func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*onboard.Result, error) {
-	res, err := onboard.Run(ctx, paths, root.config, root.wizardOptions())
+func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizard.Result, error) {
+	res, err := wizard.Run(ctx, paths, root.config, root.wizardOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -137,13 +137,13 @@ func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
 // piped stdout — all resolved by ui.New) opts into huh's accessibility
 // mode, and styled runs inherit the renderer's resolved palette so forms
 // and line output share one color scheme.
-func (c *RootCommand) wizardOptions() onboard.Options {
+func (c *RootCommand) wizardOptions() wizard.Options {
 	plain := c.render == nil || c.render.Plain()
 	if plain {
-		return onboard.Options{Accessible: true}
+		return wizard.Options{Accessible: true}
 	}
 	colors := ui.StylesFor(c.cfg.GetString("theme")).Colors()
-	return onboard.Options{Palette: onboard.Palette{
+	return wizard.Options{Palette: wizard.Palette{
 		Header:  colors.Header,
 		Info:    colors.Info,
 		Success: colors.Success,
@@ -155,8 +155,8 @@ func (c *RootCommand) wizardOptions() onboard.Options {
 
 // initPaths resolves the target root for init itself. Unlike every other
 // command, init runs BEFORE a project marker exists, so a not-found result
-// falls back to the current directory: onboard then seeds the new
-// project.yaml from the built-in defaults (see onboard.DefaultBase). Any
+// falls back to the current directory: the wizard then seeds the new
+// project.yaml from the built-in defaults (see wizard.DefaultBase). Any
 // other discovery failure (permissions, unreadable cwd) surfaces rather
 // than being masked as "fresh start". Pass --dir to choose the target root
 // explicitly.
