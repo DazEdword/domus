@@ -2,8 +2,10 @@ package deploy
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dazedword/domus/internal/console"
@@ -14,15 +16,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeBootstrapper records the environment Setup asks to bootstrap.
+// fakeBootstrapper records the environment Setup asks to bootstrap or re-key.
 type fakeBootstrapper struct {
-	calledWith []string
-	err        error
+	calledWith  []string
+	rekeyCalled []string
+	err         error
+	rekeyErr    error
 }
 
 func (f *fakeBootstrapper) Encrypt(_ context.Context, envName string) error {
 	f.calledWith = append(f.calledWith, envName)
 	return f.err
+}
+
+func (f *fakeBootstrapper) Rekey(_ context.Context, envName string) error {
+	f.rekeyCalled = append(f.rekeyCalled, envName)
+	return f.rekeyErr
 }
 
 // newTestSetupService builds a SetupService over a temp project layout with
@@ -86,6 +95,80 @@ func TestSetupSkipsBootstrapWhenEncryptedExists(t *testing.T) {
 	_, err := svc.Setup(context.Background(), "newenv")
 	require.NoError(t, err)
 	assert.Empty(t, bs.calledWith, "must not re-bootstrap when encrypted secrets already exist")
+	assert.Empty(t, bs.rekeyCalled, "an unparseable vault defers its verdict to the decrypt probe")
+}
+
+// writeSealedVault drops an encrypted secrets file whose sops metadata is
+// sealed to the given recipients (the metadata block is plaintext — this
+// writes no real secret material).
+func writeSealedVault(t *testing.T, path string, recipients ...string) {
+	t.Helper()
+
+	var sb strings.Builder
+	sb.WriteString("data: ENC[AES256_GCM,data:fake]\nsops:\n    age:\n")
+	for _, r := range recipients {
+		fmt.Fprintf(&sb, "        - recipient: %s\n          enc: |\n            ----\n", r)
+	}
+	require.NoError(t, os.WriteFile(path, []byte(sb.String()), 0o600))
+}
+
+// setupSealedKeys lays down an existing env whose registered key is
+// age1existingkey; returns the project root's vault path via svc.
+func setupExistingKey(t *testing.T, root, envName string) string {
+	t.Helper()
+
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".sops", envName), 0o700))
+	keyContent := "# Age identity for " + envName + " environment\n# Public key: age1existingkey\nAGE-SECRET-KEY-EXISTING\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", envName, "keys.txt"), []byte(keyContent), 0o600))
+	return filepath.Join(root, "deploy", "env", "secrets."+envName+".enc.yaml")
+}
+
+// A vault left behind by a regenerated age keypair (sealed to a recipient
+// the current keys.txt cannot open alone) is repaired in place: re-key,
+// never discard.
+func TestSetupRekeysVaultSealedElsewhere(t *testing.T) {
+	svc, bs, root, rec := newTestSetupService(t)
+	enc := setupExistingKey(t, root, "newenv")
+	writeSealedVault(t, enc, "age1foreignkey")
+
+	_, err := svc.Setup(context.Background(), "newenv")
+	require.NoError(t, err)
+
+	assert.Empty(t, bs.calledWith, "must not re-bootstrap a vault that exists")
+	assert.Equal(t, []string{"newenv"}, bs.rekeyCalled)
+	got := rec.Output()
+	assert.Contains(t, got, "sealed to a different age key")
+}
+
+// A vault already sealed to the registered recipient is left completely
+// alone.
+func TestSetupLeavesCoherentVaultAlone(t *testing.T) {
+	svc, bs, root, _ := newTestSetupService(t)
+	enc := setupExistingKey(t, root, "newenv")
+	writeSealedVault(t, enc, "age1foreignkey", "age1existingkey")
+
+	_, err := svc.Setup(context.Background(), "newenv")
+	require.NoError(t, err)
+
+	assert.Empty(t, bs.calledWith)
+	assert.Empty(t, bs.rekeyCalled)
+}
+
+// When even the re-key cannot open the vault, the old private key is gone;
+// the error must name both remedies instead of dying in sops' stderr.
+func TestSetupRekeyFailureNamesBothRemedies(t *testing.T) {
+	svc, bs, root, _ := newTestSetupService(t)
+	enc := setupExistingKey(t, root, "newenv")
+	writeSealedVault(t, enc, "age1foreignkey")
+	bs.rekeyErr = assert.AnError
+
+	_, err := svc.Setup(context.Background(), "newenv")
+	require.Error(t, err)
+
+	assert.Contains(t, err.Error(), "sealed to a key this machine cannot open")
+	assert.Contains(t, err.Error(), "restore the matching .sops/newenv/keys.txt")
+	assert.Contains(t, err.Error(), "rm "+enc)
+	assert.Contains(t, err.Error(), "domus deploy setup -e newenv")
 }
 
 func TestSetupFailsWhenBootstrapFails(t *testing.T) {

@@ -822,31 +822,82 @@ tar czf - .sops | age -r <your-personal-age-pubkey> -o ~/domus-keys.tar.gz.age
 
 ### Recovering from a lost key
 
-If an environment's age key is gone, its encrypted secrets cannot be recovered.
-Regenerate a fresh set of secrets and re-encrypt everything:
+A vault sealed to a stale key (the usual result of regenerating
+`.sops/<env>/keys.txt`) is detected, not tripped over: `domus status`,
+`domus onboard` and the stage checklist report the keys row as *sealed to a
+different age key*, and `domus deploy setup -e <env>` repairs what it can —
+if the identity file can still open the vault it re-keys it in place
+(`sops --rotate --add-age`, non-destructive). When nothing on the machine
+can open it, **which recovery you pick depends on whether the environment
+has live data**:
+
+### Case A — the key backup exists (any environment)
+
+Restore `.sops/<env>/keys.txt` from your backup and re-run
+`domus deploy setup -e <env>`. It re-keys the vault in place; values,
+volumes, and the running stack are untouched. This is the entire reason
+setup nags "Back up this key now".
+
+### Case B — key lost, environment is scratch (fresh dev/demo)
+
+Re-seal a brand-new vault; the data is worth less than the time to
+rotate, so destroy and rebuild:
 
 ```bash
-# 1. Create a new age identity for the environment
+# 1. Create a new age identity for the environment (or let `deploy setup` do it)
 mkdir -p .sops/prod
 age-keygen -o .sops/prod/keys.txt            # prints the new public key
+#    .sops.yaml: let `domus deploy setup` register the recipient, or update
+#    the age: value of the secrets.prod.enc.yaml rule with the new pubkey
 
-# 2. Register the new recipient in .sops.yaml (or let `deploy setup` do it)
-#    add/replace the age: value for the secrets.prod.enc.yaml rule with the new pubkey
-
-# 3. Bootstrap a brand-new encrypted secrets file (fresh random keys)
+# 2. Bootstrap a brand-new encrypted secrets file (fresh random keys)
 rm deploy/env/secrets.prod.enc.yaml
-domus secrets encrypt -e prod
+domus deploy setup -e prod     # re-seals the vault; also guarantees the env file
 
-# 4. Fill in the non-guessable values you still control (SMTP password, B2
+# 3. Fill in the non-guessable values you still control (SMTP password, B2
 #    account id/key, immich admin email, etc.)
 domus secrets edit -e prod
+
+# 4. The old volumes were initialized with the LOST secrets — wipe and rebuild
+domus deploy destroy -e prod   # typed-word confirmation: this deletes volumes
+domus deploy up -e prod
 ```
 
-Then rotate the exposed/lost credentials at their source (Backblaze B2 master
-key, SMTP app password, any shared secrets), re-provision the server, and
-`domus deploy up -e prod`. Existing restic snapshots encrypted with a lost
-`RESTIC_PASSWORD` are unrecoverable — treat them as gone and start a new
-repository.
+### Case C — key lost, environment has live data (prod/homelab)
+
+**Never run `deploy destroy` to make a fresh vault match.** The database
+passwords are stored *in the volumes* (`init-databases.sh` applies
+passwords only when it first creates each role), so a new vault silently
+mismatches the running stack — `postgres-init` fails with `password
+authentication failed`, and the fix is rotating secrets **at their source**,
+in place:
+
+1. Re-seal the vault as in Case B steps 1–2 (values are placeholders for
+   now), then `domus secrets edit -e prod` and *choose* the new value for
+   each secret before applying it below.
+2. **Postgres-bound values** (`POSTGRES_PASSWORD`, `AUTHELIA_DB_PASSWORD`,
+   `IMMICH_DB_PASSWORD`, `LLDAP_DB_PASSWORD`, `AFFINE_DB_PASSWORD`,
+   `FIREFLY_DB_PASSWORD`, `KITCHENOWL_DB_PASSWORD`): local socket auth
+   still works without the old password —
+   `docker exec postgres psql -U postgres -c "ALTER USER postgres WITH PASSWORD '…'"`
+   and likewise `ALTER USER authelia|immich|lldap|…`. The vault and the
+   volume now agree; `domus deploy up -e prod` recreates the services onto
+   the new values.
+3. **Seafile's MariaDB** (`SEAFILE_DB_ROOT_PASSWORD`): reset via
+   `unix_socket` auth (`docker exec seafile-db mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket OR PASSWORD '…'"`);
+   worst case a one-off `--skip-grant-tables` restart — no data loss.
+4. **Boot-time-only values** (valkey `REDIS_PASSWORD`, JWT/session
+   secrets, OIDC client secrets, SMTP/B2/DESEC credentials): the new vault
+   value is authoritative the moment containers recreate. Cost is churn,
+   not data — users re-login, issued tokens die. Exceptions with teeth:
+   changing `AUTHELIA_JWT_SECRET` forces re-auth, and a rotated
+   `RESTIC_PASSWORD` means old snapshots stay sealed (see below).
+5. Rotate the credentials whose *other* side you also lost control of
+   (B2 master key, SMTP app password), then `domus deploy up -e prod`.
+
+Old restic snapshots encrypted with a lost `RESTIC_PASSWORD` are
+unrecoverable — treat them as gone and start a new repository (rotate the
+B2 master key too, since the buckets are the shared secret).
 
 ### Bastion vs. same-machine deploy
 

@@ -254,3 +254,39 @@ func (r *realFileReaderWriter) ReadFile(path string) ([]byte, error) {
 func (r *realFileReaderWriter) WriteFile(path string, data []byte, perm os.FileMode) error {
 	return os.WriteFile(path, data, perm)
 }
+
+func TestAgeVaultRecipients(t *testing.T) {
+	fs := &mockFileReaderWriter{readData: []byte(`data: ENC[AES256_GCM,data:x]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            ----
+          recipient: age1recipientone
+        - enc: |
+            ----
+          recipient: age1recipienttwo
+    version: "3.13.0"
+`)}
+
+	recipients, err := AgeVaultRecipients(fs, "/any")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"age1recipientone", "age1recipienttwo"}, recipients)
+	assert.True(t, HasAgeRecipient(recipients, "age1recipienttwo"))
+	assert.False(t, HasAgeRecipient(recipients, "age1unknown"))
+}
+
+func TestAgeVaultRecipientsUnparseableFile(t *testing.T) {
+	fs := &mockFileReaderWriter{readData: []byte("enc\n")}
+
+	_, err := AgeVaultRecipients(fs, "/any")
+	require.Error(t, err, "a non-SOPS document must not read as an empty recipient list")
+}
+
+func TestAgeVaultRecipientsNonAgeBackend(t *testing.T) {
+	fs := &mockFileReaderWriter{readData: []byte("sops:\n    pgp:\n        - fp: ABCD\n")}
+
+	recipients, err := AgeVaultRecipients(fs, "/any")
+	require.NoError(t, err)
+	assert.Empty(t, recipients, "a pgp-sealed vault has no age recipients, and that is not an error")
+}

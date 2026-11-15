@@ -107,6 +107,20 @@ func (r *Resolver) preflightVault(envName string) error {
 			return fmt.Errorf("%s — %s", f.missing, f.hint)
 		}
 	}
+	// Existence is not readability: a vault sealed to a foreign recipient
+	// (regenerated .sops/<env>/keys.txt) fails decrypt deep inside sops with
+	// an exit-128 wall that names no remedy. Catch the mismatch here, where
+	// the completing stage is known, so the audit — and the walk's secrets
+	// row — reads as guidance. The keys row reports the same fact (see
+	// checkKeys) and blocks this one upstream; this is the voice for
+	// callers that arrive at the audit directly ('--stage secrets').
+	if recipient, err := env.AgeRecipientForEnv(r.FS, r.Paths.SopsConfigFile(), envName); err == nil {
+		if sealed, err := env.AgeVaultRecipients(r.FS, r.Paths.SecretsFile(envName)); err == nil &&
+			len(sealed) > 0 && !env.HasAgeRecipient(sealed, recipient) {
+			return fmt.Errorf("encrypted secrets for %s are sealed to a different age key — "+
+				"run 'domus deploy setup -e %s' to re-key them", envName, envName)
+		}
+	}
 	return nil
 }
 

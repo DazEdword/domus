@@ -219,6 +219,38 @@ func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
 	assert.Equal(t, "waiting on keys prod", rowFor(t, rep, Deployment, "prod").Detail)
 }
 
+// A vault left over from a regenerated age keypair — all three artifacts
+// exist, but the vault is sealed to a recipient this project's key cannot
+// open — is a MISSING keys row, not a Done one: the walk must offer
+// 'domus deploy setup' (the command that re-keys it) and the secrets row
+// must read "waiting on keys" instead of a raw sops stderr wall.
+func TestCheckKeysForeignVaultIsMissingNotDone(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+	keysDev(t, root)
+	require.NoError(t, os.WriteFile(project.At(root).SecretsFile("dev"), []byte(`data: ENC[AES256_GCM,data:fake]
+sops:
+    age:
+        - recipient: age1foreignkey
+          enc: |
+            ----
+`), 0o600))
+
+	r := New(project.At(root), missingUserCfg(t))
+	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+	r.LookPath = lookAll
+	rep := r.Check(context.Background())
+
+	keys := rowFor(t, rep, Keys, "dev")
+	assert.Equal(t, Missing, keys.Status)
+	assert.Equal(t, "encrypted secrets sealed to a different age key", keys.Detail)
+	assert.Equal(t, "domus deploy setup -e dev", keys.Hint)
+
+	assert.Equal(t, Blocked, rowFor(t, rep, Secrets, "dev").Status)
+	assert.Equal(t, "waiting on keys dev", rowFor(t, rep, Secrets, "dev").Detail)
+	assert.Equal(t, "waiting on keys dev", rowFor(t, rep, Deployment, "dev").Detail)
+}
+
 func TestForEnvKeepsNonEnvRows(t *testing.T) {
 	root := writeProjectYAML(t, "environments:\n  dev:\n    name: dev\n  prod:\n    name: prod\n")
 	r := New(project.At(root), missingUserCfg(t))

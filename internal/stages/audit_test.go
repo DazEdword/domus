@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -137,6 +138,33 @@ func TestAuditSecretsClassifiesRequiredOnly(t *testing.T) {
 		assert.True(t, f.Set, "seeded in the fixture: required AND satisfied")
 	}
 	assert.Len(t, home.Open, 2, "only the two unset keys are open work")
+}
+
+// The audit's preflight must name the repairing command when the vault is
+// sealed to a foreign recipient, not surface sops' exit-128 stderr wall —
+// this is the voice '--stage secrets' and 'secrets check' get.
+func TestAuditSecretsForeignVaultPreflightsWithRemedy(t *testing.T) {
+	root := auditFixture(t)
+	paths := project.At(root)
+	require.NoError(t, env.UpdateSopsConfig(file.NewFileManager(), paths.SopsConfigFile(), "dev", "age1currentkey"))
+	require.NoError(t, os.WriteFile(paths.SecretsFile("dev"), []byte(`data: ENC[AES256_GCM,data:fake]
+sops:
+    age:
+        - recipient: age1lostkey
+          enc: |
+            ----
+`), 0o600))
+
+	loader := &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+	r := New(paths, "")
+	r.Loader = loader
+	r.LookPath = lookAll
+
+	_, err := r.AuditSecrets(context.Background(), "dev")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sealed to a different age key")
+	assert.Contains(t, err.Error(), "domus deploy setup -e dev")
+	assert.Zero(t, loader.calls, "the verdict lands before any decrypt is attempted")
 }
 
 func TestAuditSecretsTreatsWhitespaceAsUnset(t *testing.T) {

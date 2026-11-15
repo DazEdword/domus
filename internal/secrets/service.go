@@ -203,6 +203,49 @@ func (s *Service) Encrypt(ctx context.Context, envName string) error {
 	return nil
 }
 
+// Rekey adds the environment's registered age recipient to an existing
+// vault without ever touching plaintext: sops rotates the data key in
+// place, sealing it to the current identity alongside the vault's existing
+// recipients (foreign ones stay, so shared vaults keep working). It can
+// only succeed when the vault is openable with the current identity file;
+// when it is not, the error says so — the caller decides the remedy.
+// sops' raw stderr is deliberately not streamed: on the lost-key path it
+// is an exit-128 wall of text, and the caller's remedy message explains
+// the failure without it.
+func (s *Service) Rekey(ctx context.Context, envName string) error {
+	secretsEnc := s.encryptedPath(envName)
+	if err := s.requireFile(secretsEnc, "Encrypted secrets not found"); err != nil {
+		return err
+	}
+	ageKeyFile := s.ageKeyPath(envName)
+	if err := s.requireFile(ageKeyFile, "Age key not found"); err != nil {
+		return err
+	}
+	recipient, err := env.AgeRecipientForEnv(s.FS, s.sopsConfigPath(), envName)
+	if err != nil {
+		return err
+	}
+
+	s.prog().Step("Re-keying encrypted secrets for " + envName)
+	if err := s.Exec.RunStream(ctx, command.StreamOptions{
+		// SOPS_CONFIG=/dev/null for the same reason as Encrypt: recipients
+		// come from the file's own metadata plus the explicit --add, never
+		// from path-matched creation rules.
+		Env: map[string]string{
+			"SOPS_AGE_KEY_FILE": ageKeyFile,
+			"SOPS_CONFIG":       os.DevNull,
+		},
+	}, "sops", "-r", "--in-place",
+		"--add-age", recipient,
+		secretsEnc,
+	); err != nil {
+		return fmt.Errorf("sops re-key failed: %w", err)
+	}
+
+	s.prog().Success("Encrypted secrets re-keyed to the current age key")
+	return nil
+}
+
 // Decrypt decrypts and displays secrets using SOPS.
 func (s *Service) Decrypt(ctx context.Context, envName string) error {
 	if err := s.checkPrereqs(envName); err != nil {

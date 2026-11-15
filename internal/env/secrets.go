@@ -147,6 +147,50 @@ func AgeRecipientForEnv(fs fileReaderWriter, sopsFilePath, envName string) (stri
 	return "", fmt.Errorf("no SOPS age recipient configured for environment %q in .sops.yaml", envName)
 }
 
+// AgeVaultRecipients returns the age recipients a SOPS-encrypted file is
+// sealed to, read from its plaintext sops metadata block. Nothing is
+// decrypted and no value is touched — the metadata is structural, not
+// secret. A file that is not a parseable SOPS document yields an error so
+// callers can distinguish "no metadata" from "not a vault"; a vault sealed
+// to non-age backends yields an empty list.
+func AgeVaultRecipients(fs fileReaderWriter, encPath string) ([]string, error) {
+	data, err := fs.ReadFile(encPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read encrypted secrets file %s: %w", encPath, err)
+	}
+
+	var meta struct {
+		Sops struct {
+			Age []struct {
+				Recipient string `yaml:"recipient"`
+			} `yaml:"age"`
+		} `yaml:"sops"`
+	}
+	if err := yaml.Unmarshal(data, &meta); err != nil {
+		return nil, fmt.Errorf("not a parseable SOPS document: %s: %w", encPath, err)
+	}
+
+	var recipients []string
+	for _, r := range meta.Sops.Age {
+		if r.Recipient != "" {
+			recipients = append(recipients, r.Recipient)
+		}
+	}
+	return recipients, nil
+}
+
+// HasAgeRecipient reports whether pubKey is among a vault's sealed
+// recipients. A vault is readable by the identity behind pubKey only when
+// this holds.
+func HasAgeRecipient(recipients []string, pubKey string) bool {
+	for _, r := range recipients {
+		if r == pubKey {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadAgePublicKey reads the public key from an existing age identity file.
 // Age key files contain the public key in a comment line like:
 // # public key: age1...

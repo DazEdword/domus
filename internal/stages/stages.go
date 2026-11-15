@@ -357,7 +357,8 @@ func (r *Resolver) checkKeys(def stageDef, envName string) Result {
 	if missing {
 		absent = append(absent, "age key")
 	}
-	if _, err := env.AgeRecipientForEnv(r.FS, r.Paths.SopsConfigFile(), envName); err != nil {
+	recipient, recipientErr := env.AgeRecipientForEnv(r.FS, r.Paths.SopsConfigFile(), envName)
+	if recipientErr != nil {
 		// Absent file, absent rule or unreadable yaml — all mean the same
 		// thing for this row: this env is not registered in .sops.yaml.
 		absent = append(absent, "creation rule")
@@ -373,6 +374,21 @@ func (r *Resolver) checkKeys(def stageDef, envName string) Result {
 		return Result{Stage: def.id, Env: envName, Status: Missing,
 			Detail: "missing: " + strings.Join(absent, ", "),
 			Hint:   def.hintFor(envName)}
+	}
+	// Coherence, not just existence: a vault sealed to a foreign recipient
+	// (the leftover of a regenerated age keypair) is every bit as open as
+	// a missing one — nothing can read it. The secrets row's decrypt probe
+	// would drown that fact in sops' raw stderr; saying it HERE lets the
+	// stage model block the secrets row on a Missing keys row whose hint
+	// ('domus deploy setup -e %s') carries the repair. Unparseable files
+	// and non-age backends defer to the decrypt probe, as before.
+	if recipientErr == nil {
+		if sealed, err := env.AgeVaultRecipients(r.FS, r.Paths.SecretsFile(envName)); err == nil &&
+			len(sealed) > 0 && !env.HasAgeRecipient(sealed, recipient) {
+			return Result{Stage: def.id, Env: envName, Status: Missing,
+				Detail: "encrypted secrets sealed to a different age key",
+				Hint:   def.hintFor(envName)}
+		}
 	}
 	return Result{Stage: def.id, Env: envName, Status: Done,
 		Detail: "age key, creation rule, encrypted secrets present"}

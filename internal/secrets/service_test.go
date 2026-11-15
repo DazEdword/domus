@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,9 +18,10 @@ import (
 )
 
 type recordedCall struct {
-	Name string
-	Args []string
-	Env  map[string]string
+	Name   string
+	Args   []string
+	Env    map[string]string
+	Stderr io.Writer
 }
 
 type fakeExec struct {
@@ -28,7 +30,7 @@ type fakeExec struct {
 }
 
 func (f *fakeExec) RunStream(_ context.Context, opts command.StreamOptions, name string, args ...string) error {
-	f.calls = append(f.calls, recordedCall{Name: name, Args: args, Env: opts.Env})
+	f.calls = append(f.calls, recordedCall{Name: name, Args: args, Env: opts.Env, Stderr: opts.Stderr})
 	return f.err
 }
 
@@ -211,6 +213,43 @@ func TestEditHonorsSopsKeyFileOverride(t *testing.T) {
 
 	require.Len(t, fe.calls, 1)
 	assert.Equal(t, keyPath, fe.calls[0].Env["SOPS_AGE_KEY_FILE"])
+}
+
+// Rekey seals the vault to the registered recipient alongside its existing
+// ones (sops rotates the data key in place), and its raw stderr stays out
+// of the terminal — the caller's remedy message is the operator's voice.
+func TestRekeyRotatesInPlaceToRegisteredRecipient(t *testing.T) {
+	svc, fe, root, rec := newTestService(t)
+	enc := filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml")
+	require.NoError(t, os.WriteFile(enc, []byte("enc\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", "dev", "keys.txt"), []byte("key\n"), 0o600))
+
+	require.NoError(t, svc.Rekey(context.Background(), "dev"))
+
+	require.Len(t, fe.calls, 1)
+	assert.Equal(t, "sops", fe.calls[0].Name)
+	args := strings.Join(fe.calls[0].Args, " ")
+	assert.Contains(t, args, "-r --in-place")
+	assert.Contains(t, args, "--add-age age1devpubkey")
+	assert.Contains(t, args, enc)
+	assert.Equal(t, filepath.Join(root, ".sops", "dev", "keys.txt"), fe.calls[0].Env["SOPS_AGE_KEY_FILE"])
+	assert.Nil(t, fe.calls[0].Stderr, "raw sops stderr must not stream on the lost-key path")
+	assert.Contains(t, rec.Output(), "OK: Encrypted secrets re-keyed")
+}
+
+func TestRekeyMissingPrereqs(t *testing.T) {
+	svc, fe, root, _ := newTestService(t)
+
+	err := svc.Rekey(context.Background(), "dev")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Encrypted secrets not found")
+	assert.Empty(t, fe.calls)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml"), []byte("enc\n"), 0o600))
+	err = svc.Rekey(context.Background(), "dev")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Age key not found")
+	assert.Empty(t, fe.calls)
 }
 
 func TestGenerateSecretsTemplate(t *testing.T) {
