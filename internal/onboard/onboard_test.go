@@ -1,464 +1,304 @@
 package onboard
 
 import (
+	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/compose-spec/compose-go/v2/loader"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
-	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// base mimics the shipped sample's environment-agnostic shared block.
-func testBase() config.Shared {
-	return config.Shared{
-		Images: config.Images{
-			Caddy:    "caddy:2.11.3",
-			Authelia: "authelia/authelia:4.39.20",
-			LLDAP:    "lldap/lldap:v0.6.3",
-			Postgres: "tensorchord/vchord-postgres:pg16-v1.1.1",
-		},
-		Postgres: config.PostgresBlock{Port: 5432, User: "postgres", DBName: "postgres"},
-		Redis:    config.RedisBlock{CacheProvider: "redis", Host: "valkey", Port: 6379},
-		Backup:   config.BackupShared{KeepDaily: 7, KeepWeekly: 4, KeepMonthly: 6},
-	}
-}
-
-func testSpec(hosting Hosting) Spec {
-	return Spec{
-		ProjectSlug:      "mycloud",
-		ProjectName:      "My Cloud",
-		Hosting:          hosting,
-		Domain:           "cloud.example.org",
-		AdminEmail:       "admin@cloud.example.org",
-		AcmeEmail:        "acme@cloud.example.org",
-		RemoteHost:       "203.0.113.10",
-		RemoteUser:       "deploy",
-		Timezone:         "Europe/Berlin",
-		SMTPHost:         "smtp.example.org",
-		SMTPPort:         587,
-		SMTPUser:         "hello@cloud.example.org",
-		ResticRepository: "b2:my-bucket",
-		Users: []config.LLDAPUser{
-			{ID: "admin", Email: "admin@cloud.example.org", DisplayName: "Admin", Groups: []string{"admin"}},
-			{ID: "fam", Email: "fam@cloud.example.org", DisplayName: "Family", Groups: []string{"family"}},
-		},
-		Base: testBase(),
-	}
-}
-
-// loadGenerated runs the generated YAML through the real loader (temp file)
-// so tests assert what the CLI would actually see.
-func loadGenerated(t *testing.T, s Spec) (*config.Project, []byte) {
+func writeProjectYAML(t *testing.T, content string) string {
 	t.Helper()
-	data, err := s.YAML()
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), []byte(content), 0o600))
+	return root
+}
+
+func sampleProject(t *testing.T) string {
+	t.Helper()
+
+	repo, err := filepath.Abs("../..")
 	require.NoError(t, err)
-	path := filepath.Join(t.TempDir(), "project.yaml")
-	require.NoError(t, os.WriteFile(path, data, 0o600))
-	proj, err := (&config.Manager{}).Load(path)
+	sample, err := os.ReadFile(filepath.Join(repo, "project.sample.yaml"))
 	require.NoError(t, err)
-	return proj, data
+	return writeProjectYAML(t, string(sample))
 }
 
-func TestProjectHomelab(t *testing.T) {
-	proj, data := loadGenerated(t, testSpec(HostingHomelab))
+// generateToDone renders the deploy/ tree so the generation stage checks
+// done against the real embedded payload (the same path `env generate
+// --all` takes).
+func generateToDone(t *testing.T, root string) {
+	t.Helper()
 
-	require.Contains(t, proj.Environments, "dev")
-	require.Contains(t, proj.Environments, "homelab")
-	assert.NotContains(t, proj.Environments, "prod")
-
-	home := proj.Environments["homelab"]
-	assert.Equal(t, "desec", home.TLS)
-	assert.Equal(t, "cloud.example.org", home.Domain)
-	assert.Equal(t, "22", home.RemotePort)          // defaulted at generation
-	assert.Equal(t, "/opt/mycloud", home.RemoteDir) // ditto
-	assert.True(t, home.CaddyAdminEnabled)
-	assert.True(t, home.Compose.CaddyDesec)
-	assert.True(t, home.Compose.Avatars)
-	assert.Equal(t, "one_factor", home.Authelia.AppPolicy)
-	// The notifier probes the notification mailbox (the SMTP identity),
-	// not the human admin.
-	assert.Equal(t, "hello@cloud.example.org", home.Authelia.Notifier.StartupCheckAddress)
-	assert.Equal(t, "mycloud", home.Provision.HostAlias, "bare slug until the provisionAliases TODO lands")
-
-	// dev carries the synthetic test identities, hosting env the real ones.
-	assert.Len(t, proj.Environments["dev"].LLDAP.Users, 4)
-	assert.Len(t, home.LLDAP.Users, 2)
-
-	// Secrets are placeholders, never values.
-	assert.Equal(t, `{{ env "SMTP_PASSWORD" }}`, home.Authelia.Notifier.Password)
-	assert.Equal(t, "__SMTP_PASSWORD__", home.Affine.SMTPPassword)
-	assert.NotContains(t, string(data), "SMTP_PASSWORD: \"")
-
-	// Everything the loader refuses to default is written out.
-	assert.Equal(t, "sha256", home.Authelia.TotpAlgorithm)
-	assert.Equal(t, "tcp://0.0.0.0:9959", home.Authelia.MetricsAddress)
-	assert.Equal(t, "http://lldap:17170", home.Compose.LLDAPURL)
-	assert.Equal(t, "64MB", home.Compose.SharedBuffers) // 2 users -> small tier
-}
-
-func TestProjectVPS(t *testing.T) {
-	proj, _ := loadGenerated(t, testSpec(HostingVPS))
-
-	require.Contains(t, proj.Environments, "prod") // env name gates the manifests
-	assert.NotContains(t, proj.Environments, "homelab")
-
-	prod := proj.Environments["prod"]
-	assert.Equal(t, "acme", prod.TLS)
-	assert.False(t, prod.CaddyAdminEnabled)
-	assert.False(t, prod.Compose.CaddyDesec)
-	assert.False(t, prod.Compose.Avatars)
-	assert.Equal(t, "two_factor", prod.Authelia.AppPolicy)
-	assert.Equal(t, 12, prod.Authelia.PasswordPolicy.MinLength)
-	assert.Equal(t, "mail.cloud.example.org", prod.Authelia.Notifier.Identifier)
-	assert.Equal(t, "mycloud", prod.Provision.HostAlias, "same bare slug across profiles")
-	assert.Equal(t, "vps_servers", prod.Provision.GroupAlias)
-}
-
-// TestRealmSharedAcrossEnvironments pins the branding rule: the realm is
-// one string written to every environment, seeded from the project name by
-// the wizard model and carried through untouched by the generator.
-func TestRealmSharedAcrossEnvironments(t *testing.T) {
-	s := testSpec(HostingHomelab)
-	s.Realm = "My Cloud"
-	proj, _ := loadGenerated(t, s)
-	assert.Equal(t, "My Cloud", proj.Environments["dev"].Realm)
-	assert.Equal(t, proj.Environments["dev"].Realm, proj.Environments["homelab"].Realm)
-
-	// A spec without a realm still yields one realm everywhere (fallback).
-	s.Realm = ""
-	proj, _ = loadGenerated(t, s)
-	assert.Equal(t, proj.Environments["dev"].Realm, proj.Environments["homelab"].Realm)
-}
-
-// TestGeneratedYAMLKeepsZeroValuesOut pins the omitempty contract: dev's
-// blank knobs must not be written as explicit empty keys, so regenerated
-// files stay as terse as hand-edited ones.
-func TestGeneratedYAMLKeepsZeroValuesOut(t *testing.T) {
-	_, data := loadGenerated(t, testSpec(HostingHomelab))
-	for _, noise := range []string{
-		`repository: ""`,
-		`local_backup_mount: ""`,
-		`shared_buffers: ""`,
-		`seafile_smtp_host: ""`,
-		`startup_check_address: ""`,
-		`host_alias: ""`,
-	} {
-		assert.NotContainsf(t, string(data), noise, "generated yaml must omit %q", noise)
-	}
-	// dev never provisions: the block is skipped, not written empty, so the
-	// key appears exactly once (the hosting env).
-	assert.Equal(t, 1, strings.Count(string(data), "provision:"))
-	assert.Equal(t, 1, strings.Count(string(data), "host_alias: mycloud"))
-}
-
-// TestResourcesPerTier pins the full per-tier limit map. The tier table is
-// repo-owned preset data; this test is its regression net when the catalog
-// is restructured (one service entry per tier, same values).
-func TestResourcesPerTier(t *testing.T) {
-	small := map[string]config.ServiceResource{
-		"caddy":                   {Memory: "128M", CPUs: "0.5"},
-		"authelia":                {Memory: "256M", CPUs: "0.5"},
-		"lldap":                   {Memory: "128M", CPUs: "0.25"},
-		"radicale":                {Memory: "64M", CPUs: "0.25"},
-		"postgres":                {Memory: "384M", CPUs: "1.0"},
-		"valkey":                  {Memory: "64M", CPUs: "0.25"},
-		"immich-server":           {Memory: "1G", CPUs: "1.0"},
-		"immich-machine-learning": {Memory: "512M", CPUs: "0.5"},
-		"seafile":                 {Memory: "1G", CPUs: "0.5"},
-		"seafile-db":              {Memory: "256M", CPUs: "0.5"},
-		"affine-migration":        {Memory: "512M", CPUs: "0.5"},
-		"affine":                  {Memory: "1G", CPUs: "1.0"},
-		"firefly-app":             {Memory: "512M", CPUs: "0.5"},
-		"firefly-cron":            {Memory: "64M", CPUs: "0.1"},
-		"restic-scheduler":        {Memory: "256M", CPUs: "0.25"},
-	}
-	medium := map[string]config.ServiceResource{
-		"caddy":                   {Memory: "256M", CPUs: "0.5"},
-		"authelia":                {Memory: "512M", CPUs: "0.5"},
-		"lldap":                   {Memory: "128M", CPUs: "0.25"},
-		"radicale":                {Memory: "128M", CPUs: "0.25"},
-		"postgres":                {Memory: "768M", CPUs: "2.0"},
-		"valkey":                  {Memory: "256M", CPUs: "0.25"},
-		"immich-server":           {Memory: "2G", CPUs: "2.0"},
-		"immich-machine-learning": {Memory: "1G", CPUs: "1.0"},
-		"seafile":                 {Memory: "1536M", CPUs: "1.0"},
-		"seafile-db":              {Memory: "512M", CPUs: "0.5"},
-		"affine-migration":        {Memory: "512M", CPUs: "0.5"},
-		"affine":                  {Memory: "1G", CPUs: "1.0"},
-		"firefly-app":             {Memory: "512M", CPUs: "0.5"},
-		"firefly-cron":            {Memory: "64M", CPUs: "0.1"},
-		"restic-scheduler":        {Memory: "256M", CPUs: "0.25"},
-	}
-	large := map[string]config.ServiceResource{
-		"caddy":                   {Memory: "256M", CPUs: "0.5"},
-		"authelia":                {Memory: "512M", CPUs: "0.5"},
-		"lldap":                   {Memory: "128M", CPUs: "0.25"},
-		"radicale":                {Memory: "128M", CPUs: "0.25"},
-		"postgres":                {Memory: "1G", CPUs: "2.0"},
-		"valkey":                  {Memory: "512M", CPUs: "0.5"},
-		"immich-server":           {Memory: "4G", CPUs: "4.0"},
-		"immich-machine-learning": {Memory: "2G", CPUs: "2.0"},
-		"seafile":                 {Memory: "2G", CPUs: "1.5"},
-		"seafile-db":              {Memory: "1G", CPUs: "1.0"},
-		"affine-migration":        {Memory: "1G", CPUs: "1.0"},
-		"affine":                  {Memory: "2G", CPUs: "2.0"},
-		"firefly-app":             {Memory: "1G", CPUs: "1.0"},
-		"firefly-cron":            {Memory: "128M", CPUs: "0.25"},
-		"restic-scheduler":        {Memory: "512M", CPUs: "0.5"},
-	}
-
-	tiers := []struct {
-		name string
-		tier int
-		want map[string]config.ServiceResource
-	}{
-		{"small", 0, small},
-		{"medium", 1, medium},
-		{"large", 2, large},
-		{"out-of-range clamps to large", 9, large},
-	}
-	for _, tc := range tiers {
-		t.Run(tc.name, func(t *testing.T) {
-			got := resources(tc.tier)
-			require.Len(t, got, len(tc.want))
-			for name, want := range tc.want {
-				g, ok := got[name]
-				require.Truef(t, ok, "tier %s missing service %q", tc.name, name)
-				assert.Equalf(t, want, *g, "tier %s service %q", tc.name, name)
-			}
-		})
-	}
-	// Every tier must carry the same service set: the compose templates
-	// guard with {{ with }} and an absent key silently drops the limits.
-	smallSet, mediumSet, largeSet := keySet(resources(0)), keySet(resources(1)), keySet(resources(2))
-	assert.Equal(t, smallSet, mediumSet)
-	assert.Equal(t, smallSet, largeSet)
-}
-
-func keySet(m map[string]*config.ServiceResource) map[string]struct{} {
-	out := make(map[string]struct{}, len(m))
-	for k := range m {
-		out[k] = struct{}{}
-	}
-	return out
-}
-
-func TestResourceTiersFollowUserCount(t *testing.T) {
-	cases := []struct {
-		users  int
-		memory string
-	}{
-		{1, "384M"}, // small
-		{2, "384M"}, // small boundary
-		{3, "768M"}, // medium boundary
-		{6, "768M"}, // medium
-		{7, "1G"},   // large boundary
-		{12, "1G"},  // large
-	}
-	for _, tc := range cases {
-		s := testSpec(HostingHomelab)
-		s.Users = nil
-		for i := 0; i < tc.users; i++ {
-			s.Users = append(s.Users, config.LLDAPUser{ID: "u" + string(rune('a'+i)), DisplayName: "U", Groups: []string{"family"}})
-		}
-		proj, _ := loadGenerated(t, s)
-		home := proj.Environments["homelab"]
-		require.Contains(t, home.Compose.Resources, "postgres")
-		assert.Equalf(t, tc.memory, home.Compose.Resources["postgres"].Memory, "users=%d", tc.users)
-		// Every templated service must exist so the {{ with }} guards never
-		// fire by accident.
-		for _, svc := range []string{"caddy", "authelia", "immich-server", "restic-scheduler"} {
-			require.Contains(t, home.Compose.Resources, svc)
-		}
-	}
-}
-
-func TestSharedBlockPassthroughAndOverrides(t *testing.T) {
-	s := testSpec(HostingHomelab)
-	s.Subdomains = map[string]string{"auth": "login", "drive": "files"}
-	proj, _ := loadGenerated(t, s)
-
-	assert.Equal(t, "mycloud", proj.Shared.Branding.ProjectSlug)
-	assert.Equal(t, "My Cloud", proj.Shared.Branding.ProjectName)
-	assert.Equal(t, "caddy:2.11.3", proj.Shared.Images.Caddy) // from Base, verbatim
-	assert.Equal(t, "login", proj.Shared.Subdomains["auth"])  // custom
-	assert.Equal(t, "Etc/UTC", proj.Shared.Timezone)
-	assert.Equal(t, "Europe/Berlin", proj.Shared.AppTimezone)
-
-	// Host() composes custom labels with the env domain post-injection.
-	assert.Equal(t, "login.cloud.example.org", proj.Environments["homelab"].Host("auth"))
-	assert.Equal(t, "https://files.cloud.example.org", proj.Environments["homelab"].URL("drive"))
-}
-
-func TestDefaultSubdomainsWhenUnset(t *testing.T) {
-	s := testSpec(HostingVPS)
-	s.Subdomains = nil
-	proj, _ := loadGenerated(t, s)
-	assert.Equal(t, DefaultSubdomains(), proj.Shared.Subdomains)
-}
-
-func TestEmptyRepoDisablesBackups(t *testing.T) {
-	s := testSpec(HostingHomelab)
-	s.ResticRepository = ""
-	proj, _ := loadGenerated(t, s)
-	home := proj.Environments["homelab"]
-	assert.False(t, home.Restic.Enabled)
-	assert.Equal(t, "", home.Backup.DailySchedule)
-}
-
-func TestValidateRejectsIncompleteSpecs(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate func(*Spec)
-		msg    string
-	}{
-		{"bad hosting", func(s *Spec) { s.Hosting = "bare-metal" }, "unknown hosting profile"},
-		{"no slug", func(s *Spec) { s.ProjectSlug = "" }, "project slug is required"},
-		{"no domain", func(s *Spec) { s.Domain = "" }, "domain is required"},
-		{"uppercase slug", func(s *Spec) { s.ProjectSlug = "MyCloud" }, "project slug"},
-		{"slug with dots", func(s *Spec) { s.ProjectSlug = "www.my.project" }, "project slug"},
-		{"slug with spaces", func(s *Spec) { s.ProjectSlug = "my cloud" }, "project slug"},
-		{"slug with slash", func(s *Spec) { s.ProjectSlug = "a/b" }, "project slug"},
-		{"slug starting with hyphen", func(s *Spec) { s.ProjectSlug = "-cloud" }, "project slug"},
-		{"overlong slug", func(s *Spec) { s.ProjectSlug = "a" + strings.Repeat("b", 63) }, "project slug"},
-		{"no users", func(s *Spec) { s.Users = nil }, "at least one user"},
-		{"smtp host without port", func(s *Spec) { s.SMTPPort = 0 }, "host set without port"},
-		{"roster exceeds MaxUsers", func(s *Spec) {
-			for i := 0; i < MaxUsers; i++ { // testSpec already carries 2
-				s.Users = append(s.Users, config.LLDAPUser{ID: "u" + string(rune('a'+i)), Groups: []string{"family"}})
-			}
-		}, "at most"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			s := testSpec(HostingVPS)
-			tc.mutate(&s)
-			_, err := s.YAML()
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.msg)
-		})
-	}
-}
-
-// TestProjectSlugMatchesComposeRules pins the slug contract to its two
-// consumers: compose-go's NormalizeProjectName (the docker compose project
-// name validator) and plain Linux folder rules. Whatever the wizard accepts
-// must survive normalization untouched, so generated compose files always
-// carry a valid `name:`.
-func TestProjectSlugMatchesComposeRules(t *testing.T) {
-	t.Run("accepted slugs stay valid downstream", func(t *testing.T) {
-		for _, slug := range []string{"a", "0", "familycloud", "my-cloud", "my_cloud", "cloud2", "a" + strings.Repeat("b", 62)} {
-			require.NoErrorf(t, validateProjectSlug(slug), "slug %q must pass", slug)
-			assert.Equalf(t, slug, loader.NormalizeProjectName(slug), "slug %q rejected by compose normalization", slug)
-			assert.NotContainsf(t, slug, "/", "slug %q must be a safe folder name", slug)
-			assert.Falsef(t, strings.HasPrefix(slug, "."), "slug %q must not hide the folder", slug)
-		}
-	})
-	t.Run("rejected slugs", func(t *testing.T) {
-		for _, slug := range []string{
-			"", " ", "MyCloud", "MY_PROJECT", "www.my.project", "-cloud", "_cloud", "my cloud", "my/cloud", "..",
-			"a" + strings.Repeat("b", 63), // 64 characters
-		} {
-			assert.Errorf(t, validateProjectSlug(slug), "slug %q must be rejected", slug)
-		}
-	})
-}
-
-// TestProjectSlugFromName pins the generator: every non-empty result must
-// itself pass validateProjectSlug (and compose normalization), so a derived
-// slug can never poison the rendered compose `name:`.
-func TestProjectSlugFromName(t *testing.T) {
-	cases := []struct {
-		name string
-		want string
-	}{
-		{"Family Cloud", "family-cloud"},
-		{"  My  Project! ", "my-project"},
-		{"Cloud2", "cloud2"},
-		{"My_Cloud", "my_cloud"},
-		{"---", ""},
-		{"", ""},
-		{"www.my.project", "www-my-project"},
-		{"203.0.113.10", "203-0-113-10"},
-		{"Ünïcödé Cloud", "n-c-d-cloud"}, // non-ASCII folds away, not through
-		{"  ", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := projectSlugFrom(tc.name)
-			assert.Equal(t, tc.want, got)
-			if got != "" {
-				require.NoError(t, validateProjectSlug(got), "derived slug %q must pass validation", got)
-				assert.Equal(t, got, loader.NormalizeProjectName(got), "derived slug %q must survive compose normalization", got)
-			}
-		})
-	}
-	t.Run("overlong names are capped at the pattern limit", func(t *testing.T) {
-		got := projectSlugFrom(strings.Repeat("a", 100))
-		assert.Len(t, got, 63)
-		require.NoError(t, validateProjectSlug(got))
-	})
-	t.Run("cap never leaves a trailing separator", func(t *testing.T) {
-		got := projectSlugFrom(strings.Repeat("a", 62) + " b")
-		require.NoError(t, validateProjectSlug(got), "slug %q must pass after the cap trims", got)
-	})
-}
-
-// TestGeneratedProjectRendersEndToEnd is the contract: whatever init writes,
-// env generate must render for every generated environment with the real
-// templates/ tree.
-func TestGeneratedProjectRendersEndToEnd(t *testing.T) {
-	for _, hosting := range []Hosting{HostingHomelab, HostingVPS} {
-		t.Run(string(hosting), func(t *testing.T) {
-			data, err := testSpec(hosting).YAML()
-			require.NoError(t, err)
-
-			root := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), data, 0o600))
-
-			svc := render.NewService(project.At(root), nil)
-			hostingEnv := "homelab"
-			if hosting == HostingVPS {
-				hostingEnv = "prod"
-			}
-
-			// Every environment must render cleanly.
-			for _, name := range []string{"dev", hostingEnv} {
-				files, err := svc.RenderEnv(name)
-				require.NoError(t, err, name)
-				require.NotEmpty(t, files)
-			}
-
-			files, err := svc.RenderEnv(hostingEnv)
-			require.NoError(t, err)
-			caddy := string(files["deploy/configs/caddy/Caddyfile."+hostingEnv])
-			require.NotEmpty(t, caddy)
-			assert.Contains(t, caddy, "https://auth.cloud.example.org {")
-			if hosting == HostingHomelab {
-				assert.Contains(t, caddy, "cert_issuer acme") // deSEC DNS-01
-				assert.Contains(t, caddy, "admin caddy:2019")
-			} else {
-				assert.NotContains(t, caddy, "cert_issuer acme")
-				assert.Contains(t, caddy, "admin off")
-			}
-
-			// Resource presets land in the override compose.
-			compose := string(files["deploy/docker/docker-compose."+hostingEnv+".yml"])
-			assert.Contains(t, compose, "memory: 384M") // 2 users -> small tier
-		})
-	}
-}
-
-func TestHeaderWritten(t *testing.T) {
-	data, err := testSpec(HostingVPS).YAML()
+	svc := render.NewService(project.At(root), console.Nop)
+	_, err := svc.GenerateAll(render.ApplyOptions{})
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(data), "# Domus — project source of truth."))
-	assert.Contains(t, string(data), "Generated by `domus init`")
+}
+
+// keysDev creates the three artifacts deploy setup produces for dev:
+// age key, creation rule, encrypted secrets file.
+func keysDev(t *testing.T, root string) {
+	t.Helper()
+
+	paths := project.At(root)
+	fm := file.NewFileManager()
+	require.NoError(t, fm.MkdirAll(filepath.Dir(paths.SopsKeysFile("dev")), 0o700))
+	require.NoError(t, fm.WriteFile(paths.SopsKeysFile("dev"),
+		[]byte("# Age identity for dev\n# Public key: age1test\nAGE-SECRET-KEY-TEST\n"), 0o600))
+	require.NoError(t, env.UpdateSopsConfig(fm, paths.SopsConfigFile(), "dev", "age1test"))
+	require.NoError(t, fm.WriteFile(paths.SecretsFile("dev"), []byte("enc\n"), 0o600))
+}
+
+func rowFor(t *testing.T, rep Report, stage ID, envName string) Result {
+	t.Helper()
+
+	for _, res := range rep {
+		if res.Stage == stage && res.Env == envName {
+			return res
+		}
+	}
+	t.Fatalf("no row for stage %q env %q in report: %+v", stage, envName, rep)
+	return Result{}
+}
+
+// missingUserCfg returns a user config path that does not exist.
+func missingUserCfg(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "domus", "config.yaml")
+}
+
+func TestUnverifiedIsZeroValue(t *testing.T) {
+	// A Result nobody checked must never claim a pass by default.
+	var s Status
+	assert.Equal(t, Unverified, s)
+	var res Result
+	assert.Equal(t, Unverified, res.Status)
+}
+
+func TestCheckFreshCheckoutWithoutProject(t *testing.T) {
+	root := t.TempDir() // no project.yaml anywhere
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	rep := r.Check(context.Background())
+
+	// Environments are discovered from project.yaml: it does not load, so
+	// no env-scoped row may exist — nothing below is invented.
+	require.Len(t, rep, 3)
+	assert.Nil(t, r.Project())
+
+	assert.Equal(t, Missing, rep[0].Status, "config row is informational, still reported")
+	assert.Equal(t, "domus config init", rep[0].Hint)
+	assert.False(t, Failed(rep[0]), "user-config absence never fails --strict")
+
+	assert.Equal(t, Project, rep[1].Stage)
+	assert.Equal(t, Missing, rep[1].Status)
+	assert.Equal(t, "project.yaml not found", rep[1].Detail)
+	assert.Equal(t, "domus init", rep[1].Hint)
+	assert.True(t, Failed(rep[1]))
+
+	assert.Equal(t, Generation, rep[2].Stage)
+	assert.Equal(t, Blocked, rep[2].Status)
+	assert.Equal(t, "waiting on project", rep[2].Detail)
+	assert.Empty(t, rep[2].Hint, "blocked rows show no hint")
+}
+
+func TestCheckProjectDoesNotLoad(t *testing.T) {
+	root := writeProjectYAML(t, "environments:\n  dev:\n broken: {[\n")
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	rep := r.Check(context.Background())
+
+	require.Len(t, rep, 3)
+	res := rowFor(t, rep, Project, "")
+	assert.Equal(t, Missing, res.Status)
+	assert.Contains(t, res.Detail, "does not load")
+	assert.Equal(t, Blocked, rowFor(t, rep, Generation, "").Status)
+}
+
+func TestCheckLoadedProjectNothingElse(t *testing.T) {
+	root := writeProjectYAML(t, "shared:\n  branding:\n    project_name: Test Home\n    project_slug: testhome\nenvironments:\n  dev:\n    name: dev\n  homelab:\n    name: homelab\n")
+
+	userCfg := missingUserCfg(t)
+	r := NewResolver(project.At(root), userCfg)
+	rep := r.Check(context.Background())
+
+	// 3 non-env rows + 4 env-scoped stages × 2 environments.
+	require.Len(t, rep, 3+4*2)
+
+	projectRow := rowFor(t, rep, Project, "")
+	assert.Equal(t, Done, projectRow.Status)
+	assert.Contains(t, projectRow.Detail, "envs: dev, homelab")
+
+	gen := rowFor(t, rep, Generation, "")
+	assert.Equal(t, Missing, gen.Status)
+	assert.Contains(t, gen.Detail, "drift")
+	assert.Equal(t, "domus env generate --all", gen.Hint)
+
+	for _, envName := range []string{"dev", "homelab"} {
+		keys := rowFor(t, rep, Keys, envName)
+		assert.Equal(t, Missing, keys.Status)
+		assert.Equal(t, "missing: age key, creation rule, encrypted secrets", keys.Detail)
+		assert.Equal(t, "domus deploy setup -e "+envName, keys.Hint)
+
+		// Upstream order matters: generation is the FIRST missing upstream.
+		sec := rowFor(t, rep, Secrets, envName)
+		assert.Equal(t, Blocked, sec.Status)
+		assert.Equal(t, "waiting on generation", sec.Detail)
+
+		assert.Equal(t, Blocked, rowFor(t, rep, Deployment, envName).Status)
+
+		// A Blocked upstream is not Missing, so bootstrap is not blocked
+		// by it — it simply has no verdict from this build. But its only
+		// upstream (Deployment) is Blocked, and Blocked rows do not block:
+		// the honest statement is "unverified".
+		b := rowFor(t, rep, Bootstrap, envName)
+		assert.Equal(t, Unverified, b.Status)
+		assert.Contains(t, b.Detail, "not checked by this build")
+		assert.Empty(t, b.Hint, "unwired checks advertise no commands")
+	}
+}
+
+func TestCheckSampleGeneratedRowsWaitOnKeys(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+
+	userCfg := missingUserCfg(t)
+	r := NewResolver(project.At(root), userCfg)
+	rep := r.Check(context.Background())
+
+	assert.Equal(t, Done, rowFor(t, rep, Generation, "").Status)
+
+	// The sample ships three environments.
+	for _, envName := range []string{"dev", "homelab", "prod"} {
+		keys := rowFor(t, rep, Keys, envName)
+		assert.Equal(t, Missing, keys.Status, "generated tree has no keys yet")
+		// Generation is done, so the next upstream is the env's own keys row.
+		assert.Equal(t, "waiting on keys "+envName, rowFor(t, rep, Secrets, envName).Detail)
+		assert.Equal(t, "waiting on keys "+envName, rowFor(t, rep, Deployment, envName).Detail)
+	}
+}
+
+func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+	keysDev(t, root)
+
+	// The config row reads the real file when it exists.
+	userCfg := missingUserCfg(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(userCfg), 0o700))
+	require.NoError(t, os.WriteFile(userCfg, []byte("env: dev\n"), 0o600))
+
+	r := NewResolver(project.At(root), userCfg)
+	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+	r.LookPath = lookAll
+	rep := r.Check(context.Background())
+
+	assert.Equal(t, Done, rowFor(t, rep, Config, "").Status)
+	assert.Equal(t, Done, rowFor(t, rep, Keys, "dev").Status)
+
+	// dev's keys are complete: secrets now gets a real verdict from the
+	// (fake) decrypt; deployment and bootstrap stay un-wired rows.
+	secretsRow := rowFor(t, rep, Secrets, "dev")
+	assert.Equal(t, Done, secretsRow.Status)
+	assert.Contains(t, secretsRow.Detail, "required secrets set")
+	// The deployment checker exists now; the production probe is wired
+	// by the CLI, and this bare resolver has none — an honest
+	// "not wired", never a guessed verdict.
+	assert.Equal(t, Unverified, rowFor(t, rep, Deployment, "dev").Status)
+	assert.Equal(t, Unverified, rowFor(t, rep, Bootstrap, "dev").Status)
+
+	// Homelab/prod still wait on their own keys, not dev's.
+	assert.Equal(t, "waiting on keys homelab", rowFor(t, rep, Secrets, "homelab").Detail)
+	assert.Equal(t, "waiting on keys prod", rowFor(t, rep, Deployment, "prod").Detail)
+}
+
+// A vault left over from a regenerated age keypair — all three artifacts
+// exist, but the vault is sealed to a recipient this project's key cannot
+// open — is a MISSING keys row, not a Done one: the walk must offer
+// 'domus deploy setup' (the command that re-keys it) and the secrets row
+// must read "waiting on keys" instead of a raw sops stderr wall.
+func TestCheckKeysForeignVaultIsMissingNotDone(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+	keysDev(t, root)
+	require.NoError(t, os.WriteFile(project.At(root).SecretsFile("dev"), []byte(`data: ENC[AES256_GCM,data:fake]
+sops:
+    age:
+        - recipient: age1foreignkey
+          enc: |
+            ----
+`), 0o600))
+
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+	r.LookPath = lookAll
+	rep := r.Check(context.Background())
+
+	keys := rowFor(t, rep, Keys, "dev")
+	assert.Equal(t, Missing, keys.Status)
+	assert.Equal(t, "encrypted secrets sealed to a different age key", keys.Detail)
+	assert.Equal(t, "domus deploy setup -e dev", keys.Hint)
+
+	assert.Equal(t, Blocked, rowFor(t, rep, Secrets, "dev").Status)
+	assert.Equal(t, "waiting on keys dev", rowFor(t, rep, Secrets, "dev").Detail)
+	assert.Equal(t, "waiting on keys dev", rowFor(t, rep, Deployment, "dev").Detail)
+}
+
+func TestForEnvKeepsNonEnvRows(t *testing.T) {
+	root := writeProjectYAML(t, "environments:\n  dev:\n    name: dev\n  prod:\n    name: prod\n")
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	rep := r.Check(context.Background())
+
+	filtered := rep.ForEnv("dev")
+	require.NotEmpty(t, filtered)
+	for _, res := range filtered {
+		assert.True(t, res.Env == "" || res.Env == "dev", "unexpected env row %q", res.Env)
+	}
+	// The un-filtered report really did have the other env, or this test
+	// would pass vacuously.
+	assert.NotEqual(t, len(rep), len(filtered))
+	assert.Greater(t, len(rep.ForEnv("prod")), 0)
+}
+
+// LoadProject is the door for callers that only need project.yaml —
+// the cheap half, with no probes behind it. Flag validation must never
+// dial a remote daemon or decrypt a vault it is not going to report on.
+func TestLoadProjectRunsNoProbes(t *testing.T) {
+	root := writeProjectYAML(t, `shared:
+  subdomains: {}
+environments:
+  dev:
+    name: dev
+`)
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	probes := 0
+	r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
+		probes++
+		return compose.HealthReport{}, nil
+	}
+	loader := &fakeLoader{}
+	r.Loader = loader
+	r.LookPath = lookAll
+
+	proj, err := r.LoadProject()
+	require.NoError(t, err)
+	require.NotNil(t, proj)
+	assert.Equal(t, []string{"dev"}, proj.SortedEnvironmentNames())
+	assert.Equal(t, 0, probes, "no deployment dials")
+	assert.Equal(t, 0, loader.calls, "no vault decrypts")
+
+	// And Project() reads the same memoized world, no second load.
+	before := *proj
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"),
+		[]byte("environments:\n  other:\n    name: other\n"), 0o600))
+	assert.Equal(t, before.Environments["dev"].Name, r.Project().Environments["dev"].Name,
+		"memoized, like Check promised")
 }

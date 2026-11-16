@@ -1,0 +1,60 @@
+package onboard
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/dazedword/domus/internal/compose"
+)
+
+// checkDeployment is the stage-6 verdict, from the health report the
+// injected probe computed through the deploy service — the same
+// compose.Health classifier the deploy tail and `domus deploy health`
+// use, so no surface disagrees about "running". The distinction that
+// matters: HealthNotDeployed is Missing (a fact — never deployed here),
+// a probe ERROR is Unverified: the daemon or SSH unreachable, or this
+// run chose not to dial (--fast on a remote environment). Both are
+// truths we do not have, never facts we invent.
+func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName string) Result {
+	if r.PsProbe == nil {
+		return Result{Stage: def.id, Env: envName,
+			Detail: "deployment probe not wired"}
+	}
+
+	report, err := r.PsProbe(ctx, envName)
+	if err != nil {
+		return Result{Stage: def.id, Env: envName,
+			Detail: "probe unavailable: " + brief(err)}
+	}
+
+	switch report.Status {
+	case compose.HealthNotDeployed:
+		return Result{Stage: def.id, Env: envName, Status: Missing,
+			Detail: "no containers — the stack has never been deployed here",
+			Hint:   def.hintFor(envName)}
+	case compose.HealthRunning:
+		return Result{Stage: def.id, Env: envName, Status: Done,
+			Detail: containersWord(report.Total) + " running"}
+	default:
+		var parts []string
+		if len(report.Open) > 0 {
+			parts = append(parts, "open: "+strings.Join(report.Open, ", "))
+		}
+		if len(report.Failed) > 0 {
+			parts = append(parts, "failed: "+strings.Join(report.Failed, ", "))
+		}
+		return Result{Stage: def.id, Env: envName, Status: Missing,
+			Detail: strings.Join(parts, "; ") +
+				" — domus deploy logs <svc> -e " + envName,
+			Hint: def.hintFor(envName)}
+	}
+}
+
+// containersWord is the row text for n containers, singular or not.
+func containersWord(n int) string {
+	if n == 1 {
+		return "1 container"
+	}
+	return fmt.Sprintf("%d containers", n)
+}

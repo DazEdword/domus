@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/dazedword/domus/internal/command"
@@ -203,6 +202,49 @@ func (s *Service) Encrypt(ctx context.Context, envName string) error {
 	return nil
 }
 
+// Rekey adds the environment's registered age recipient to an existing
+// vault without ever touching plaintext: sops rotates the data key in
+// place, sealing it to the current identity alongside the vault's existing
+// recipients (foreign ones stay, so shared vaults keep working). It can
+// only succeed when the vault is openable with the current identity file;
+// when it is not, the error says so — the caller decides the remedy.
+// sops' raw stderr is deliberately not streamed: on the lost-key path it
+// is an exit-128 wall of text, and the caller's remedy message explains
+// the failure without it.
+func (s *Service) Rekey(ctx context.Context, envName string) error {
+	secretsEnc := s.encryptedPath(envName)
+	if err := s.requireFile(secretsEnc, "Encrypted secrets not found"); err != nil {
+		return err
+	}
+	ageKeyFile := s.ageKeyPath(envName)
+	if err := s.requireFile(ageKeyFile, "Age key not found"); err != nil {
+		return err
+	}
+	recipient, err := env.AgeRecipientForEnv(s.FS, s.sopsConfigPath(), envName)
+	if err != nil {
+		return err
+	}
+
+	s.prog().Step("Re-keying encrypted secrets for " + envName)
+	if err := s.Exec.RunStream(ctx, command.StreamOptions{
+		// SOPS_CONFIG=/dev/null for the same reason as Encrypt: recipients
+		// come from the file's own metadata plus the explicit --add, never
+		// from path-matched creation rules.
+		Env: map[string]string{
+			"SOPS_AGE_KEY_FILE": ageKeyFile,
+			"SOPS_CONFIG":       os.DevNull,
+		},
+	}, "sops", "-r", "--in-place",
+		"--add-age", recipient,
+		secretsEnc,
+	); err != nil {
+		return fmt.Errorf("sops re-key failed: %w", err)
+	}
+
+	s.prog().Success("Encrypted secrets re-keyed to the current age key")
+	return nil
+}
+
 // Decrypt decrypts and displays secrets using SOPS.
 func (s *Service) Decrypt(ctx context.Context, envName string) error {
 	if err := s.checkPrereqs(envName); err != nil {
@@ -230,64 +272,56 @@ func (s *Service) Decrypt(ctx context.Context, envName string) error {
 	return nil
 }
 
-// GenerateSecretsTemplate builds the secrets template from the env.Secrets
-// schema, generating fresh keys. It is only ever materialized transiently and
+// GenerateSecretsTemplate builds the secrets template from the required-
+// secrets table in internal/env: every schema key is materialized (the
+// FULL set, so flipping a config knob later finds its key present), and
+// the table's Seed kind decides how each value starts — random, long
+// random, fixed default, RSA PEM, or deliberately empty for the operator.
+// Requiredness itself (the When column) is the audit's business, not the
+// create path's. The template is only ever materialized transiently and
 // encrypted immediately; it is never written into the repository.
 func (s *Service) GenerateSecretsTemplate() (string, error) {
 	var buf strings.Builder
 	buf.WriteString("# Secrets for environment\n")
 	buf.WriteString("# Edit with: domus secrets edit\n\n")
 
-	emptyFields := map[string]bool{
-		"SMTP_PASSWORD":  true,
-		"DESEC_TOKEN":    true,
-		"B2_ACCOUNT_ID":  true,
-		"B2_ACCOUNT_KEY": true,
-	}
+	reqs := env.SecretRequirements()
 
-	defaultValues := map[string]string{
-		"GRAFANA_ADMIN_USER": "admin",
-	}
-
-	longSecretFields := map[string]bool{
-		"IMMICH_OIDC_SECRET":     true,
-		"SEAFILE_OIDC_SECRET":    true,
-		"AFFINE_OIDC_SECRET":     true,
-		"KITCHENOWL_OIDC_SECRET": true,
-	}
-
-	s.prog().Note("  Generating RSA key for AUTHELIA_OIDC_KEY...")
-	rsaKey, err := s.KeyGen.GenerateRSAKey()
-	if err != nil {
-		return "", fmt.Errorf("failed to generate RSA key: %w", err)
-	}
-
-	secretsType := reflect.TypeOf(env.Secrets{})
-	for i := 0; i < secretsType.NumField(); i++ {
-		field := secretsType.Field(i)
-		jsonTag := field.Tag.Get("json")
-		if jsonTag == "" {
-			continue
+	var rsaKey string
+	if hasSeed(reqs, env.SeedRSAKey) {
+		s.prog().Note("  Generating RSA key for AUTHELIA_OIDC_KEY...")
+		var err error
+		rsaKey, err = s.KeyGen.GenerateRSAKey()
+		if err != nil {
+			return "", fmt.Errorf("failed to generate RSA key: %w", err)
 		}
+	}
 
+	for _, req := range reqs {
 		var value string
-		switch {
-		case jsonTag == "AUTHELIA_OIDC_KEY":
+		switch req.Seed {
+		case env.SeedRSAKey:
 			value = "|\n" + env.IndentString(rsaKey, "    ")
-		case emptyFields[jsonTag]:
+		case env.SeedUserSupplied:
 			value = `""`
+		case env.SeedDefault:
+			value = req.Default
+		case env.SeedLongSecret:
+			value = s.SecretGen.GenerateSecret(32)
 		default:
-			if defaultVal, ok := defaultValues[jsonTag]; ok {
-				value = defaultVal
-			} else if longSecretFields[jsonTag] {
-				value = s.SecretGen.GenerateSecret(32)
-			} else {
-				value = s.SecretGen.GenerateSecret(16)
-			}
+			value = s.SecretGen.GenerateSecret(16)
 		}
-
-		fmt.Fprintf(&buf, "%s: %s\n", jsonTag, value)
+		fmt.Fprintf(&buf, "%s: %s\n", req.Key, value)
 	}
 
 	return buf.String(), nil
+}
+
+func hasSeed(reqs []env.Requirement, want env.SeedKind) bool {
+	for _, req := range reqs {
+		if req.Seed == want {
+			return true
+		}
+	}
+	return false
 }

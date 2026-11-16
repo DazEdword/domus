@@ -65,11 +65,18 @@ domus/
 │   ├── cli/                           # domus CLI command wiring (Cobra)
 │   │   ├── root.go                    # Root command, Viper config, plain/styled mode
 │   │   ├── config.go                  # config init|set|edit|remove (CLI user config file)
+│   │   ├── config_wizard.go           # the `config set` wizard (huh forms)
+│   │   ├── init.go                    # init: the project.yaml wizard (drives internal/forms)
+│   │   ├── init_wizard.go             # the `init` wizard (huh forms -> project spec)
+│   │   ├── init_sections.go           # init form sections
 │   │   ├── env.go                     # env list|get|activate|generate (gcloud-style)
-│   │   ├── deploy.go                  # deploy up|down|destroy|logs|ps|shell|...
+│   │   ├── deploy.go                  # deploy up|down|destroy|logs|ps|shell|setup|bootstrap (+ performers)
+│   │   ├── onboard.go                 # onboard: the guided walk (sequencer adapter, stageRunner)
+│   │   ├── status.go                  # status: the derived onboarding checklist (--strict, --fast)
+│   │   ├── checklist.go               # resolver wiring + the one checklist renderer
 │   │   ├── backup.go                  # backup run|list|verify
 │   │   ├── restore.go                 # restore -e <env> | restore verify --from | restore verify destroy
-│   │   ├── secrets.go                 # secrets edit|encrypt|decrypt
+│   │   ├── secrets.go                 # secrets edit|encrypt|decrypt|check
 │   │   ├── provision.go               # provision vps|homelab [--bootstrap]
 │   │   └── version.go                 # version command
 │   ├── command/
@@ -81,26 +88,43 @@ domus/
 │   │   └── compose_test.go
 │   ├── config/                        # Both config surfaces: project.yaml + user config file
 │   │   ├── manager.go                 # Config manager for deployment settings (project.yaml)
+│   │   ├── set.go                     # `config set` store half: schema merge + value validation
+│   │   ├── set_test.go
 │   │   ├── manager_test.go
 │   │   ├── userconfig.go              # CLI user config file: schema, commented rendering
 │   │   ├── userconfig_test.go
 │   │   ├── read_test.go
 │   │   ├── workspaces.go              # workspaces.yaml: per-checkout state (activated env)
-│   │   ├── workspaces_test.go
-│   │   ├── wizard.go                  # `config set`: user-config wizard + single-key edit
-│   │   └── wizard_test.go
+│   │   └── workspaces_test.go
 │   ├── deploy/
-│   │   ├── service.go                 # DeployService (local + remote orchestration)
+│   │   ├── service.go                 # DeployService (local + remote orchestration, bounded health wait)
+│   │   ├── setup.go                   # SetupService: per-env age keys + encrypted vault (+ re-key)
+│   │   ├── bootstrap.go               # first-startup step registry (Phase 0: ordered guidance)
+│   │   ├── otel.go                    # telemetry stack (deploy otel up|down)
 │   │   └── service_test.go
 │   ├── env/
 │   │   ├── types.go                   # EnvName, EnvConfig, ResticConfig, etc.
 │   │   ├── loader.go                  # EnvLoader (parse env files, decrypt secrets)
+│   │   ├── secrets.go                 # SOPS/age helpers: recipients, key files, .sops.yaml rules
+│   │   ├── requirements.go            # the vault schema: requiredness, purpose, seed per key
+│   │   ├── audit.go                   # Auditor: preflight → decrypt → classify (secrets check's engine)
 │   │   └── env_test.go
+│   ├── onboard/                       # the onboarding domain: derived stage model + guided walk
+│   │   ├── onboard.go                 # stage table, scopes, verdicts; the Resolver that derives them
+│   │   ├── sequence.go                # the sequencer: Shell + Runner seams, checklist in, receipt out
+│   │   ├── audit.go                   # secrets row (views env.Auditor through a per-run decrypt cache)
+│   │   ├── deployment.go              # deployment row (compose ps probe through PsProbe)
+│   │   ├── bootstrap.go               # first-startup row (registry through StepsProbe)
+│   │   └── *_test.go
 │   ├── forms/
 │   │   ├── forms.go                   # Shared huh wizard machinery (init + config set): theme, keymap, a11y
 │   │   └── forms_test.go
-│   ├── project/
-│   │   ├── project.go                 # Project root discovery (upward search)
+│   ├── project/                       # what a project IS: location + source of truth
+│   │   ├── project.go                 # marker, upward discovery, the path vocabulary
+│   │   ├── defaults.go                # DefaultBase + Env* names; starting-point resolution
+│   │   ├── presets.go                 # hosting profiles (homelab|vps)
+│   │   ├── model.go                   # Answers: the project draft the wizard fills in
+│   │   ├── generate.go                # the explicit project.yaml spec, slug contract, WriteSpec
 │   │   └── project_test.go
 │   ├── provision/
 │   │   ├── service.go                 # Ansible playbook runner (vps, homelab)

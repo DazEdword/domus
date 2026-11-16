@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dazedword/domus/internal/onboard"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 )
@@ -74,7 +74,7 @@ func TestWizardOptionsPlainRendererSelectsAccessible(t *testing.T) {
 
 	opts := root.wizardOptions()
 	assert.True(t, opts.Accessible)
-	assert.Equal(t, onboard.Palette{}, opts.Palette, "accessible mode must carry no colors")
+	assert.Equal(t, forms.Palette{}, opts.Palette, "accessible mode must carry no colors")
 }
 
 func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
@@ -84,7 +84,7 @@ func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
 
 	opts := root.wizardOptions()
 	assert.False(t, opts.Accessible)
-	assert.Equal(t, onboard.Palette{
+	assert.Equal(t, forms.Palette{
 		Header: "#0B6E99", Info: "#0E7C9E", Success: "#1E8A45",
 		Warn: "#8A6D00", Error: "#C21E2E", Dim: "#526080",
 	}, opts.Palette)

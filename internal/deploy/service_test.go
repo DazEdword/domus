@@ -108,6 +108,11 @@ type fakeCompose struct {
 	otelUp      int
 	otelDown    int
 	containers  []compose.ContainerSummary
+
+	// psResults, when set, is consumed one sample per Ps call (the last
+	// entry repeats) — the polling tests' scripted health timeline.
+	psResults [][]compose.ContainerSummary
+	psCalls   int
 }
 
 func (f *fakeCompose) Up(_ context.Context, envName string, _ map[string]string, _ ...string) error {
@@ -131,6 +136,14 @@ func (f *fakeCompose) Down(_ context.Context, _ string, _ map[string]string, wit
 }
 
 func (f *fakeCompose) Ps(_ context.Context, _ string, _ map[string]string, _ ...string) ([]compose.ContainerSummary, error) {
+	f.psCalls++
+	if len(f.psResults) > 0 {
+		i := f.psCalls - 1
+		if i >= len(f.psResults) {
+			i = len(f.psResults) - 1
+		}
+		return f.psResults[i], nil
+	}
 	return f.containers, nil
 }
 
@@ -201,16 +214,18 @@ environments:
 func TestUpLocal(t *testing.T) {
 	svc, _, _, fc, rec := newTestService(t, localDeployYAML)
 
-	res, err := svc.Up(context.Background(), "dev")
+	res, err := svc.Up(context.Background(), "dev", true)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"dev"}, fc.pullCalls)
 	assert.Equal(t, []string{"dev"}, fc.upCalls)
 
-	// The container status comes back typed for the caller to present.
+	// The container status and the settled health verdict come back
+	// typed for the caller to present.
 	require.Len(t, res.Containers, 1)
 	assert.Equal(t, "testproject-auth-1", res.Containers[0].Name)
-	assert.Equal(t, "authelia", res.Containers[0].Service)
+	assert.Equal(t, compose.HealthRunning, res.Health.Status)
+	assert.Equal(t, 1, fc.psCalls, "green on the first sample — no idle polling")
 	require.NotNil(t, res.Deployment)
 	assert.False(t, res.Remote)
 
@@ -220,9 +235,14 @@ func TestUpLocal(t *testing.T) {
 }
 
 func TestUpRemoteSyncsAndStarts(t *testing.T) {
-	svc, _, remote, _, rec := newTestService(t, remoteDeployYAML)
+	svc, _, remote, fc, rec := newTestService(t, remoteDeployYAML)
+	var dialed string
+	svc.Compose = func(host string) (ComposeAPI, error) {
+		dialed = host
+		return fc, nil
+	}
 
-	res, err := svc.Up(context.Background(), "prod")
+	res, err := svc.Up(context.Background(), "prod", true)
 	require.NoError(t, err)
 	assert.True(t, res.Remote)
 
@@ -248,11 +268,18 @@ func TestUpRemoteSyncsAndStarts(t *testing.T) {
 	for _, c := range sshs {
 		joined += c.Script + "\n"
 	}
-	assert.Contains(t, joined, "mkdir -p "+testRemoteDir+"/deploy/env")
+	assert.Contains(t, joined, "mkdir '-p' '"+testRemoteDir+"/deploy/env'")
 	assert.NotContains(t, joined, "keys.txt")
 	assert.Contains(t, joined, "compose")
 	assert.Contains(t, joined, `'-d'`)
-	assert.Contains(t, joined, "ps")
+	// The raw streamed ps tail is gone: the health listing arrives as
+	// typed data dialed through the SSH'd daemon instead, so docker's
+	// text is never scraped.
+	assert.NotContains(t, joined, "'ps'")
+	assert.Equal(t, "ssh://testuser@2001:db8::1", dialed)
+
+	require.Len(t, res.Containers, 1, "remote deploys return the typed listing too")
+	assert.Equal(t, compose.HealthRunning, res.Health.Status)
 
 	// The age private key must never be synced to the remote; decryption is local.
 	for _, c := range remote.find("rsync") {
@@ -263,6 +290,57 @@ func TestUpRemoteSyncsAndStarts(t *testing.T) {
 	assert.Contains(t, got, "OK: Files synced")
 	assert.Contains(t, got, "OK: Encrypted secrets synced")
 	assert.Contains(t, got, "OK: Services started")
+}
+
+// TestUpPollsUntilHealthy pins the polling loop: unhealthy sample,
+// sleep, healthy sample, done — the moment green appears, not a fixed
+// duration later.
+func TestUpPollsUntilHealthy(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, localDeployYAML)
+	fc.psResults = [][]compose.ContainerSummary{
+		nil,
+		{{Name: "x", Service: "authelia", Status: "Up 2 seconds"}},
+	}
+	waits := 0
+	svc.Wait = func(context.Context, time.Duration) { waits++ }
+
+	res, err := svc.Up(context.Background(), "dev", true)
+	require.NoError(t, err)
+	assert.Equal(t, 2, fc.psCalls)
+	assert.Equal(t, 1, waits, "slept between samples")
+	assert.Equal(t, compose.HealthRunning, res.Health.Status)
+}
+
+// TestUpDeadlineReportsDegraded guards the honesty clause: an unhealthy
+// deadline is a VERDICT (Degraded, with the service named), never a
+// silent success and never a thrown error.
+func TestUpDeadlineReportsDegraded(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, localDeployYAML)
+	fc.containers = []compose.ContainerSummary{
+		{Name: "x", Service: "immich", Status: "Restarting (1) 2 seconds"},
+	}
+	svc.HealthInterval = time.Second
+	svc.HealthDeadline = 3 * time.Second
+
+	res, err := svc.Up(context.Background(), "dev", true)
+	require.NoError(t, err)
+	assert.Equal(t, compose.HealthDegraded, res.Health.Status)
+	assert.Equal(t, []string{"immich"}, res.Health.Open)
+	assert.Equal(t, 4, fc.psCalls, "deadline/interval plus the first sample")
+}
+
+func TestUpNoWaitTakesASingleSample(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, localDeployYAML)
+	fc.psResults = [][]compose.ContainerSummary{
+		nil,
+		{{Name: "x", Service: "authelia", Status: "Up"}},
+	}
+
+	res, err := svc.Up(context.Background(), "dev", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, fc.psCalls, "--no-wait never loops")
+	assert.Equal(t, compose.HealthNotDeployed, res.Health.Status,
+		"whatever the single sample says is the truth of right now")
 }
 
 func TestDestroyRunsWhenCalled(t *testing.T) {
@@ -312,6 +390,7 @@ func TestHealthReturnsContainers(t *testing.T) {
 	res, err := svc.Health(context.Background(), "dev")
 	require.NoError(t, err)
 	require.Len(t, res.Containers, 1)
+	assert.Equal(t, compose.HealthRunning, res.Health.Status)
 	assert.False(t, res.Remote)
 	assert.Contains(t, rec.Output(), "==> Health Check - dev")
 }
@@ -437,7 +516,7 @@ func TestPreferLocalRoutesAllVerbsLocally(t *testing.T) {
 		run  func(t *testing.T, svc *Service)
 	}{
 		{"up", func(t *testing.T, svc *Service) {
-			_, err := svc.Up(context.Background(), "prod")
+			_, err := svc.Up(context.Background(), "prod", false)
 			require.NoError(t, err)
 		}},
 		{"down", func(t *testing.T, svc *Service) {
@@ -515,20 +594,50 @@ func TestDestroyRemoteRemovesVolumes(t *testing.T) {
 	assert.Contains(t, sshs[0].Script, "'down' '--volumes'")
 }
 
-// TestHealthRemoteStreamsCompose pins the unified health path: compose ps
-// runs over quoted SSH args and no containers are returned.
-func TestHealthRemoteStreamsCompose(t *testing.T) {
-	svc, _, remote, _, rec := newTestService(t, remoteDeployYAML)
+// TestHealthRemoteUsesTypedListing pins the unified health path: remote
+// goes through the SSH-dialed daemon and returns the same typed listing
+// and verdict a local check would — no scraped stream, no empty result.
+func TestHealthRemoteUsesTypedListing(t *testing.T) {
+	var dialed string
+	svc, _, _, fc, rec := newTestService(t, remoteDeployYAML)
+	svc.Compose = func(host string) (ComposeAPI, error) {
+		dialed = host
+		return fc, nil
+	}
 
 	res, err := svc.Health(context.Background(), "prod")
 	require.NoError(t, err)
 
+	assert.Equal(t, "ssh://testuser@2001:db8::1", dialed)
+	require.Len(t, res.Containers, 1)
+	assert.Equal(t, compose.HealthRunning, res.Health.Status)
 	assert.True(t, res.Remote)
-	assert.Empty(t, res.Containers)
+	assert.Contains(t, rec.Output(), "==> Health Check - prod")
+}
+
+// The escape hatch: --raw must reach the exact bytes docker prints,
+// local through docker compose args, remote through SSH, with --all so
+// nothing is hidden that the typed listing shows.
+func TestRawPsLocalStreamsComposeAll(t *testing.T) {
+	svc, exec, _, _, _ := newTestService(t, localDeployYAML)
+
+	require.NoError(t, svc.RawPs(context.Background(), "dev"))
+
+	calls := exec.find("docker")
+	require.Len(t, calls, 1)
+	args := strings.Join(calls[0].Args, " ")
+	assert.Contains(t, args, "ps --all")
+	assert.Contains(t, args, "docker-compose.dev.yml")
+}
+
+func TestRawPsRemoteStreamsOverSSH(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+
+	require.NoError(t, svc.RawPs(context.Background(), "prod"))
+
 	sshs := remote.find("ssh")
 	require.Len(t, sshs, 1)
-	assert.Contains(t, sshs[0].Script, "'ps'")
-	assert.Contains(t, rec.Output(), "==> Health Check - prod")
+	assert.Contains(t, sshs[0].Script, "'ps' '--all'")
 }
 
 // TestRemoteFailureRedactsScriptAndWrapsCause guards the secret-exposure

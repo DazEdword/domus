@@ -31,8 +31,9 @@ func TestRunningService(t *testing.T) {
 		{"case-insensitive", serviceStatus{"caddy", "UP 2 seconds"}, true},
 		{"exited regular service is not running", serviceStatus{"caddy", "Exited (0) 2 minutes ago"}, false},
 		{"restarting is not running", serviceStatus{"caddy", "Restarting (1) 3 seconds"}, false},
-		{"transient exited counts as done", serviceStatus{"postgres-init", "Exited (0) 2 minutes ago"}, true},
-		{"transient failed exit also counts", serviceStatus{"affine-migration", "Exited (1) 2 minutes ago"}, true},
+		{"transient exited clean counts as done", serviceStatus{"postgres-init", "Exited (0) 2 minutes ago"}, true},
+		{"transient failed exit does NOT count", serviceStatus{"affine-migration", "Exited (1) 2 minutes ago"}, false},
+		{"transient exit 137 does not count", serviceStatus{"postgres-init", "Exited (137) About a minute ago"}, false},
 		{"transient still running does not count", serviceStatus{"postgres-init", "Up 2 seconds"}, false},
 	}
 	for _, tt := range tests {
@@ -70,6 +71,99 @@ func TestAllRunning(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.expected, allRunning(tt.services, tt.containers))
+		})
+	}
+}
+
+func TestHealth(t *testing.T) {
+	c := func(service, status string) ContainerSummary {
+		return ContainerSummary{Name: "p-" + service + "-1", Service: service, Status: status}
+	}
+
+	cases := []struct {
+		name       string
+		containers []ContainerSummary
+		wantStatus HealthStatus
+		wantOpen   []string
+		wantFailed []string
+	}{
+		{
+			name:       "empty listing is not-deployed, never running",
+			containers: nil,
+			wantStatus: HealthNotDeployed,
+		},
+		{
+			name: "all up and healthy",
+			containers: []ContainerSummary{
+				c("caddy", "Up 5 minutes"),
+				c("authelia", "Up 5 minutes (healthy)"),
+				c("postgres-init", "Exited (0) 2 minutes ago"),
+			},
+			wantStatus: HealthRunning,
+		},
+		{
+			name: "one service down is degraded",
+			containers: []ContainerSummary{
+				c("caddy", "Up"),
+				c("immich", "Exited (1) 3 seconds ago"),
+			},
+			wantStatus: HealthDegraded,
+			wantFailed: []string{"immich"},
+		},
+		{
+			name: "crash loop reads as open, not failed",
+			containers: []ContainerSummary{
+				c("caddy", "Up"),
+				c("firefly", "Restarting (1) 2 seconds ago"),
+			},
+			wantStatus: HealthDegraded,
+			wantOpen:   []string{"firefly"},
+		},
+		{
+			name: "a transient job still running is open work",
+			containers: []ContainerSummary{
+				c("authelia", "Up (healthy)"),
+				c("affine-migration", "Up 14 seconds"),
+			},
+			wantStatus: HealthDegraded,
+			wantOpen:   []string{"affine-migration"},
+		},
+		{
+			name: "transient exited clean satisfies",
+			containers: []ContainerSummary{
+				c("authelia", "Up (healthy)"),
+				c("affine-migration", "Exited (0) 2 seconds ago"),
+			},
+			wantStatus: HealthRunning,
+		},
+		{
+			name: "multi-container services dedupe",
+			containers: []ContainerSummary{
+				c("caddy", "Up"),
+				c("caddy", "Exited (1) 5 minutes ago"),
+			},
+			wantStatus: HealthRunning, // one running satisfies the service
+		},
+		{
+			name: "failed and open are separated per service",
+			containers: []ContainerSummary{
+				c("postgres-init", "Exited (0) 1 minute ago"),
+				c("radicale", "Exited (7) 1 minute ago"),
+				c("immich", "Restarting (1) 1 second ago"),
+			},
+			wantStatus: HealthDegraded,
+			wantOpen:   []string{"immich"},
+			wantFailed: []string{"radicale"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := Health(tc.containers)
+			assert.Equal(t, tc.wantStatus, rep.Status)
+			assert.Equal(t, tc.wantOpen, rep.Open)
+			assert.Equal(t, tc.wantFailed, rep.Failed)
+			assert.Equal(t, len(tc.containers), rep.Total)
 		})
 	}
 }

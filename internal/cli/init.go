@@ -1,13 +1,13 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/dazedword/domus/internal/forms"
-	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
@@ -58,16 +58,14 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			if !root.wizardAvailable(opts) {
 				root.render.Warn("init needs an interactive terminal — nothing was written.")
 				root.render.Note("Without one, create project.yaml by hand (see the README example or a")
-				root.render.Note("previous project), then render the deploy/ tree from the payload this")
-				root.render.Note("binary ships:")
+				root.render.Note("previous project), then work the checklist it unlocks:")
 				root.render.Blank()
-				root.render.Note("  domus env generate --all")
-				root.render.Note("  domus deploy setup -e <env>")
+				renderChecklist(root.render, root.stageResolver(paths, true).Check(cmd.Context()))
 				return nil
 			}
 
-			res, err := onboard.Run(cmd.Context(), paths, root.config, opts)
-			if errors.Is(err, onboard.ErrAborted) {
+			_, err = runInitWizard(cmd.Context(), root, paths)
+			if errors.Is(err, forms.ErrAborted) {
 				// Declining the write or hitting Ctrl+C both mean "nothing
 				// happened" — the setup is soft-aborted, never an ERROR.
 				root.render.Warn("Setup aborted — nothing written.")
@@ -77,30 +75,14 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 
+			// The receipt is the derived checklist — every stage's truth in
+			// one view, hints pointing at the same commands the walk runs.
+			// fast=true: an init must never SSH-dial to answer "what next".
 			root.render.Blank()
-			root.render.Success("Wrote " + res.Path)
-
-			// The very first artifact a self-hosted project needs is a
-			// working tree it can hand to git: seed the ignore rules BEFORE
-			// advising 'git init', so age identities can never end up
-			// committed by someone following that advice naively.
-			if created, err := seedProjectGitIgnore(paths.ProjectRoot); err != nil {
-				root.render.Warn("Could not seed .gitignore: " + err.Error())
-			} else if created {
-				root.render.Note("Created .gitignore (age keys and plaintext secrets stay out of git)")
-			}
-
+			root.render.Note("Onboarding stages, derived from this project's files:")
+			renderChecklist(root.render, root.stageResolver(paths, true).Check(cmd.Context()))
 			root.render.Blank()
-			root.render.Note("Next steps:")
-			root.render.Note("  1. domus env generate --all    # render deploy/ from your answers")
-			i := 2
-			for _, env := range res.Environments {
-				root.render.Note(fmt.Sprintf("  %d. domus deploy setup -e %-3s        # age keys + encrypted secrets", i, env))
-				i++
-			}
-			root.render.Note(fmt.Sprintf("  %d. domus secrets edit -e <env>   # fill SMTP/DB/OIDC secrets", i))
-			root.render.Note(fmt.Sprintf("  %d. domus deploy up -e <env>", i+1))
-			root.render.Blank()
+			root.render.Note("Continue the walk:  domus onboard")
 			root.render.Note("Track this project in git — 'domus upgrade' refreshes managed")
 			root.render.Note("files, and version control is how you review or revert that:")
 			root.render.Note("  git init && git add -A && git commit")
@@ -109,6 +91,32 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "deprecated compatibility flag; init edits existing project.yaml idempotently")
 	return cmd
+}
+
+// runInitWizard is the interactive core of `domus init`: drive the form,
+// write project.yaml, and seed the safety .gitignore. Both the init
+// command and the onboarding sequencer run it — one wizard, two entry
+// points, so "embedded in the walk" can never behave differently from
+// "run standalone".
+func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizardResult, error) {
+	res, err := runProjectWizard(ctx, paths, root.config, root.wizardOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	root.render.Blank()
+	root.render.Success("Wrote " + res.Path)
+
+	// The very first artifact a self-hosted project needs is a
+	// working tree it can hand to git: seed the ignore rules BEFORE
+	// advising 'git init', so age identities can never end up
+	// committed by someone following that advice naively.
+	if created, err := seedProjectGitIgnore(paths.ProjectRoot); err != nil {
+		root.render.Warn("Could not seed .gitignore: " + err.Error())
+	} else if created {
+		root.render.Note("Created .gitignore (age keys and plaintext secrets stay out of git)")
+	}
+	return res, nil
 }
 
 // wizardAvailable reports whether a wizard can actually run for this
@@ -128,13 +136,13 @@ func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
 // piped stdout — all resolved by ui.New) opts into huh's accessibility
 // mode, and styled runs inherit the renderer's resolved palette so forms
 // and line output share one color scheme.
-func (c *RootCommand) wizardOptions() onboard.Options {
+func (c *RootCommand) wizardOptions() forms.Options {
 	plain := c.render == nil || c.render.Plain()
 	if plain {
-		return onboard.Options{Accessible: true}
+		return forms.Options{Accessible: true}
 	}
 	colors := ui.StylesFor(c.cfg.GetString("theme")).Colors()
-	return onboard.Options{Palette: onboard.Palette{
+	return forms.Options{Palette: forms.Palette{
 		Header:  colors.Header,
 		Info:    colors.Info,
 		Success: colors.Success,
@@ -146,8 +154,8 @@ func (c *RootCommand) wizardOptions() onboard.Options {
 
 // initPaths resolves the target root for init itself. Unlike every other
 // command, init runs BEFORE a project marker exists, so a not-found result
-// falls back to the current directory: onboard then seeds the new
-// project.yaml from the built-in defaults (see onboard.DefaultBase). Any
+// falls back to the current directory: the wizard then seeds the new
+// project.yaml from the built-in defaults (see project.DefaultBase). Any
 // other discovery failure (permissions, unreadable cwd) surfaces rather
 // than being masked as "fresh start". Pass --dir to choose the target root
 // explicitly.

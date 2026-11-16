@@ -1,3 +1,9 @@
+// Package project is the concept of a domus project: where one lives
+// (marker, discovery, the path vocabulary) and what one looks like when
+// nobody has answered yet (the default base, the hosting profiles, the
+// explicit project.yaml spec and its write-and-reload guarantee). The
+// interactive wizards that collect a family's answers are presentation
+// and live at the CLI edge; this package is the domain they author.
 package project
 
 import (

@@ -13,11 +13,13 @@ import (
 )
 
 // SecretsBootstrapper creates a new environment's encrypted secrets file from a
-// freshly generated template. Implemented by *secrets.Service; injected into
-// the SetupService so environment scaffolding stays free of cross-package
+// freshly generated template, and re-seals an existing one to the environment's
+// current recipient. Implemented by *secrets.Service; injected into the
+// SetupService so environment scaffolding stays free of cross-package
 // construction and wiring.
 type SecretsBootstrapper interface {
 	Encrypt(ctx context.Context, envName string) error
+	Rekey(ctx context.Context, envName string) error
 }
 
 // SetupResult reports what Setup scaffolded, so callers can render the
@@ -124,6 +126,9 @@ func (s *SetupService) Setup(ctx context.Context, envName string) (*SetupResult,
 
 	encFile := s.Paths.SecretsFile(envName)
 	if _, err := s.FS.Stat(encFile); err == nil {
+		if err := s.ensureVaultSealed(ctx, envName, encFile); err != nil {
+			return nil, err
+		}
 		s.prog().Warn("Encrypted secrets already exist: " + encFile)
 	} else if err := s.Secrets.Encrypt(ctx, envName); err != nil {
 		return nil, fmt.Errorf("failed to bootstrap encrypted secrets: %w", err)
@@ -132,8 +137,16 @@ func (s *SetupService) Setup(ctx context.Context, envName string) (*SetupResult,
 	envFile := s.Paths.EnvFile(envName)
 	if _, err := s.FS.Stat(envFile); err == nil {
 		s.prog().Warn("Env file already exists: " + envFile)
+	} else if envName == "dev" {
+		// .env.dev is a generated artifact: the render manifest produces
+		// it from project.yaml, and setup has no template of its own.
+		// Copying dev onto itself is worse than useless — say what to run.
+		return nil, fmt.Errorf("env file %s not found — render the deploy/ tree first: domus env generate --all", envFile)
 	} else {
 		devEnvFile := s.Paths.EnvFile("dev")
+		if _, err := s.FS.Stat(devEnvFile); err != nil {
+			return nil, fmt.Errorf("dev env file %s not found — render the deploy/ tree first: domus env generate --all", devEnvFile)
+		}
 		if err := s.FS.CopyFile(devEnvFile, envFile); err != nil {
 			return nil, fmt.Errorf("failed to create env file from dev template: %w", err)
 		}
@@ -142,4 +155,45 @@ func (s *SetupService) Setup(ctx context.Context, envName string) (*SetupResult,
 	}
 
 	return &SetupResult{EnvName: envName, EnvFile: envFile}, nil
+}
+
+// ensureVaultSealed closes the gap between the vault EXISTING and the vault
+// belonging to the environment's registered key — the state a regenerated
+// .sops/<env>/keys.txt leaves behind (the age keypair is regenerable, a
+// sealed vault is not). When the vault is not sealed to the registered
+// recipient, Setup re-keys it in place: non-destructive whenever the
+// current identity can open it. When it cannot, the old private key is
+// gone and no command can paper over that — the error names both remedies
+// (restore the key, or discard the vault and re-seal a fresh one) instead
+// of leaving the operator with sops' raw exit-128 wall.
+func (s *SetupService) ensureVaultSealed(ctx context.Context, envName, encFile string) error {
+	recipient, err := env.AgeRecipientForEnv(s.FS, s.Paths.SopsConfigFile(), envName)
+	if err != nil {
+		// The creation-rule row of this very scaffold just ran; if the
+		// rule cannot be read, the decrypt probe will say so. Not here's
+		// a sealing verdict to give.
+		return nil
+	}
+	sealed, err := env.AgeVaultRecipients(s.FS, encFile)
+	if err != nil || len(sealed) == 0 {
+		// Not a parseable sops document, or sealed to a non-age backend:
+		// the decrypt probe judges, this check stays silent.
+		return nil
+	}
+	if env.HasAgeRecipient(sealed, recipient) {
+		return nil
+	}
+
+	s.prog().Warn("Encrypted secrets are sealed to a different age key — attempting re-key")
+	if err := s.Secrets.Rekey(ctx, envName); err != nil {
+		return fmt.Errorf(
+			"vault %s is sealed to a key this machine cannot open; restore the matching "+
+				".sops/%s/keys.txt from your backup and re-run setup to re-key in place; "+
+				"discarding the vault (rm %s) and re-running 'domus deploy setup -e %s' to "+
+				"seal a fresh one is ONLY safe for scratch data — a live stack's database "+
+				"passwords live in its volumes and a fresh vault will not match them "+
+				"(rotate them at their source; see README 'Recovering from a lost key'): %w",
+			encFile, envName, encFile, envName, err)
+	}
+	return nil
 }

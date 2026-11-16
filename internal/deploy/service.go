@@ -34,21 +34,24 @@ type Executor interface {
 }
 
 // UpResult reports the outcome of a deploy so callers can present it: the
-// resolved deployment config (access URLs) and, for local deploys, the
-// container status. Remote is true when the operation ran against a remote
-// host and streamed its compose output directly, leaving Containers empty.
+// resolved deployment config (access URLs), the typed container listing and
+// the settled health verdict. Remote is true when the operation ran against
+// a remote host; it no longer implies an empty listing — the tail dials the
+// remote daemon for a typed ps exactly like Ps does.
 type UpResult struct {
 	Deployment *config.Deployment
 	Containers []compose.ContainerSummary
+	Health     compose.HealthReport
 	Remote     bool
 }
 
 // StatusResult is the typed payload of Ps and Health: the container list for
-// the environment. Remote is true when the health check streamed raw compose
-// output over SSH instead of listing containers.
+// the environment plus its health verdict. Both flavors (local and remote)
+// fill it from the same listing.
 type StatusResult struct {
 	EnvName    string
 	Containers []compose.ContainerSummary
+	Health     compose.HealthReport
 	Remote     bool
 }
 
@@ -67,6 +70,13 @@ type Service struct {
 
 	// Wait blocks for the given duration (overridable in tests).
 	Wait func(ctx context.Context, d time.Duration)
+
+	// HealthInterval and HealthDeadline bound the tail polling of Up and
+	// WaitHealthy: Ps every interval until the verdict is Running or the
+	// deadline passes. Both degrade honestly at the deadline — the last
+	// sample is reported, never a silent success.
+	HealthInterval time.Duration
+	HealthDeadline time.Duration
 
 	// PreferLocal deploys locally even when a remote host is configured.
 	PreferLocal bool
@@ -98,8 +108,15 @@ func NewService(paths project.Paths, progress console.Progress, streams console.
 			case <-time.After(d):
 			}
 		},
+		HealthInterval: defaultHealthInterval,
+		HealthDeadline: defaultHealthDeadline,
 	}
 }
+
+const (
+	defaultHealthInterval = 5 * time.Second
+	defaultHealthDeadline = 90 * time.Second
+)
 
 func (s *Service) prog() console.Progress {
 	if s.Progress != nil {
@@ -165,8 +182,12 @@ func (s *Service) localStack(ctx context.Context, envName string) (ComposeAPI, m
 	return cm, secrets, nil
 }
 
-// Up deploys the specified environment, either locally or remotely
-func (s *Service) Up(ctx context.Context, envName string) (*UpResult, error) {
+// Up deploys the specified environment, either locally or remotely.
+// With wait, the fixed sleep gives way to bounded health polling: compose
+// ps every HealthInterval until every service satisfies its own predicate
+// or the deadline passes — then whatever the last sample said is what the
+// caller presents.
+func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult, error) {
 	cfg, err := s.ConfigFor(envName)
 	if err != nil {
 		return nil, err
@@ -175,10 +196,11 @@ func (s *Service) Up(ctx context.Context, envName string) (*UpResult, error) {
 	s.prog().Step("Deploying " + envName + " Environment")
 
 	if s.useRemote(cfg) {
-		if err := s.deployRemote(ctx, cfg); err != nil {
+		containers, report, err := s.deployRemote(ctx, cfg, wait)
+		if err != nil {
 			return nil, err
 		}
-		return &UpResult{Deployment: cfg, Remote: true}, nil
+		return &UpResult{Deployment: cfg, Containers: containers, Health: report, Remote: true}, nil
 	}
 
 	cm, secrets, err := s.localStack(ctx, envName)
@@ -198,65 +220,113 @@ func (s *Service) Up(ctx context.Context, envName string) (*UpResult, error) {
 	}
 	s.prog().Success("Services started")
 
-	s.prog().Step("Waiting for Services to Initialize")
-	s.Wait(ctx, 5*time.Second)
-
-	containers, err := cm.Ps(ctx, envName, secrets)
+	containers, report, err := s.awaitHealthy(ctx, cm, envName, secrets, wait)
 	if err != nil {
 		return nil, err
 	}
-	return &UpResult{Deployment: cfg, Containers: containers}, nil
+	return &UpResult{Deployment: cfg, Containers: containers, Health: report}, nil
 }
 
-func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment) error {
+// awaitHealthy samples compose ps once (--no-wait) or polls it to the
+// health deadline, exiting early the moment the verdict is Running. It
+// loads nothing itself: env vars are passed in, so one decrypt serves
+// every sample.
+func (s *Service) awaitHealthy(ctx context.Context, cm ComposeAPI, envName string, secrets map[string]string, wait bool) ([]compose.ContainerSummary, compose.HealthReport, error) {
+	if wait {
+		s.prog().Step("Waiting for Services to Initialize")
+	}
+
+	interval := s.HealthInterval
+	if interval <= 0 {
+		interval = defaultHealthInterval
+	}
+	deadline := s.HealthDeadline
+	if deadline <= 0 {
+		deadline = defaultHealthDeadline
+	}
+	polls := 1
+	if wait {
+		polls = int(deadline/interval) + 1
+	}
+
+	var containers []compose.ContainerSummary
+	var report compose.HealthReport
+	var err error
+	for i := 0; i < polls; i++ {
+		containers, err = cm.Ps(ctx, envName, secrets)
+		if err != nil {
+			return nil, report, err
+		}
+		report = compose.Health(containers)
+		if report.Status == compose.HealthRunning || !wait {
+			return containers, report, nil
+		}
+		if i < polls-1 {
+			s.Wait(ctx, interval)
+			if ctx.Err() != nil {
+				return containers, report, ctx.Err()
+			}
+		}
+	}
+	return containers, report, nil
+}
+
+func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait bool) ([]compose.ContainerSummary, compose.HealthReport, error) {
 	remoteAddr := fmt.Sprintf("%s@%s", cfg.RemoteUser, cfg.RemoteHost)
 	s.prog().Step(fmt.Sprintf("Deploying to remote machine (%s)", remoteAddr))
 
 	s.prog().Step(fmt.Sprintf("Syncing files to %s:%s", remoteAddr, cfg.RemoteDir))
 	if err := s.rsync(ctx, cfg, s.syncArgs(), s.Paths.ProjectRoot+"/", cfg.RemoteDir+"/"); err != nil {
-		return err
+		return nil, compose.HealthReport{}, err
 	}
 	s.prog().Success("Files synced")
 
-	// One directory guarantee for both file syncs below.
-	if err := s.ssh(ctx, cfg, nil, "mkdir -p "+filepath.Join(cfg.RemoteDir, project.EnvDirRel())); err != nil {
-		return err
+	// One directory guarantee for both file syncs below. The path comes
+	// from project.yaml and reaches a remote shell, so it rides the same
+	// quoting every other remote argument gets — the operator's config is
+	// trusted, but a cloned project.yaml should not execute.
+	envDir := command.RemoteCommand(nil, "mkdir", "-p", filepath.Join(cfg.RemoteDir, project.EnvDirRel()))
+	if err := s.ssh(ctx, cfg, nil, envDir); err != nil {
+		return nil, compose.HealthReport{}, err
 	}
 
 	encFile := s.Paths.SecretsFile(cfg.Name)
 	if err := s.syncFile(ctx, cfg, encFile, "Encrypted secrets"); err != nil {
-		return err
+		return nil, compose.HealthReport{}, err
 	}
 
 	envFile := s.Paths.EnvFile(cfg.Name)
 	if err := s.syncFile(ctx, cfg, envFile, "Env file"); err != nil {
-		return err
+		return nil, compose.HealthReport{}, err
 	}
 
 	secrets, err := s.loadEnvVars(ctx, cfg.Name)
 	if err != nil {
-		return err
+		return nil, compose.HealthReport{}, err
 	}
 
 	s.prog().Step("Building/Pulling Docker Images")
 	if err := s.remoteCompose(ctx, cfg, secrets, "pull"); err != nil {
-		return err
+		return nil, compose.HealthReport{}, err
 	}
 	s.prog().Success("Docker images updated")
 
 	s.prog().Step(fmt.Sprintf("Starting services on (%s)", cfg.RemoteHost))
 	if err := s.remoteCompose(ctx, cfg, secrets, "up", "-d"); err != nil {
-		return err
+		return nil, compose.HealthReport{}, err
 	}
 	s.prog().Success("Services started")
 
-	s.prog().Step("Waiting for Services to Initialize")
-	s.Wait(ctx, 5*time.Second)
-
-	if err := s.remoteCompose(ctx, cfg, secrets, "ps"); err != nil {
-		return err
+	// The tail used to stream a raw `compose ps` over SSH; health needs
+	// structure, and the typed listing already reaches this daemon
+	// through the SSH-dialed host (same path Ps uses). Rendered output
+	// is the CLI's concern and now renders identically for both flavors;
+	// `domus deploy ps --raw` keeps the unmediated view one flag away.
+	cm, err := s.Compose(s.target(cfg).DockerHost())
+	if err != nil {
+		return nil, compose.HealthReport{}, err
 	}
-	return nil
+	return s.awaitHealthy(ctx, cm, cfg.Name, secrets, wait)
 }
 
 // syncFile rsyncs one local file into the remote deploy/env directory,
@@ -339,32 +409,39 @@ func (s *Service) streamOpts(stdin io.Reader) command.StreamOptions {
 	}
 }
 
-// Health checks the health status of all services in the environment. The
-// remote path streams compose output directly and returns no containers.
+// Health checks the health status of all services in the environment.
+// Both flavors go through the typed listing — remote over the SSH-dialed
+// daemon, the same path Ps takes — so one classifier answers everywhere:
+// nothing streams raw compose text here anymore.
 func (s *Service) Health(ctx context.Context, envName string) (*StatusResult, error) {
-	cfg, err := s.ConfigFor(envName)
-	if err != nil {
-		return nil, err
-	}
-
 	s.prog().Step("Health Check - " + envName)
 
-	if s.useRemote(cfg) {
-		if err := s.remoteCompose(ctx, cfg, nil, "ps"); err != nil {
-			return nil, err
-		}
-		return &StatusResult{EnvName: envName, Remote: true}, nil
+	res, err := s.Ps(ctx, envName)
+	if err != nil {
+		return nil, err
 	}
+	res.Health = compose.Health(res.Containers)
+	return res, nil
+}
 
-	cm, secrets, err := s.localStack(ctx, envName)
+// RawPs streams the unmediated `docker compose ps` — docker's own words,
+// orphan warnings and all — local or over SSH. No parsing, no verdict:
+// this is the escape hatch behind `domus deploy ps --raw`, for when
+// domus's rendering deserves skepticism. It shows stopped containers too
+// (--all), matching what the typed listing includes.
+func (s *Service) RawPs(ctx context.Context, envName string) error {
+	cfg, err := s.ConfigFor(envName)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	containers, err := cm.Ps(ctx, envName, secrets)
-	if err != nil {
-		return nil, err
+	if s.useRemote(cfg) {
+		return s.remoteCompose(ctx, cfg, nil, "ps", "--all")
 	}
-	return &StatusResult{EnvName: envName, Containers: containers}, nil
+	args := append(s.localComposeArgs(envName), "ps", "--all")
+	if err := s.Exec.RunStream(ctx, s.streamOpts(nil), "docker", args...); err != nil {
+		return fmt.Errorf("compose ps failed: %w", err)
+	}
+	return nil
 }
 
 // Logs displays logs for a specific service or all services.
@@ -484,7 +561,7 @@ func (s *Service) Ps(ctx context.Context, envName string) (*StatusResult, error)
 	if err != nil {
 		return nil, err
 	}
-	return &StatusResult{EnvName: envName, Containers: containers}, nil
+	return &StatusResult{EnvName: envName, Containers: containers, Remote: s.useRemote(cfg)}, nil
 }
 
 // Restart restarts all services in the environment.

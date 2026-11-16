@@ -1,4 +1,4 @@
-package onboard
+package cli
 
 import (
 	"context"
@@ -28,10 +28,10 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	cancel()
 
 	paths := project.At(t.TempDir())
-	loader := stubLoader{proj: &config.Project{Shared: DefaultBase()}}
+	loader := stubLoader{proj: &config.Project{Shared: project.DefaultBase()}}
 
-	res, err := Run(ctx, paths, loader, Options{Accessible: true})
-	require.ErrorIs(t, err, ErrAborted)
+	res, err := runProjectWizard(ctx, paths, loader, Options{Accessible: true})
+	require.ErrorIs(t, err, forms.ErrAborted)
 	assert.Nil(t, res)
 	_, statErr := os.Stat(filepath.Join(t.TempDir(), "nothing"))
 	assert.True(t, os.IsNotExist(statErr))
@@ -41,10 +41,10 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 // top of the shared required-input semantics: an empty line in a required
 // slug prompt keeps the stored slug, a typed answer overrides, and a junk
 // slug survives the line reader (huh's accessible runner returns whatever
-// it last read) only to be refused by the belt-and-braces Spec guard —
+// it last read) only to be refused by the belt-and-braces project.Spec guard —
 // nothing invalid ever reaches project.yaml.
 func TestAccessibleSlugAnswerKeepsCurrent(t *testing.T) {
-	w := &wizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
 
 	slug := "familycloud"
 	require.NoError(t, w.slugInput("Project Slug", &slug).RunAccessible(io.Discard, strings.NewReader("\n")))
@@ -55,8 +55,8 @@ func TestAccessibleSlugAnswerKeepsCurrent(t *testing.T) {
 
 	require.NoError(t, w.slugInput("Project Slug", &slug).RunAccessible(io.Discard, strings.NewReader("Bad Slug!\n")))
 	assert.Equal(t, "Bad Slug!", slug)
-	err := Spec{ProjectSlug: slug, ProjectName: "x", Domain: "d.test",
-		AdminEmail: "a@d.test", Hosting: HostingVPS,
+	err := project.Spec{ProjectSlug: slug, ProjectName: "x", Domain: "d.test",
+		AdminEmail: "a@d.test", Hosting: project.HostingVPS,
 		Users: []config.LLDAPUser{{ID: "mom"}}}.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project slug")

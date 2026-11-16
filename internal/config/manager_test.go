@@ -392,7 +392,7 @@ environments:
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{
 		"Portal": "https://portal.example",
-		"Sample":   "https://sample.cloud.test",
+		"Sample": "https://sample.cloud.test",
 	}, cfg.AccessURLs)
 }
 

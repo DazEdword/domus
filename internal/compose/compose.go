@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/docker/cli/cli/command"
+	"github.com/docker/cli/cli/connhelper"
 	"github.com/docker/cli/cli/flags"
 	"github.com/docker/compose/v5/pkg/api"
 	"github.com/docker/compose/v5/pkg/compose"
+	"github.com/moby/moby/client"
 )
 
 var transientServices = map[string]bool{
@@ -39,6 +43,14 @@ func NewManager(root string) (*Manager, error) {
 // volume mounts) against the local filesystem, which do not exist on the remote host.
 // This causes volume binding failures and configuration errors when starting containers.
 // For remote deployments involving volumes, use SSH-based execution instead.
+//
+// Remote ssh:// hosts are dialled through the Docker CLI connection helper,
+// which spawns a fresh `ssh ... docker system dial-stdio` per HTTP connection.
+// compose's Ps inspects every container of a project concurrently, so an
+// unbounded per-host connection pool fans a single listing out into an ssh
+// burst that trips sshd's MaxSessions/MaxStartups (mux channels refused, key
+// exchanges reset, exit status 255). sshConnHelperOpts pins the helper pool
+// to one connection, restoring the serialized behavior of the docker CLI.
 func NewManagerWithHost(root, host string) (*Manager, error) {
 	dockerCLI, err := command.NewDockerCli()
 	if err != nil {
@@ -46,11 +58,19 @@ func NewManagerWithHost(root, host string) (*Manager, error) {
 	}
 
 	opts := &flags.ClientOptions{}
+	var cliOpts []command.CLIOption
 	if host != "" {
 		opts.Hosts = []string{host}
+		helperOpts, err := sshConnHelperOpts(host)
+		if err != nil {
+			return nil, err
+		}
+		if helperOpts != nil {
+			cliOpts = append(cliOpts, command.WithAPIClientOptions(helperOpts...))
+		}
 	}
 
-	if err := dockerCLI.Initialize(opts); err != nil {
+	if err := dockerCLI.Initialize(opts, cliOpts...); err != nil {
 		return nil, fmt.Errorf("failed to initialize docker CLI: %w", err)
 	}
 
@@ -60,6 +80,26 @@ func NewManagerWithHost(root, host string) (*Manager, error) {
 	}
 
 	return &Manager{service: svc, cli: dockerCLI, Paths: project.At(root)}, nil
+}
+
+func sshConnHelperOpts(host string) ([]client.Opt, error) {
+	helper, err := connhelper.GetConnectionHelper(host)
+	if err != nil {
+		return nil, fmt.Errorf("invalid docker host %s: %w", host, err)
+	}
+	if helper == nil {
+		return nil, nil
+	}
+	return []client.Opt{
+		client.WithHTTPClient(&http.Client{
+			Transport: &http.Transport{
+				DialContext:     helper.Dialer,
+				MaxConnsPerHost: 1,
+			},
+		}),
+		client.WithHost(helper.Host),
+		client.WithDialContext(helper.Dialer),
+	}, nil
 }
 
 func (m *Manager) BuildComposeFiles(envName string) []string {
@@ -84,7 +124,7 @@ func (m *Manager) loadProject(ctx context.Context, envName string, envVars map[s
 	files := m.BuildComposeFilesWith(envName, extraFiles...)
 	envFile := m.Paths.EnvFile(envName)
 
-	project, err := m.service.LoadProject(ctx, api.ProjectLoadOptions{
+	proj, err := m.service.LoadProject(ctx, api.ProjectLoadOptions{
 		ConfigPaths:       files,
 		EnvFiles:          []string{envFile},
 		ProjectOptionsFns: []cli.ProjectOptionsFn{cli.WithEnv(toEnvSlice(envVars))},
@@ -93,30 +133,30 @@ func (m *Manager) loadProject(ctx context.Context, envName string, envVars map[s
 		return nil, fmt.Errorf("failed to load compose project: %w", err)
 	}
 
-	return project, nil
+	return proj, nil
 }
 
 func (m *Manager) Up(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Up(ctx, project, api.UpOptions{
+	return m.service.Up(ctx, proj, api.UpOptions{
 		Create: api.CreateOptions{
-			Services: project.ServiceNames(),
+			Services: proj.ServiceNames(),
 			Inherit:  true,
 		},
 	})
 }
 
 func (m *Manager) UpServices(ctx context.Context, envName string, envVars map[string]string, services []string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Up(ctx, project, api.UpOptions{
+	return m.service.Up(ctx, proj, api.UpOptions{
 		Create: api.CreateOptions{
 			Services:      services,
 			Inherit:       true,
@@ -126,29 +166,29 @@ func (m *Manager) UpServices(ctx context.Context, envName string, envVars map[st
 }
 
 func (m *Manager) Restart(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Restart(ctx, project.Name, api.RestartOptions{
-		Services: project.ServiceNames(),
+	return m.service.Restart(ctx, proj.Name, api.RestartOptions{
+		Services: proj.ServiceNames(),
 	})
 }
 
 func (m *Manager) Down(ctx context.Context, envName string, envVars map[string]string, withVolumes bool, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Down(ctx, project.Name, api.DownOptions{
+	return m.service.Down(ctx, proj.Name, api.DownOptions{
 		Volumes: withVolumes,
 	})
 }
 
 func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd []string, envVars map[string]string, extraFiles ...string) (string, error) {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return "", err
 	}
@@ -163,7 +203,7 @@ func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd 
 		return "", fmt.Errorf("failed to create compose service: %w", err)
 	}
 
-	_, err = svc.Exec(ctx, project.Name, api.RunOptions{
+	_, err = svc.Exec(ctx, proj.Name, api.RunOptions{
 		Service:     service,
 		Command:     cmd,
 		Tty:         false,
@@ -177,12 +217,12 @@ func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd 
 }
 
 func (m *Manager) Pull(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Pull(ctx, project, api.PullOptions{})
+	return m.service.Pull(ctx, proj, api.PullOptions{})
 }
 
 type ContainerSummary struct {
@@ -193,12 +233,18 @@ type ContainerSummary struct {
 }
 
 func (m *Manager) Ps(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) ([]ContainerSummary, error) {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return nil, err
 	}
 
-	containers, err := m.service.Ps(ctx, project.Name, api.PsOptions{})
+	// All: true — stopped and exited containers are part of the truth:
+	// a crash-looping service that is currently *not running* would be
+	// invisible otherwise, and every health consumer would call the
+	// remaining list green.
+	containers, err := m.service.Ps(ctx, proj.Name, api.PsOptions{
+		All: true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -225,14 +271,14 @@ func formatPorts(publishers api.PortPublishers) string {
 
 func (m *Manager) OtelUp(ctx context.Context, envName string, envVars map[string]string) error {
 	files := []string{m.Paths.ComposeOtel()}
-	project, err := m.loadProject(ctx, envName, envVars, files...)
+	proj, err := m.loadProject(ctx, envName, envVars, files...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Up(ctx, project, api.UpOptions{
+	return m.service.Up(ctx, proj, api.UpOptions{
 		Create: api.CreateOptions{
-			Services:      project.ServiceNames(),
+			Services:      proj.ServiceNames(),
 			Inherit:       true,
 			RemoveOrphans: true,
 		},
@@ -248,13 +294,14 @@ type serviceStatus struct {
 
 // runningService reports whether a container's status text counts as running
 // for its service kind. Transient services (one-shot init/migration jobs)
-// count when they have completed (exited); long-lived services count only
-// while up/healthy — an exited transient still satisfies its own predicate,
-// which is the pre-existing classification, kept verbatim.
+// count only when they completed cleanly — exited (0); a non-zero exit is a
+// failed deploy step, not a done one. Long-lived services count while
+// up/healthy; an exited transient still satisfies its own predicate, which
+// is the pre-existing classification kept deliberate.
 func runningService(c serviceStatus) bool {
 	lower := strings.ToLower(c.Status)
 	if transientServices[c.Service] {
-		return strings.Contains(lower, "exited")
+		return strings.Contains(lower, "exited (0)")
 	}
 	return strings.Contains(lower, "running") ||
 		strings.Contains(lower, "healthy") ||
@@ -281,13 +328,98 @@ func allRunning(services []string, containers []serviceStatus) bool {
 	return true
 }
 
+// HealthStatus is the coarse verdict over a typed compose ps listing.
+type HealthStatus uint8
+
+const (
+	// HealthNotDeployed: the listing is empty — the stack has never been
+	// brought up here. Absence is a fact, not an unknown.
+	HealthNotDeployed HealthStatus = iota
+	// HealthRunning: every service present satisfies its own predicate.
+	HealthRunning
+	// HealthDegraded: something is down, restarting, failed, or still
+	// un-finished.
+	HealthDegraded
+)
+
+func (s HealthStatus) String() string {
+	switch s {
+	case HealthRunning:
+		return "running"
+	case HealthDegraded:
+		return "degraded"
+	}
+	return "not-deployed"
+}
+
+// HealthReport is the classified outcome of one compose ps listing. Open
+// lists services that never reached a satisfied state; Failed lists the
+// subset whose containers exited non-zero — a crash loop is not merely
+// "still waiting", and the row text should say so.
+type HealthReport struct {
+	Status HealthStatus
+	Total  int      // containers seen
+	Open   []string // services not running (sorted, deduplicated)
+	Failed []string // services exited non-zero (sorted, deduplicated)
+}
+
+// Health classifies a typed compose ps listing using the same predicate
+// the demo wait already relies on: transient one-shot services count when
+// they exited (0), long-lived services count while up/healthy. Empty
+// input is NotDeployed, never Running — that distinction is what keeps a
+// never-deployed environment from reading as a healthy one.
+func Health(containers []ContainerSummary) HealthReport {
+	rep := HealthReport{Status: HealthNotDeployed, Total: len(containers)}
+	if len(containers) == 0 {
+		return rep
+	}
+
+	var services []string
+	ok := map[string]bool{}
+	failed := map[string]bool{}
+	for _, c := range containers {
+		if !slices.Contains(services, c.Service) {
+			services = append(services, c.Service)
+		}
+		if runningService(serviceStatus{Service: c.Service, Status: c.Status}) {
+			ok[c.Service] = true
+		}
+		lower := strings.ToLower(c.Status)
+		if strings.Contains(lower, "exited (") && !strings.Contains(lower, "exited (0)") {
+			failed[c.Service] = true
+		}
+	}
+	slices.Sort(services)
+
+	// A service counts as satisfied if ANY of its containers passes its
+	// own predicate — a fresh replica outranks a stale non-zero exit.
+	// Among unsatisfied ones, a non-zero exit is named as failed;
+	// everything else (down, restarting, unfinished one-shot) is open.
+	for _, s := range services {
+		if ok[s] {
+			continue
+		}
+		if failed[s] {
+			rep.Failed = append(rep.Failed, s)
+		} else {
+			rep.Open = append(rep.Open, s)
+		}
+	}
+	if len(rep.Open) == 0 && len(rep.Failed) == 0 {
+		rep.Status = HealthRunning
+	} else {
+		rep.Status = HealthDegraded
+	}
+	return rep
+}
+
 func (m *Manager) IsRunning(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) (bool, error) {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return false, err
 	}
 
-	containers, err := m.service.Ps(ctx, project.Name, api.PsOptions{
+	containers, err := m.service.Ps(ctx, proj.Name, api.PsOptions{
 		All: true,
 	})
 
@@ -304,17 +436,17 @@ func (m *Manager) IsRunning(ctx context.Context, envName string, envVars map[str
 		statuses = append(statuses, serviceStatus{Service: c.Service, Status: c.Status})
 	}
 
-	return allRunning(project.ServiceNames(), statuses), nil
+	return allRunning(proj.ServiceNames(), statuses), nil
 }
 
 func (m *Manager) OtelDown(ctx context.Context, envName string, envVars map[string]string, withVolumes bool) error {
 	files := []string{m.Paths.ComposeOtel()}
-	project, err := m.loadProject(ctx, envName, envVars, files...)
+	proj, err := m.loadProject(ctx, envName, envVars, files...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Down(ctx, project.Name, api.DownOptions{
+	return m.service.Down(ctx, proj.Name, api.DownOptions{
 		Volumes: withVolumes,
 	})
 }

@@ -25,16 +25,54 @@ linters:
   settings:
     depguard:
       rules:
-        services-presentation-free:
+        presentation-at-the-edge:
+          # interactive wizard input must live at the CLI level, not in the domain
           files:
             - "$all"
             - "!**/internal/cli/**"
+            - "!**/internal/forms/**"
             - "!**/internal/ui/**"
             - "!**/cmd/**"
             - "!**/magefiles/**"
           deny:
             - pkg: github.com/dazedword/domus/internal/ui
-              desc: internal services must not depend on the terminal presentation layer; use console.Progress/console.Streams and let internal/cli render
+              desc: terminal presentation belongs to internal/cli; services speak console.Progress/console.Streams
+            - pkg: github.com/dazedword/domus/internal/forms
+              desc: the wizard machinery belongs to internal/cli, never to a domain package
+            - pkg: charm.land/huh/v2
+              desc: huh forms are CLI-edge conversation; domain packages build no prompts
+        domain-floor:
+          # The floor describes things — vault schema (env), the project
+          # concept (project), config files (config), compose parsing,
+          # file/process seams. It imports nothing that executes or
+          # converses: no services, no onboarding walk, no CLI, no
+          # presentation. Arrows in this repository point down, once,
+          # to this list.
+          files:
+            - "**/internal/env/**"
+            - "**/internal/project/**"
+            - "**/internal/config/**"
+            - "**/internal/compose/**"
+            - "**/internal/file/**"
+            - "**/internal/command/**"
+            - "**/internal/console/**"
+            - "**/internal/state/**"
+            - "**/internal/assets/**"
+          deny:
+            - pkg: github.com/dazedword/domus/internal/cli
+              desc: the floor never reaches up to the commands it serves
+            - pkg: github.com/dazedword/domus/internal/onboard
+              desc: the floor never reaches up to the walk that derives from it
+            - pkg: github.com/dazedword/domus/internal/deploy
+              desc: the floor never reaches up to the services built on it
+            - pkg: github.com/dazedword/domus/internal/secrets
+              desc: the floor never reaches up to the services built on it
+            - pkg: github.com/dazedword/domus/internal/render
+              desc: the floor never reaches up to the services built on it
+            - pkg: github.com/dazedword/domus/internal/provision
+              desc: the floor never reaches up to the services built on it
+            - pkg: github.com/dazedword/domus/internal/backup
+              desc: the floor never reaches up to the services built on it
 
   exclusions:
     rules:

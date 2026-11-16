@@ -1,4 +1,4 @@
-package onboard
+package cli
 
 import (
 	"fmt"
@@ -8,13 +8,24 @@ import (
 	"charm.land/huh/v2"
 
 	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/project"
 )
+
+// requireAnswered is the shared post-group check for a required field: a
+// dead terminal (EOF, Ctrl+C) closes a huh group leaving the stored value
+// untouched, so every RequiredInput screen verifies an answer actually
+// arrived rather than proceeding on a blank it never got.
+func requireAnswered(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("input closed while answering %q", field)
+	}
+	return nil
+}
 
 // collectAnswers walks the wizard sections in order. Each section is a
 // small form boundary, so defaults and validation stay testable on the
-// Answers model and the user can cancel between any two sections.
-func (w *wizard) collectAnswers(a *Answers, existing *config.Project) error {
-	// "Your project" opens the wizard: the slug names the /opt/<slug>
+// project.Answers model and the user can cancel between any two sections.
+func (w *projectWizard) collectAnswers(a *project.Answers, existing *config.Project) error { // "Your project" opens the wizard: the slug names the /opt/<slug>
 	// deploy folder, the compose project, and every volume, so every
 	// later answer can show a default derived from it.
 	if err := w.yourProject(a); err != nil {
@@ -41,27 +52,27 @@ func (w *wizard) collectAnswers(a *Answers, existing *config.Project) error {
 	return w.remote(a)
 }
 
-func (w *wizard) start(a *Answers, existing *config.Project) error {
-	hosting := a.Hosting
-	hostOptions := make([]huh.Option[string], 0, len(HostingOptions))
-	for _, option := range HostingOptions {
+func (w *projectWizard) start(a *project.Answers, existing *config.Project) error {
+	hosting := string(a.Hosting)
+	hostOptions := make([]huh.Option[string], 0, len(project.HostingOptions))
+	for _, option := range project.HostingOptions {
 		hostOptions = append(hostOptions, huh.NewOption(option.Label, string(option.Hosting)).Selected(option.Hosting == a.Hosting))
 	}
 	// dev is intentionally automatic: it is a complete local environment,
 	// not a second deployment target the user has to configure. So it rides
 	// along as a note under the hosting choice instead of a screen of its
 	// own — the note is informational, the select is the only interaction.
-	if err := w.Group("Hosting and existing configuration",
-		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value((*string)(&hosting)),
+	if err := w.Group("project.Hosting and existing configuration",
+		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value(&hosting),
 		huh.NewNote().Title("dev will be configured automatically with local TLS, Mailpit, and test users."),
 	); err != nil {
 		return err
 	}
-	a.Hosting = Hosting(hosting)
+	a.Hosting = project.Hosting(hosting)
 	// The selected hosting model is the source of truth for existing values:
 	// prod seeds prod and homelab seeds homelab. This removes a redundant
 	// second choice and makes re-running init deterministic.
-	a.Source = a.defaultSource()
+	a.Source = a.DefaultSource()
 	a.ApplySource(existing)
 	return nil
 }
@@ -73,15 +84,15 @@ func (w *wizard) start(a *Answers, existing *config.Project) error {
 // Both screens validate: the name must not be empty, and whatever slug
 // leaves this section — derived or hand-typed — must satisfy the tight
 // slug contract.
-func (w *wizard) yourProject(a *Answers) error {
+func (w *projectWizard) yourProject(a *project.Answers) error {
 	prevName := a.ProjectName
 	if err := w.Group("Your project",
 		w.RequiredInput("Project name", &a.ProjectName),
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.ProjectName) == "" {
-		return fmt.Errorf("input closed while answering %q", "Project name")
+	if err := requireAnswered("Project name", a.ProjectName); err != nil {
+		return err
 	}
 	a.GenerateSlug(prevName)
 	a.GenerateRealm(prevName)
@@ -91,7 +102,7 @@ func (w *wizard) yourProject(a *Answers) error {
 	)
 }
 
-func (w *wizard) identity(a *Answers) error {
+func (w *projectWizard) identity(a *project.Answers) error {
 	if err := w.Group("Identity and network",
 		w.RequiredInput("Primary domain", &a.Domain),
 		w.Input("Auth realm", &a.Realm).
@@ -102,14 +113,14 @@ func (w *wizard) identity(a *Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.Domain) == "" {
-		return fmt.Errorf("input closed while answering %q", "Primary domain")
+	if err := requireAnswered("Primary domain", a.Domain); err != nil {
+		return err
 	}
 	a.Normalize()
 	return nil
 }
 
-func (w *wizard) hostnames(a *Answers) error {
+func (w *projectWizard) hostnames(a *project.Answers) error {
 	if err := w.Group("Service hostnames",
 		huh.NewConfirm().Title("Use the standard service hostnames?").Value(&a.StandardHostnames),
 	); err != nil {
@@ -126,7 +137,7 @@ func (w *wizard) hostnames(a *Answers) error {
 	return w.Group("Custom service hostnames", fields...)
 }
 
-func (w *wizard) mail(a *Answers) error {
+func (w *projectWizard) mail(a *project.Answers) error {
 	if err := w.Group("Outbound mail",
 		huh.NewConfirm().Title("Configure outbound SMTP?").Value(&a.SMTPEnabled),
 	); err != nil {
@@ -136,7 +147,7 @@ func (w *wizard) mail(a *Answers) error {
 		return nil
 	}
 	if a.SMTPPort == "" {
-		a.SMTPPort = defaultSMTPPort
+		a.SMTPPort = project.DefaultSMTPPort
 	}
 	if err := w.Group("SMTP settings",
 		w.RequiredInput("SMTP host", &a.SMTPHost),
@@ -145,13 +156,13 @@ func (w *wizard) mail(a *Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.SMTPHost) == "" {
-		return fmt.Errorf("input closed while answering %q", "SMTP host")
+	if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
+		return err
 	}
 	return nil
 }
 
-func (w *wizard) family(a *Answers) error {
+func (w *projectWizard) family(a *project.Answers) error {
 	count := strconv.Itoa(a.VisibleUserCount())
 	if err := w.Group("Family accounts",
 		w.Input("How many family members will use this?", &count),
@@ -179,8 +190,8 @@ func (w *wizard) family(a *Answers) error {
 		); err != nil {
 			return err
 		}
-		if strings.TrimSpace(user.ID) == "" {
-			return fmt.Errorf("input closed while answering %q", "Login id")
+		if err := requireAnswered("Login id", user.ID); err != nil {
+			return err
 		}
 	}
 	if a.NeedsAdminGrant() {
@@ -191,7 +202,7 @@ func (w *wizard) family(a *Answers) error {
 	return nil
 }
 
-func (w *wizard) backups(a *Answers) error {
+func (w *projectWizard) backups(a *project.Answers) error {
 	// dev is generated automatically and never reaches this form. The chosen
 	// homelab/prod environment is the only environment whose backup settings
 	// can be edited here.
@@ -208,7 +219,7 @@ func (w *wizard) backups(a *Answers) error {
 	)
 }
 
-func (w *wizard) remote(a *Answers) error {
+func (w *projectWizard) remote(a *project.Answers) error {
 	if err := w.Group("Remote server",
 		w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost),
 		w.Input("SSH user", &a.RemoteUser),
@@ -217,8 +228,8 @@ func (w *wizard) remote(a *Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.RemoteHost) == "" {
-		return fmt.Errorf("input closed while answering %q", "Server address (IP or hostname for SSH)")
+	if err := requireAnswered("Server address (IP or hostname for SSH)", a.RemoteHost); err != nil {
+		return err
 	}
 	return nil
 }

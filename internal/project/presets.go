@@ -1,10 +1,9 @@
-package onboard
+package project
 
 import (
 	"strconv"
 
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/env"
 )
 
 // The presets below are the single home for per-knob defaults. They mirror
@@ -17,7 +16,7 @@ import (
 func (s Spec) devEnv() config.Deployment {
 	domain := devDomain
 	return config.Deployment{
-		Name:                                string(env.EnvDev),
+		Name:                                EnvDev,
 		DisplayName:                         "development",
 		EnvironmentLabel:                    "development",
 		Domain:                              domain,

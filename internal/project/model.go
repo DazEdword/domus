@@ -1,4 +1,4 @@
-package onboard
+package project
 
 import (
 	"fmt"
@@ -112,14 +112,14 @@ func NewAnswers(existing *config.Project) *Answers {
 		Subdomains: subdomainRows(existing.Shared.Subdomains),
 
 		UserCount:  2,
-		SMTPPort:   defaultSMTPPort,
-		RemotePort: defaultSSHPort,
+		SMTPPort:   DefaultSMTPPort,
+		RemotePort: DefaultSSHPort,
 
 		Sources: existing.SortedEnvironmentNames(),
 	}
 	a.StandardHostnames = subdomainsAreDefault(a.currentSubdomainMap())
 	a.Users = make([]UserAnswer, MaxUsers)
-	a.Source = a.defaultSource()
+	a.Source = a.DefaultSource()
 	return a
 }
 
@@ -143,7 +143,7 @@ func hostingChoiceIndex(h Hosting) int {
 
 // defaultSource points the base-values menu at the environment matching
 // the chosen hosting profile, falling back to the first known one.
-func (a *Answers) defaultSource() string {
+func (a *Answers) DefaultSource() string {
 	name := a.Hosting.EnvName()
 	for _, s := range a.Sources {
 		if s == name {
@@ -206,7 +206,7 @@ func (a *Answers) ApplySource(existing *config.Project) {
 	a.LocalBackupMount = env.Compose.LocalBackupMount
 	a.RemoteHost = env.RemoteHost
 	a.RemoteUser = env.RemoteUser
-	a.RemotePort = orDefault(normalizeSSHPort(env.RemotePort), defaultSSHPort)
+	a.RemotePort = orDefault(normalizeSSHPort(env.RemotePort), DefaultSSHPort)
 	a.RemoteDir = env.RemoteDir
 	a.GrantAdmin = false
 }
@@ -306,14 +306,14 @@ func (a *Answers) Normalize() {
 		a.SMTPHost = strings.TrimSpace(a.SMTPHost)
 		port, err := strconv.Atoi(strings.TrimSpace(a.SMTPPort))
 		if err != nil || port < 1 || port > 65535 {
-			a.SMTPPort = defaultSMTPPort
+			a.SMTPPort = DefaultSMTPPort
 		} else {
 			a.SMTPPort = strconv.Itoa(port)
 		}
 		a.SMTPUser = a.DefaultSMTPUser()
 	} else {
 		a.SMTPHost, a.SMTPUser = "", ""
-		a.SMTPPort = defaultSMTPPort
+		a.SMTPPort = DefaultSMTPPort
 	}
 
 	if resticDisabled(a.ResticRepository) {
@@ -328,7 +328,7 @@ func (a *Answers) Normalize() {
 
 	a.RemoteHost = strings.TrimSpace(a.RemoteHost)
 	a.RemoteUser = a.DefaultRemoteUser()
-	a.RemotePort = orDefault(normalizeSSHPort(strings.TrimSpace(a.RemotePort)), defaultSSHPort)
+	a.RemotePort = orDefault(normalizeSSHPort(strings.TrimSpace(a.RemotePort)), DefaultSSHPort)
 	a.RemoteDir = a.DefaultRemoteDir()
 
 	a.Subdomains = subdomainRows(a.currentSubdomainMap())
@@ -443,7 +443,7 @@ func (a *Answers) ToSpec(base config.Shared) Spec {
 		port, err := strconv.Atoi(a.SMTPPort)
 		if err != nil || port < 1 || port > 65535 {
 			// Normalize already sanitized; this is the belt for direct callers.
-			port, _ = strconv.Atoi(defaultSMTPPort)
+			port, _ = strconv.Atoi(DefaultSMTPPort)
 		}
 		s.SMTPPort = port
 		s.SMTPUser = a.SMTPUser

@@ -141,11 +141,13 @@ func (c *RootCommand) Command() *cobra.Command {
 		newEnvCommand(c),
 		newDeployCommand(c),
 		newInitCommand(c),
+		newOnboardCommand(c),
 		newUpgradeCommand(c),
 		newBackupCommand(c),
 		newRestoreCommand(c),
 		newSecretsCommand(c),
 		newProvisionCommand(c),
+		newStatusCommand(c),
 		newVersionCommand(c),
 	)
 
@@ -308,16 +310,6 @@ func (c *RootCommand) deployService() (*deploy.Service, error) {
 	svc := deploy.NewService(paths, c.progress(), c.streams())
 	svc.PreferLocal = c.cfg.GetBool("local")
 	return svc, nil
-}
-
-// setupService builds the environment-scaffolding service for the resolved
-// project.
-func (c *RootCommand) setupService() (*deploy.SetupService, error) {
-	paths, err := c.projectPaths()
-	if err != nil {
-		return nil, err
-	}
-	return deploy.NewSetupService(paths, c.progress(), c.streams()), nil
 }
 
 // requireProject renders a fatal error when the project root is unresolved.
