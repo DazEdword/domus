@@ -16,8 +16,17 @@ Verdicts are `done | missing | blocked | unverified`, with `unverified` as the z
 | Surface | Mechanism | Where allowed |
 | --- | --- | --- |
 | **Interview** — many fields, forms | huh via `internal/forms`, driven from `internal/cli` | `domus init`, `domus config set` |
-| **Walk** — a sequence of confirmations | `ui.Renderer.Choose` line prompts, driven by `onboard.Sequence` | `domus onboard` only |
-| **Verbs** — single-shot commands | flags, `--yes`/`--force`, exit codes | everything else |
+| **Walk** — a sequence of confirmations | huh via `internal/forms` too: one `Confirm` per open row, driven by `internal/cli/onboard_sequence.go` | `domus onboard` only |
+| **Verbs** — single-shot commands | flags, `--yes`/`--force`, exit codes, and the line-based risk gates (`ConfirmYesNo`/`ConfirmText`) | everything else |
+
+Interviews and walk questions are one mechanism on purpose: `domus onboard`
+asks through the same `forms.Session`, the same palette, and the same
+accessible line prompts `domus init` uses, so a question can never look or
+behave two ways. An offer defaults to **no**: huh's line prompt answers an
+EOF with the field's default, and a dead terminal must never run a stage.
+The risk gates stay line reads for the same reason — EOF must decline, not
+hang or approve, in scripts and CI, and `--force` has to skip them without
+a terminal.
 
 Rules that keep them from diverging:
 
@@ -91,5 +100,10 @@ only once runners exist, never before.
 2. If the walk should run it, register the action in `stageRunner.runner`
    in `internal/cli/onboard.go` — that single registration is the whole
    capability story; the sequencer never changes.
-3. The flag vocabulary (`--stage`, `--from`) and help derive from
+3. Write its question in `stageAsk` (`internal/cli/onboard_sequence.go`):
+   the sentence the walk asks and one line on what saying yes does. An
+   unlisted stage is still walkable — it falls back to its row label and
+   the completing command — but it reads like a database field until
+   someone writes the prose.
+4. The flag vocabulary (`--stage`, `--from`) and help derive from
    `Order()`; hardcoding the list anywhere else is drift.

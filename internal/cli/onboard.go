@@ -26,12 +26,16 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 			"secrets check→edit→re-audit loop, and deploy up — one confirmation\n" +
 			"each. Nothing here is recorded: progress is derived from files and\n" +
 			"probes on every pass, so interruption, resume, and 'start over'\n" +
-			"are all just walking again. Skips (n), skip-rest (s), and quit (q)\n" +
-			"end with the same honest checklist. --yes accepts the walk's offers\n" +
-			"but never a risk gate: protected environments still confirm\n" +
-			"explicitly, and secrets stay hands-on — the editor opens only when\n" +
-			"a human asked for it. --stage runs exactly one stage; --from starts\n" +
-			"the walk at one; --skip-deploy stops before deploy up. Without an\n" +
+			"are all just walking again. Each stage asks once, in its own\n" +
+			"words: y runs it, n or enter leaves the row open and walks on,\n" +
+			"Ctrl+C stops — and the checklist you are left looking at is the\n" +
+			"honest one. --plain (or DOMUS_PLAIN=1) asks through huh's\n" +
+			"accessibility mode, the same line prompts init uses. --yes\n" +
+			"accepts the walk's offers but never a risk gate: protected\n" +
+			"environments still confirm explicitly, and secrets stay hands-on\n" +
+			"— the editor opens only when a human asked for it. --stage runs\n" +
+			"exactly one stage; --from starts the walk at one; --skip-deploy\n" +
+			"stops before deploy up. Without an\n" +
 			"interactive terminal onboard degrades to the checklist with\n" +
 			"per-row commands — the scripted path is every stage's own verb.",
 		Args: cobra.NoArgs,
@@ -69,8 +73,11 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 				return nil
 			}
 
+			// Ctrl+C is the walk's stop: the session carries the command's
+			// context, so an interrupted offer ends the walk the same way
+			// an interrupted interview does — softly, receipt included.
 			w := newWalk(
-				rendererWalk{render: root.render},
+				formWalk{render: root.render, forms: forms.New(cmd.Context(), root.wizardOptions())},
 				stageRunner{root: root, paths: paths}.actions(skipDeploy),
 				res,
 			)

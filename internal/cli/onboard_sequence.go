@@ -6,16 +6,21 @@ package cli
 // Resolver.Check, so "start over" and "pick up where I left off" are
 // the same act, never a mode.
 //
-// This is CLI choreography, not domain state: it touches the human
-// through the renderer and executes through the same performers (and
-// risk gates) the individual commands use. The onboard package decides
-// WHAT IS TRUE; the walk decides WHEN to ask and WHAT TO RUN NEXT.
+// This is CLI choreography, not domain state: it renders through the
+// renderer, asks through the same huh session the interviews use, and
+// executes through the same performers (and risk gates) the individual
+// commands use. The onboard package decides WHAT IS TRUE; the walk decides
+// WHEN to ask and WHAT TO RUN NEXT.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"charm.land/huh/v2"
+
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/ui"
 )
@@ -42,19 +47,96 @@ type stageAction func(ctx context.Context, envName string) error
 // source of truth.
 type stageActions map[onboard.ID]stageAction
 
-// walkUI is the human interface of the walk. Prompt returns an error
-// (ui.ErrNoInput among others) when there is no interactive input —
-// the walk then ends, softly, exactly as if the user quit.
+// walkUI is the human interface of the walk. Ask returns an error
+// (forms.ErrAborted among others) when there is no answer at all —
+// Ctrl+C, EOF, a broken shell. The walk then ends, softly, exactly as if
+// the user quit.
 type walkUI interface {
 	// Show renders the current checklist.
 	Show(rep onboard.Report)
-	// Prompt asks one question and returns the chosen Key.
-	Prompt(prompt string, choices ...ui.Choice) (string, error)
+	// Ask poses one yes/no offer and reports whether to run it.
+	Ask(q question) (bool, error)
 	// Note writes a single line of walk commentary.
 	Note(text string)
 	// Wait animates while a blocking derivation runs and returns its
 	// stop function; callers defer it. The fake is a no-op.
 	Wait(text string) func()
+}
+
+// question is one offer: a clear question, a plain line about what saying
+// yes does, and the derived verdict that makes the row open. The meaning
+// lives in these fields — never in a bracket of typed keys — so one offer
+// reads the same in a huh form, in huh's accessible line prompt, and in
+// the walk's tests.
+type question struct {
+	Title   string // "Run project generation?"
+	Purpose string // what saying yes does, in human terms
+	Detail  string // the derived verdict that makes this row open
+	Affirm  string // the yes answer's own word, required: "Run", "Open"
+}
+
+// description is the offer's supporting text: what running does, then
+// what the checker actually found.
+func (q question) description() string {
+	lines := make([]string, 0, 2)
+	if q.Purpose != "" {
+		lines = append(lines, q.Purpose)
+	}
+	if q.Detail != "" {
+		lines = append(lines, q.Detail)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// askShape is how one stage gets asked about: a question phrased in the
+// stage's own terms rather than in its row label, and the line that
+// explains what running it does. "%s" is the environment name, filled in
+// for env-scoped rows.
+type askShape struct {
+	title   string
+	purpose string
+	// inside marks a stage that confirms itself deeper in its action, so
+	// the walk does not ALSO offer it: the Secrets row audits the vault
+	// and lists the unset keys before it offers the editor, and --yes
+	// must never mean "type into my editor".
+	inside bool
+}
+
+// stageAsk is the walk's question vocabulary. It keys off the stage table
+// and falls back to the stage's own label for anything unlisted, so a new
+// row is always askable even before it has prose written for it.
+var stageAsk = map[onboard.ID]askShape{
+	onboard.Project: {
+		title:   "Run the project wizard?",
+		purpose: "Writes the project file every stage under it reads.",
+	},
+	onboard.Generation: {
+		title:   "Run project generation?",
+		purpose: "Rebuilds the deploy/ tree from project.yaml.",
+	},
+	onboard.Keys: {
+		title:   "Set up the vault for %s?",
+		purpose: "Creates %s's age key, registers it in .sops.yaml, and seeds its secrets file.",
+	},
+	onboard.Secrets: {
+		title:   "Fill in %s's secrets?",
+		purpose: "Names the required keys that are unset, then opens the editor; SOPS re-encrypts on save.",
+		inside:  true,
+	},
+	onboard.Deployment: {
+		title:   "Bring up the %s stack?",
+		purpose: "Pulls the images and starts the services.",
+	},
+	onboard.Bootstrap: {
+		title:   "Run %s's first-startup steps?",
+		purpose: "Initializes the app — the steps 'domus deploy bootstrap' lists.",
+	},
+}
+
+// asksInside reports a stage whose action carries its own confirmation.
+func (w *walk) asksInside(id onboard.ID) bool {
+	shape, ok := stageAsk[id]
+	return ok && shape.inside
 }
 
 // walkOptions is the walk's selection: which stage(s) are in play and
@@ -80,13 +162,21 @@ type walk struct {
 	// last is the most recent derivation, fresh until a stage runs.
 	// A derivation means the whole checklist's probes: a decrypt and a
 	// compose listing per environment, SSH dials included — expensive
-	// enough that quitting with "q" must not re-pay it for a map that
+	// enough that stopping with Ctrl+C must not re-pay it for a map that
 	// has not changed. stale is set by execute and starts true, so the
 	// walk opens on fresh truth and re-dials after everything it does;
 	// between confirmations the last honest answer IS the honest
 	// answer, and the next command's Check catches the outside world.
 	last  onboard.Report
 	stale bool
+
+	// derived counts the reports this walk has computed; displayed the one
+	// it last painted. The closing checklist exists to prove what the walk
+	// did, so it renders whenever the screen is behind — and "behind"
+	// includes a fresh derivation nobody looked at yet: the loop checks
+	// before every offer, and that report is not the map on screen.
+	derived   int
+	displayed int
 }
 
 func newWalk(u walkUI, actions stageActions, resolver *onboard.Resolver) *walk {
@@ -105,18 +195,34 @@ func (w *walk) check(ctx context.Context) onboard.Report {
 	defer stop()
 	w.last = w.resolver.Check(ctx)
 	w.stale = false
+	w.derived++
 	return w.last
 }
 
 // run walks the checklist. It returns nil for every human outcome
 // (finished, skipped, declined, out of input, interrupted-by-answer);
-// errors surface only for real faults. The final checklist renders on
-// every exit path — that is the walk's receipt.
+// errors surface only for real faults. A closing checklist receipts the
+// walk — unless the map already on screen is still the truth, in which
+// case printing it twice says nothing new.
 func (w *walk) run(ctx context.Context, opts walkOptions) error {
 	w.opts = opts
 	err := w.loop(ctx)
-	w.ui.Show(w.check(ctx))
+	if !w.current() {
+		w.show(w.check(ctx))
+	}
 	return err
+}
+
+// current reports whether the checklist on screen is still the freshest
+// answer the walk has: nothing pending a re-derivation, and no derivation
+// computed but never painted.
+func (w *walk) current() bool { return !w.stale && w.derived == w.displayed }
+
+// show paints the checklist and records that this derivation is now on
+// the screen.
+func (w *walk) show(rep onboard.Report) {
+	w.displayed = w.derived
+	w.ui.Show(rep)
 }
 
 func rowKey(res onboard.Result) string { return string(res.Stage) + "/" + res.Env }
@@ -163,7 +269,7 @@ func (w *walk) visible(res onboard.Result) bool {
 func (w *walk) loop(ctx context.Context) error {
 	if w.opts.Only == "" {
 		// Open by showing where we are; the checklist is the walk's map.
-		w.ui.Show(w.check(ctx))
+		w.show(w.check(ctx))
 	}
 	if w.opts.Only != "" {
 		return w.runOnly(ctx)
@@ -176,21 +282,24 @@ func (w *walk) loop(ctx context.Context) error {
 			return nil
 		}
 
-		decision, err := w.offer(next)
-		if err != nil {
-			// No input (EOF), Ctrl+C, or a broken shell all end the walk
-			// the same way a quit answer would — softly, receipt included.
-			return nil
-		}
-		switch decision {
-		case "n":
-			w.tried[rowKey(next)] = true
-			continue
-		case "s":
-			w.note("Rest of the walk skipped — the checklist shows what is left.")
-			return nil
-		case "q":
-			return nil
+		// One confirmation per stage — and for Secrets that confirmation
+		// lives inside the stage, after the audit has named the keys, so
+		// the walk never asks the same question twice.
+		if !w.asksInside(next.Stage) {
+			run, err := w.offer(next)
+			if err != nil {
+				// Ctrl+C, EOF, or a broken shell all end the walk the
+				// same way: softly. Nothing is recorded, so stopping
+				// here IS resuming later.
+				return nil
+			}
+			if !run {
+				// "No" leaves this row open and walks on: the later rows
+				// are the human's to decline one at a time, and the
+				// closing checklist says what remains.
+				w.tried[rowKey(next)] = true
+				continue
+			}
 		}
 
 		if err := w.execute(ctx, next); err != nil && !errors.Is(err, ErrDeclined) {
@@ -263,24 +372,36 @@ func (w *walk) firstOpen(rep onboard.Report) (onboard.Result, bool) {
 	return onboard.Result{}, false
 }
 
-// stageChoices: y runs the stage, n skips this row, s stops the walk
-// (the receipt still lists what remains), q ends now.
-var stageChoices = []ui.Choice{
-	{Key: "y", Default: true},
-	{Key: "n"},
-	{Key: "s"},
-	{Key: "q"},
+func (w *walk) offer(res onboard.Result) (bool, error) {
+	if w.opts.Yes {
+		return true, nil
+	}
+	return w.ui.Ask(w.questionFor(res))
 }
 
-func (w *walk) offer(res onboard.Result) (string, error) {
-	if w.opts.Yes {
-		return "y", nil
+// questionFor phrases one offer. The stage's own words come from
+// stageAsk; an unlisted stage falls back to its row label, which is
+// robotic but never wrong — and it is the checklist, not this map, that
+// decides what the walk is allowed to ask about.
+func (w *walk) questionFor(res onboard.Result) question {
+	shape, ok := stageAsk[res.Stage]
+	if !ok {
+		title := "Run " + string(res.Stage) + "?"
+		if res.Env != "" {
+			title = "Run " + string(res.Stage) + " for " + res.Env + "?"
+		}
+		shape = askShape{title: title, purpose: "Runs " + res.Hint + "."}
 	}
-	where := string(res.Stage)
 	if res.Env != "" {
-		where += " for " + res.Env
+		shape.title = strings.ReplaceAll(shape.title, "%s", res.Env)
+		shape.purpose = strings.ReplaceAll(shape.purpose, "%s", res.Env)
 	}
-	return w.ui.Prompt(where+" — "+res.Detail+". Run now?", stageChoices...)
+	return question{
+		Title:   shape.title,
+		Purpose: shape.purpose,
+		Detail:  res.Detail,
+		Affirm:  "Run",
+	}
 }
 
 // execute runs the stage's registered completing action, reporting
@@ -292,11 +413,6 @@ func (w *walk) execute(ctx context.Context, res onboard.Result) error {
 	if !ok {
 		return ErrDeclined
 	}
-	// Anything a stage does — or tried and failed to do — may have
-	// moved the derived state, including the deployment probes: the
-	// next check re-dials, which is exactly the point. Between
-	// confirmations nothing has, and check() says so.
-	w.stale = true
 	var err error
 	switch res.Stage {
 	case onboard.Secrets:
@@ -311,11 +427,16 @@ func (w *walk) execute(ctx context.Context, res onboard.Result) error {
 			w.resolver.Invalidate()
 		}
 	}
-	if errors.Is(err, ErrDeclined) {
-		return ErrDeclined
-	}
-	if err != nil {
-		w.note(fmt.Sprintf("Stage %s%s did not complete: %v", res.Stage, envSuffix(res.Env), err))
+	// Anything a stage does — or tries and fails to do — may have moved
+	// the derived state, deployment probes included: the next check
+	// re-dials, which is exactly what makes the closing checklist a
+	// verification rather than a repeat. A human "no" ran nothing, so the
+	// map already on screen stays the truth.
+	if !errors.Is(err, ErrDeclined) {
+		w.stale = true
+		if err != nil {
+			w.note(fmt.Sprintf("Stage %s%s did not complete: %v", res.Stage, envSuffix(res.Env), err))
+		}
 	}
 	return err
 }
@@ -366,13 +487,13 @@ func (w *walk) secretsLoop(ctx context.Context, envName string, edit stageAction
 			return ErrDeclined
 		}
 
-		key, err := w.ui.Prompt("Open the editor for "+envName+"?",
-			ui.Choice{Key: "e", Default: true},
-			ui.Choice{Key: "s"})
-		if err != nil {
-			return ErrDeclined
-		}
-		if key != "e" {
+		open, err := w.ui.Ask(question{
+			Title:   "Open the editor for " + envName + "?",
+			Purpose: "SOPS re-encrypts the vault when you save.",
+			Detail:  fmt.Sprintf("%d required key(s) still unset", len(rep.Open)),
+			Affirm:  "Open",
+		})
+		if err != nil || !open {
 			return ErrDeclined
 		}
 		if err := edit(ctx, envName); err != nil {
@@ -390,33 +511,52 @@ func (w *walk) secretsLoop(ctx context.Context, envName string, edit stageAction
 
 func (w *walk) note(text string) { w.ui.Note(text) }
 
-// rendererWalk is the production walkUI: the checklist renders through
-// renderChecklist, exactly as `status` and the command tails do; the
-// rest is the renderer's own vocabulary.
-type rendererWalk struct {
+// formWalk is the production walkUI. Output — the checklist, the notes,
+// the spinner — is the renderer's; questions are huh, run through the same
+// forms.Session the interviews use, so the walk's offer and init's
+// "Write project.yaml?" gate are one mechanism with two sentences on it.
+type formWalk struct {
 	render ui.Renderer
+	forms  *forms.Session
 }
 
-func (s rendererWalk) Show(rep onboard.Report) {
+func (s formWalk) Show(rep onboard.Report) {
 	s.render.Blank()
 	renderChecklist(s.render, rep)
 }
 
-func (s rendererWalk) Note(text string) {
+func (s formWalk) Note(text string) {
 	s.render.Note(text)
 }
 
-func (s rendererWalk) Prompt(prompt string, choices ...ui.Choice) (string, error) {
-	c, err := s.render.Choose(prompt, choices...)
-	if err != nil {
-		return "", err
+func (s formWalk) Ask(q question) (bool, error) {
+	desc := q.description()
+	// huh's accessible line prompt renders titles only, so the offer's
+	// supporting lines arrive as ordinary output there; a styled form
+	// shows them inside the field.
+	if s.forms.Accessible() && desc != "" {
+		s.render.Note(desc)
 	}
-	return c.Key, nil
+	// No is the default, and it is not a style choice: huh's line prompt
+	// answers an EOF with the field's default, so a yes-default would let
+	// a dead terminal RUN a stage. Absence of input never approves — the
+	// same law readConfirm holds the risk gates to. Running is one
+	// deliberate keystroke: y, or the arrow onto Yes and enter.
+	run := false
+	if err := s.forms.Group("", huh.NewConfirm().
+		Title(q.Title).
+		Description(desc).
+		Affirmative(q.Affirm).
+		Negative("Skip").
+		Value(&run)); err != nil {
+		return false, err
+	}
+	return run, nil
 }
 
 // Wait is the dot spinner on the renderer's own stream — plain output
 // never animates, matching what the plain renderer already promises.
-func (s rendererWalk) Wait(text string) func() {
+func (s formWalk) Wait(text string) func() {
 	if s.render.Plain() {
 		return func() {}
 	}

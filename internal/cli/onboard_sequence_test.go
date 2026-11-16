@@ -1,17 +1,20 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
@@ -23,7 +26,8 @@ import (
 // --- walkUI fake ---
 
 type fakeWalkUI struct {
-	answers []string // consumed one per Prompt; exhaustion ends the walk
+	answers []bool // consumed one per Ask; exhaustion ends the walk
+	aborted error  // when set, every Ask returns it: the offer interrupted
 	prompts []string
 	notes   []string
 	shows   int
@@ -37,10 +41,13 @@ func (u *fakeWalkUI) Note(text string) { u.notes = append(u.notes, text) }
 
 func (u *fakeWalkUI) Wait(string) func() { u.waits++; return func() {} }
 
-func (u *fakeWalkUI) Prompt(prompt string, _ ...ui.Choice) (string, error) {
-	u.prompts = append(u.prompts, prompt)
+func (u *fakeWalkUI) Ask(q question) (bool, error) {
+	u.prompts = append(u.prompts, q.Title)
+	if u.aborted != nil {
+		return false, u.aborted
+	}
 	if len(u.answers) == 0 {
-		return "", errors.New("input died")
+		return false, errors.New("input died")
 	}
 	a := u.answers[0]
 	u.answers = u.answers[1:]
@@ -241,7 +248,7 @@ func TestWalkFullHappyWalk(t *testing.T) {
 	f := newWalkFixture(t)
 	f.advanceAll(t)
 	f.vault.cfg = fullVault()
-	f.ui.answers = []string{"y", "y", "y", "y"}
+	f.ui.answers = []bool{true, true, true, true}
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
@@ -265,7 +272,7 @@ func TestWalkSkipOneThenStop(t *testing.T) {
 	f.write(t)
 	f.generate(t)
 
-	f.ui.answers = []string{"n"}
+	f.ui.answers = []bool{false}
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Empty(t, f.runner.calls, "the skipped stage never ran")
@@ -275,14 +282,16 @@ func TestWalkSkipOneThenStop(t *testing.T) {
 	assert.Equal(t, onboard.Blocked, st)
 }
 
-func TestWalkSkipAllLeavesHonestChecklist(t *testing.T) {
+// There is no "skip the rest" answer any more: saying no leaves that row
+// open and walks on, so declining everything means one no per open row.
+func TestWalkDeclineEveryRowLeavesHonestChecklist(t *testing.T) {
 	f := newWalkFixture(t)
-	f.ui.answers = []string{"s"}
+	f.ui.answers = []bool{false} // project is the only offer; all later rows are blocked
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
-	assert.Empty(t, f.runner.calls)
-	require.NotEmpty(t, f.ui.notes)
+	assert.Empty(t, f.runner.calls, "nothing ran")
+	assert.Len(t, f.ui.prompts, 1, "one row, asked once")
 	st, ok := rowStatus(f.ui.last, onboard.Generation, "")
 	require.True(t, ok)
 	assert.Equal(t, onboard.Blocked, st, "the receipt still reports what remains")
@@ -321,13 +330,14 @@ func TestWalkSecretsLoopReaudits(t *testing.T) {
 			f.vault.cfg = fullVault() // the human filled the vault
 		}
 	}
-	f.ui.answers = []string{"y", "e", "y"} // secrets offer → editor → deploy
+	f.ui.answers = []bool{true, true} // editor offer → deploy
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	require.NotEmpty(t, f.ui.notes)
 	assert.Contains(t, f.ui.notes[0], "POSTGRES_PASSWORD", "guidance BEFORE the editor offer")
 	assert.Equal(t, []string{"edit", "deploy"}, f.runner.calls)
+	assert.Len(t, f.ui.prompts, 2, "one confirmation each: the secrets row confirms inside its own stage")
 	requireRowDone(t, f.ui.last, onboard.Secrets, "dev")
 }
 
@@ -341,7 +351,7 @@ func TestWalkSecretsSkipLeavesOpenGuidance(t *testing.T) {
 	// mailpit + no-desec + no-b2: nothing is open for dev even though
 	// one table key is empty — requiredness, not presence, decides.
 	// The probe answers EMPTY, so deployment is the walk's only offer.
-	f.ui.answers = []string{"y"}
+	f.ui.answers = []bool{true}
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
@@ -354,7 +364,7 @@ func TestWalkStageStillOpenAfterRunIsNotReoffered(t *testing.T) {
 	// the tried-once rule the walk would offer the same row forever.
 	f := newWalkFixture(t)
 	f.write(t)
-	f.ui.answers = []string{"y", "y"}
+	f.ui.answers = []bool{true, true}
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
@@ -397,7 +407,7 @@ func TestWalkStageAlreadyDoneNotesInsteadOfRunning(t *testing.T) {
 
 func TestWalkWizardDeclineEndsQuietly(t *testing.T) {
 	f := newWalkFixture(t) // no project.yaml anywhere
-	f.ui.answers = []string{"y"}
+	f.ui.answers = []bool{true}
 	f.runner.errs = map[string]error{"wizard": ErrDeclined}
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
@@ -416,13 +426,14 @@ func TestWalkFromGateStartsWhereTold(t *testing.T) {
 	f.vault.cfg = fullVault()
 	// The probe answers empty: deployment is Missing, so From has
 	// something to walk — and earlier stages are honored, not re-run.
-	f.ui.answers = []string{"y"}
+	f.ui.answers = []bool{true}
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{From: onboard.Deployment}))
 
 	assert.Equal(t, []string{"deploy"}, f.runner.calls)
 	assert.Len(t, f.ui.prompts, 1)
-	assert.Contains(t, f.ui.prompts[0], "deployment for dev")
+	assert.Equal(t, "Bring up the dev stack?", f.ui.prompts[0],
+		"--from walks on to the stage's own question, not the row label")
 }
 
 func TestWalkEnvFilterTouchesOneEnvironment(t *testing.T) {
@@ -442,7 +453,7 @@ environments:
 		}
 	}
 	f.vault.cfg = fullVault()
-	f.ui.answers = []string{"y", "y"} // keys dev, then deployment dev — dev only, never prod
+	f.ui.answers = []bool{true, true} // keys dev, then deployment dev — dev only, never prod
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{Envs: []string{"dev"}}))
 
@@ -460,27 +471,27 @@ func TestWalkInputDeathEndsWalkWithoutError(t *testing.T) {
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Empty(t, f.runner.calls)
-	assert.Equal(t, 2, f.ui.shows, "map + receipt even when input dies mid-walk")
+	assert.Equal(t, 1, f.ui.shows, "the map is still on screen and still true: no receipt is repeated")
 }
 
-// The "q takes ages" fix: quitting (or running out of input) must not
-// re-pay a full derivation of a map nothing has changed since. The
-// receipt reuses the last honest answer; only a run stage — even a
-// failed one — marks the report stale.
-func TestWalkQuitDoesNotRedial(t *testing.T) {
+// The "stopping takes ages" fix: an interrupted walk (Ctrl+C at the
+// offer) must not re-pay a full derivation of a map nothing has changed
+// since. The receipt reuses the last honest answer; only a run stage —
+// even a failed one — marks the report stale.
+func TestWalkStopDoesNotRedial(t *testing.T) {
 	f := newWalkFixture(t)
 	f.write(t)
 	f.generate(t)
 	f.keys(t, "dev")
 	f.vault.cfg = fullVault()
-	f.ui.answers = []string{"q"} // deployment is the only open row
+	f.ui.aborted = forms.ErrAborted // deployment is the only open row
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
-	assert.Empty(t, f.runner.calls, "q runs nothing")
+	assert.Empty(t, f.runner.calls, "stopping runs nothing")
 	assert.Equal(t, 1, f.ps.calls, "one derivation: the opening map; the receipt reuses it")
 	assert.Equal(t, 1, f.ui.waits, "…and the spinner waited exactly once")
-	assert.Equal(t, 2, f.ui.shows, "map + receipt still both render")
+	assert.Equal(t, 1, f.ui.shows, "one map: it is still the truth, so the walk does not print it twice")
 	st, ok := rowStatus(f.ui.last, onboard.Deployment, "dev")
 	require.True(t, ok)
 	assert.Equal(t, onboard.Missing, st, "the receipt is the map it reuses — still true")
@@ -493,11 +504,161 @@ func TestWalkRunStageReDerives(t *testing.T) {
 	f.keys(t, "dev")
 	f.vault.cfg = fullVault()
 	f.advanceAll(t) // the deploy runner lands a running container
-	f.ui.answers = []string{"y"}
+	f.ui.answers = []bool{true}
 
 	require.NoError(t, f.walk.run(context.Background(), walkOptions{}))
 
 	assert.Equal(t, []string{"deploy"}, f.runner.calls)
 	assert.Greater(t, f.ps.calls, 1, "after a stage ran, the walk re-dials — the receipt verifies, it does not reuse the pre-run world")
 	requireRowDone(t, f.ui.last, onboard.Deployment, "dev")
+}
+
+// --- the production walkUI: huh asks, the renderer prints ---
+
+// offer is the shape the generation row produces: a question in the
+// stage's own words, what running it does, and what the checker found.
+func stageOffer() question {
+	return question{
+		Title:   "Run project generation?",
+		Purpose: "Rebuilds the deploy/ tree from project.yaml.",
+		Detail:  "56 generated file(s) drift from project.yaml/payload",
+		Affirm:  "Run",
+	}
+}
+
+// The offer is a huh Confirm: y runs, n skips, and enter — like an EOF,
+// like the risk gates — declines. Running takes a deliberate keystroke.
+func TestFormWalkAskAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"no skips", "n\n", false},
+		{"yes runs", "y\n", true},
+		{"enter never runs", "\n", false},
+		{"eof never runs", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := formWalk{
+				render: ui.NewPlain(&out, strings.NewReader(tc.in)),
+				forms: forms.New(context.Background(), forms.Options{
+					Accessible: true,
+					Input:      strings.NewReader(tc.in),
+					Output:     &out,
+				}),
+			}
+
+			got, err := w.Ask(stageOffer())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			assert.Contains(t, out.String(), "Run project generation?",
+				"the question carries its own meaning, not a bracket of keys")
+		})
+	}
+}
+
+// huh's accessible line prompt renders titles only, so the offer's why
+// and its command go out as ordinary output — a plain run loses nothing
+// a styled run shows.
+func TestFormWalkAskAccessibleKeepsTheDetail(t *testing.T) {
+	var out bytes.Buffer
+	w := formWalk{
+		render: ui.NewPlain(&out, strings.NewReader("y\n")),
+		forms: forms.New(context.Background(), forms.Options{
+			Accessible: true,
+			Input:      strings.NewReader("y\n"),
+			Output:     &out,
+		}),
+	}
+
+	run, err := w.Ask(stageOffer())
+	require.NoError(t, err)
+	require.True(t, run)
+	got := out.String()
+	assert.Contains(t, got, "Rebuilds the deploy/ tree from project.yaml.",
+		"what saying yes does, in human terms")
+	assert.Contains(t, got, "56 generated file(s) drift from project.yaml/payload",
+		"and what the checker actually found")
+}
+
+// Ctrl+C at an offer is the walk's stop: the same sentinel the
+// interviews abort on, and never an error the command reports.
+func TestFormWalkAskInterruptedAborts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var out bytes.Buffer
+	w := formWalk{
+		render: ui.NewPlain(&out, strings.NewReader("")),
+		forms:  forms.New(ctx, forms.Options{Accessible: true, Input: strings.NewReader(""), Output: &out}),
+	}
+
+	run, err := w.Ask(stageOffer())
+	assert.False(t, run, "an interrupted offer is never a yes")
+	assert.ErrorIs(t, err, forms.ErrAborted)
+}
+
+// --- the walk's questions ---
+
+// The env-scoped stages, named here because the stage table keeps its
+// scope private: a new row is covered by the fallback below, not by this.
+var envStages = []onboard.ID{onboard.Keys, onboard.Secrets, onboard.Deployment, onboard.Bootstrap}
+
+// Every stage the walk can run gets a question a human wrote, in that
+// stage's own terms — not its checklist label with "Run" glued on the
+// front. A stage added later still gets asked (the fallback), it just
+// reads like a row label until someone writes it properly.
+func TestStageAskQuestionsAreProse(t *testing.T) {
+	for id, shape := range stageAsk {
+		assert.True(t, strings.HasSuffix(shape.title, "?"), "%s: %q is not a question", id, shape.title)
+		assert.NotEmpty(t, shape.purpose, "%s: a question without a description says nothing", id)
+	}
+	for _, id := range envStages {
+		shape, ok := stageAsk[id]
+		require.True(t, ok, "%s has no question written for it", id)
+		assert.Contains(t, shape.title, "%s", "%s: an env-scoped question must name the environment", id)
+	}
+
+	titles := map[string]bool{}
+	for _, shape := range stageAsk {
+		titles[shape.title] = true
+	}
+	assert.Len(t, titles, len(stageAsk), "no two stages ask the same question")
+}
+
+func TestWalkQuestionNamesTheEnvironment(t *testing.T) {
+	w := newWalk(&fakeWalkUI{}, stageActions{}, nil)
+
+	q := w.questionFor(onboard.Result{
+		Stage:  onboard.Deployment,
+		Env:    "dev",
+		Detail: "stack is not running",
+		Hint:   "domus deploy up -e dev",
+	})
+
+	assert.Equal(t, "Bring up the dev stack?", q.Title)
+	assert.Equal(t, "Pulls the images and starts the services.", q.Purpose)
+	assert.Equal(t, "stack is not running", q.Detail, "the derived verdict is shown, not paraphrased")
+	assert.Equal(t, "Run", q.Affirm)
+	assert.NotContains(t, q.Purpose, "%!", "no stray format verb survives the substitution")
+}
+
+// An unlisted stage is still askable: the fallback asks in row-label
+// terms and describes itself with the completing command, which is at
+// least true. This is what keeps a new stage row from being unwalkable
+// because someone forgot to write its prose.
+func TestWalkQuestionFallsBackForAnUnlistedStage(t *testing.T) {
+	w := newWalk(&fakeWalkUI{}, stageActions{}, nil)
+
+	q := w.questionFor(onboard.Result{
+		Stage:  onboard.ID("future"),
+		Env:    "dev",
+		Detail: "not checked by this build",
+		Hint:   "domus future -e dev",
+	})
+
+	assert.Equal(t, "Run future for dev?", q.Title)
+	assert.Equal(t, "Runs domus future -e dev.", q.Purpose)
 }
