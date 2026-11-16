@@ -1,12 +1,12 @@
 package env
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -31,25 +31,23 @@ func NewKeyGenerator() KeyGenerator {
 	return &RealKeyGenerator{}
 }
 
-// GenerateAgeKey generates an age keypair using age-keygen
+// GenerateAgeKey generates an age keypair with age-keygen, reading the
+// identity from its stdout: the private key never touches a temp file, so
+// there is no window in which a shared /tmp — or a PID-derived name an
+// attacker can guess and pre-create — holds it. Without -o, age-keygen
+// writes the "# public key:" header and the secret to stdout and only the
+// human echo to stderr.
 func (r *RealKeyGenerator) GenerateAgeKey() (string, string, error) {
-	tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("age-key-%d", os.Getpid()))
-	defer func() { _ = os.Remove(tmpFile) }()
-
-	cmd := exec.Command("age-keygen", "-o", tmpFile)
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("age-keygen")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", "", fmt.Errorf("age-keygen failed: %w", err)
+		return "", "", fmt.Errorf("age-keygen failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
-	data, err := os.ReadFile(tmpFile)
-	if err != nil {
-		return "", "", err
-	}
-
-	content := string(data)
 	var pubKey, privKey string
-
-	for _, line := range strings.Split(content, "\n") {
+	for _, line := range strings.Split(stdout.String(), "\n") {
 		if strings.HasPrefix(line, "# public key: ") {
 			pubKey = strings.TrimPrefix(line, "# public key: ")
 		} else if strings.HasPrefix(line, "AGE-SECRET-KEY-") {
@@ -64,22 +62,18 @@ func (r *RealKeyGenerator) GenerateAgeKey() (string, string, error) {
 	return pubKey, privKey, nil
 }
 
-// GenerateRSAKey generates a 2048-bit RSA private key using openssl
+// GenerateRSAKey generates a 2048-bit RSA private key with openssl,
+// capturing the PEM from stdout for the same reason as GenerateAgeKey —
+// openssl's stderr is progress dots, never key material.
 func (r *RealKeyGenerator) GenerateRSAKey() (string, error) {
-	tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("rsa-key-%d.pem", os.Getpid()))
-	defer func() { _ = os.Remove(tmpFile) }()
-
-	cmd := exec.Command("openssl", "genrsa", "-out", tmpFile, "2048")
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("openssl", "genrsa", "2048")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("openssl genrsa failed: %w", err)
+		return "", fmt.Errorf("openssl genrsa failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-
-	data, err := os.ReadFile(tmpFile)
-	if err != nil {
-		return "", err
-	}
-
-	return string(data), nil
+	return stdout.String(), nil
 }
 
 // RealSecretGenerator implements SecretGenerator using crypto/rand

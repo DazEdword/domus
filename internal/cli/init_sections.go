@@ -11,11 +11,21 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
+// requireAnswered is the shared post-group check for a required field: a
+// dead terminal (EOF, Ctrl+C) closes a huh group leaving the stored value
+// untouched, so every RequiredInput screen verifies an answer actually
+// arrived rather than proceeding on a blank it never got.
+func requireAnswered(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("input closed while answering %q", field)
+	}
+	return nil
+}
+
 // collectAnswers walks the wizard sections in order. Each section is a
 // small form boundary, so defaults and validation stay testable on the
 // project.Answers model and the user can cancel between any two sections.
-func (w *projectInterview) collectAnswers(a *project.Answers, existing *config.Project) error {
-	// "Your project" opens the wizard: the slug names the /opt/<slug>
+func (w *projectInterview) collectAnswers(a *project.Answers, existing *config.Project) error { // "Your project" opens the wizard: the slug names the /opt/<slug>
 	// deploy folder, the compose project, and every volume, so every
 	// later answer can show a default derived from it.
 	if err := w.yourProject(a); err != nil {
@@ -43,7 +53,7 @@ func (w *projectInterview) collectAnswers(a *project.Answers, existing *config.P
 }
 
 func (w *projectInterview) start(a *project.Answers, existing *config.Project) error {
-	hosting := a.Hosting
+	hosting := string(a.Hosting)
 	hostOptions := make([]huh.Option[string], 0, len(project.HostingOptions))
 	for _, option := range project.HostingOptions {
 		hostOptions = append(hostOptions, huh.NewOption(option.Label, string(option.Hosting)).Selected(option.Hosting == a.Hosting))
@@ -53,7 +63,7 @@ func (w *projectInterview) start(a *project.Answers, existing *config.Project) e
 	// along as a note under the hosting choice instead of a screen of its
 	// own — the note is informational, the select is the only interaction.
 	if err := w.Group("project.Hosting and existing configuration",
-		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value((*string)(&hosting)),
+		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value(&hosting),
 		huh.NewNote().Title("dev will be configured automatically with local TLS, Mailpit, and test users."),
 	); err != nil {
 		return err
@@ -81,8 +91,8 @@ func (w *projectInterview) yourProject(a *project.Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.ProjectName) == "" {
-		return fmt.Errorf("input closed while answering %q", "Project name")
+	if err := requireAnswered("Project name", a.ProjectName); err != nil {
+		return err
 	}
 	a.GenerateSlug(prevName)
 	a.GenerateRealm(prevName)
@@ -103,8 +113,8 @@ func (w *projectInterview) identity(a *project.Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.Domain) == "" {
-		return fmt.Errorf("input closed while answering %q", "Primary domain")
+	if err := requireAnswered("Primary domain", a.Domain); err != nil {
+		return err
 	}
 	a.Normalize()
 	return nil
@@ -146,8 +156,8 @@ func (w *projectInterview) mail(a *project.Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.SMTPHost) == "" {
-		return fmt.Errorf("input closed while answering %q", "SMTP host")
+	if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
+		return err
 	}
 	return nil
 }
@@ -180,8 +190,8 @@ func (w *projectInterview) family(a *project.Answers) error {
 		); err != nil {
 			return err
 		}
-		if strings.TrimSpace(user.ID) == "" {
-			return fmt.Errorf("input closed while answering %q", "Login id")
+		if err := requireAnswered("Login id", user.ID); err != nil {
+			return err
 		}
 	}
 	if a.NeedsAdminGrant() {
@@ -218,8 +228,8 @@ func (w *projectInterview) remote(a *project.Answers) error {
 	); err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.RemoteHost) == "" {
-		return fmt.Errorf("input closed while answering %q", "Server address (IP or hostname for SSH)")
+	if err := requireAnswered("Server address (IP or hostname for SSH)", a.RemoteHost); err != nil {
+		return err
 	}
 	return nil
 }

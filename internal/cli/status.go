@@ -40,11 +40,15 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 			}
 
 			res := root.stageResolver(paths, fast)
-			rep := res.Check(cmd.Context())
-
+			// Validate selection BEFORE any probe: a typo'd -e is a hard
+			// error in every surface, and onboard.go's contract holds here
+			// too — LoadProject reads project.yaml only, the probes belong
+			// to the report the typo will never reach.
+			_, _ = res.LoadProject()
 			if err := root.validateEnvSelection(res); err != nil {
 				return err
 			}
+			rep := res.Check(cmd.Context())
 			if root.envExplicit() {
 				rep = rep.ForEnv(root.envName())
 			}

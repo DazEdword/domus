@@ -85,7 +85,7 @@ func (m *Manager) loadProject(ctx context.Context, envName string, envVars map[s
 	files := m.BuildComposeFilesWith(envName, extraFiles...)
 	envFile := m.Paths.EnvFile(envName)
 
-	project, err := m.service.LoadProject(ctx, api.ProjectLoadOptions{
+	proj, err := m.service.LoadProject(ctx, api.ProjectLoadOptions{
 		ConfigPaths:       files,
 		EnvFiles:          []string{envFile},
 		ProjectOptionsFns: []cli.ProjectOptionsFn{cli.WithEnv(toEnvSlice(envVars))},
@@ -94,30 +94,30 @@ func (m *Manager) loadProject(ctx context.Context, envName string, envVars map[s
 		return nil, fmt.Errorf("failed to load compose project: %w", err)
 	}
 
-	return project, nil
+	return proj, nil
 }
 
 func (m *Manager) Up(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Up(ctx, project, api.UpOptions{
+	return m.service.Up(ctx, proj, api.UpOptions{
 		Create: api.CreateOptions{
-			Services: project.ServiceNames(),
+			Services: proj.ServiceNames(),
 			Inherit:  true,
 		},
 	})
 }
 
 func (m *Manager) UpServices(ctx context.Context, envName string, envVars map[string]string, services []string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Up(ctx, project, api.UpOptions{
+	return m.service.Up(ctx, proj, api.UpOptions{
 		Create: api.CreateOptions{
 			Services:      services,
 			Inherit:       true,
@@ -127,29 +127,29 @@ func (m *Manager) UpServices(ctx context.Context, envName string, envVars map[st
 }
 
 func (m *Manager) Restart(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Restart(ctx, project.Name, api.RestartOptions{
-		Services: project.ServiceNames(),
+	return m.service.Restart(ctx, proj.Name, api.RestartOptions{
+		Services: proj.ServiceNames(),
 	})
 }
 
 func (m *Manager) Down(ctx context.Context, envName string, envVars map[string]string, withVolumes bool, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Down(ctx, project.Name, api.DownOptions{
+	return m.service.Down(ctx, proj.Name, api.DownOptions{
 		Volumes: withVolumes,
 	})
 }
 
 func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd []string, envVars map[string]string, extraFiles ...string) (string, error) {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return "", err
 	}
@@ -164,7 +164,7 @@ func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd 
 		return "", fmt.Errorf("failed to create compose service: %w", err)
 	}
 
-	_, err = svc.Exec(ctx, project.Name, api.RunOptions{
+	_, err = svc.Exec(ctx, proj.Name, api.RunOptions{
 		Service:     service,
 		Command:     cmd,
 		Tty:         false,
@@ -178,12 +178,12 @@ func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd 
 }
 
 func (m *Manager) Pull(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Pull(ctx, project, api.PullOptions{})
+	return m.service.Pull(ctx, proj, api.PullOptions{})
 }
 
 type ContainerSummary struct {
@@ -194,7 +194,7 @@ type ContainerSummary struct {
 }
 
 func (m *Manager) Ps(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) ([]ContainerSummary, error) {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func (m *Manager) Ps(ctx context.Context, envName string, envVars map[string]str
 	// a crash-looping service that is currently *not running* would be
 	// invisible otherwise, and every health consumer would call the
 	// remaining list green.
-	containers, err := m.service.Ps(ctx, project.Name, api.PsOptions{
+	containers, err := m.service.Ps(ctx, proj.Name, api.PsOptions{
 		All: true,
 	})
 	if err != nil {
@@ -232,14 +232,14 @@ func formatPorts(publishers api.PortPublishers) string {
 
 func (m *Manager) OtelUp(ctx context.Context, envName string, envVars map[string]string) error {
 	files := []string{m.Paths.ComposeOtel()}
-	project, err := m.loadProject(ctx, envName, envVars, files...)
+	proj, err := m.loadProject(ctx, envName, envVars, files...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Up(ctx, project, api.UpOptions{
+	return m.service.Up(ctx, proj, api.UpOptions{
 		Create: api.CreateOptions{
-			Services:      project.ServiceNames(),
+			Services:      proj.ServiceNames(),
 			Inherit:       true,
 			RemoveOrphans: true,
 		},
@@ -339,7 +339,7 @@ func Health(containers []ContainerSummary) HealthReport {
 	ok := map[string]bool{}
 	failed := map[string]bool{}
 	for _, c := range containers {
-		if !seen(services, c.Service) {
+		if !slices.Contains(services, c.Service) {
 			services = append(services, c.Service)
 		}
 		if runningService(serviceStatus{Service: c.Service, Status: c.Status}) {
@@ -374,22 +374,13 @@ func Health(containers []ContainerSummary) HealthReport {
 	return rep
 }
 
-func seen(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
 func (m *Manager) IsRunning(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) (bool, error) {
-	project, err := m.loadProject(ctx, envName, envVars, extraFiles...)
+	proj, err := m.loadProject(ctx, envName, envVars, extraFiles...)
 	if err != nil {
 		return false, err
 	}
 
-	containers, err := m.service.Ps(ctx, project.Name, api.PsOptions{
+	containers, err := m.service.Ps(ctx, proj.Name, api.PsOptions{
 		All: true,
 	})
 
@@ -406,17 +397,17 @@ func (m *Manager) IsRunning(ctx context.Context, envName string, envVars map[str
 		statuses = append(statuses, serviceStatus{Service: c.Service, Status: c.Status})
 	}
 
-	return allRunning(project.ServiceNames(), statuses), nil
+	return allRunning(proj.ServiceNames(), statuses), nil
 }
 
 func (m *Manager) OtelDown(ctx context.Context, envName string, envVars map[string]string, withVolumes bool) error {
 	files := []string{m.Paths.ComposeOtel()}
-	project, err := m.loadProject(ctx, envName, envVars, files...)
+	proj, err := m.loadProject(ctx, envName, envVars, files...)
 	if err != nil {
 		return err
 	}
 
-	return m.service.Down(ctx, project.Name, api.DownOptions{
+	return m.service.Down(ctx, proj.Name, api.DownOptions{
 		Volumes: withVolumes,
 	})
 }

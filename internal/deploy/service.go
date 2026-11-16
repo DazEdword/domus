@@ -281,8 +281,12 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 	}
 	s.prog().Success("Files synced")
 
-	// One directory guarantee for both file syncs below.
-	if err := s.ssh(ctx, cfg, nil, "mkdir -p "+filepath.Join(cfg.RemoteDir, project.EnvDirRel())); err != nil {
+	// One directory guarantee for both file syncs below. The path comes
+	// from project.yaml and reaches a remote shell, so it rides the same
+	// quoting every other remote argument gets — the operator's config is
+	// trusted, but a cloned project.yaml should not execute.
+	envDir := command.RemoteCommand(nil, "mkdir", "-p", filepath.Join(cfg.RemoteDir, project.EnvDirRel()))
+	if err := s.ssh(ctx, cfg, nil, envDir); err != nil {
 		return nil, compose.HealthReport{}, err
 	}
 

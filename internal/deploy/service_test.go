@@ -268,7 +268,7 @@ func TestUpRemoteSyncsAndStarts(t *testing.T) {
 	for _, c := range sshs {
 		joined += c.Script + "\n"
 	}
-	assert.Contains(t, joined, "mkdir -p "+testRemoteDir+"/deploy/env")
+	assert.Contains(t, joined, "mkdir '-p' '"+testRemoteDir+"/deploy/env'")
 	assert.NotContains(t, joined, "keys.txt")
 	assert.Contains(t, joined, "compose")
 	assert.Contains(t, joined, `'-d'`)

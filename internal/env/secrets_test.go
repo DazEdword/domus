@@ -2,6 +2,7 @@ package env
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,11 +13,11 @@ import (
 )
 
 func TestKeyGenerator_GenerateAgeKey(t *testing.T) {
-	// Skip if age-keygen is not available
-	if _, err := os.Stat("/usr/local/bin/age-keygen"); os.IsNotExist(err) {
-		if _, err := os.Stat("/usr/bin/age-keygen"); os.IsNotExist(err) {
-			t.Skip("age-keygen not available")
-		}
+	// Skip if age-keygen is not available — asked of PATH itself, the
+	// same way the audit's LookPath seam asks, rather than two hardcoded
+	// install directories that silently skip on every other layout.
+	if _, err := exec.LookPath("age-keygen"); err != nil {
+		t.Skip("age-keygen not available")
 	}
 
 	gen := NewKeyGenerator()
@@ -27,6 +28,22 @@ func TestKeyGenerator_GenerateAgeKey(t *testing.T) {
 	assert.NotEmpty(t, privKey)
 	assert.True(t, strings.HasPrefix(pubKey, "age1"))
 	assert.True(t, strings.HasPrefix(privKey, "AGE-SECRET-KEY-"))
+}
+
+func TestKeyGenerator_GenerateRSAKey(t *testing.T) {
+	// Same PATH-asked availability guard as the age keygen test: this
+	// exercises the real openssl, which the generator shells out to.
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not available")
+	}
+
+	gen := NewKeyGenerator()
+	pem, err := gen.GenerateRSAKey()
+
+	require.NoError(t, err)
+	// Version-agnostic: openssl 1.x emits "BEGIN RSA PRIVATE KEY", 3.x
+	// emits "BEGIN PRIVATE KEY" — both end in the same trailer.
+	assert.Contains(t, pem, "PRIVATE KEY-----")
 }
 
 func TestSecretGenerator_GenerateSecret(t *testing.T) {
