@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -11,9 +12,11 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/docker/cli/cli/command"
+	"github.com/docker/cli/cli/connhelper"
 	"github.com/docker/cli/cli/flags"
 	"github.com/docker/compose/v5/pkg/api"
 	"github.com/docker/compose/v5/pkg/compose"
+	"github.com/moby/moby/client"
 )
 
 var transientServices = map[string]bool{
@@ -40,6 +43,14 @@ func NewManager(root string) (*Manager, error) {
 // volume mounts) against the local filesystem, which do not exist on the remote host.
 // This causes volume binding failures and configuration errors when starting containers.
 // For remote deployments involving volumes, use SSH-based execution instead.
+//
+// Remote ssh:// hosts are dialled through the Docker CLI connection helper,
+// which spawns a fresh `ssh ... docker system dial-stdio` per HTTP connection.
+// compose's Ps inspects every container of a project concurrently, so an
+// unbounded per-host connection pool fans a single listing out into an ssh
+// burst that trips sshd's MaxSessions/MaxStartups (mux channels refused, key
+// exchanges reset, exit status 255). sshConnHelperOpts pins the helper pool
+// to one connection, restoring the serialized behavior of the docker CLI.
 func NewManagerWithHost(root, host string) (*Manager, error) {
 	dockerCLI, err := command.NewDockerCli()
 	if err != nil {
@@ -47,11 +58,19 @@ func NewManagerWithHost(root, host string) (*Manager, error) {
 	}
 
 	opts := &flags.ClientOptions{}
+	var cliOpts []command.CLIOption
 	if host != "" {
 		opts.Hosts = []string{host}
+		helperOpts, err := sshConnHelperOpts(host)
+		if err != nil {
+			return nil, err
+		}
+		if helperOpts != nil {
+			cliOpts = append(cliOpts, command.WithAPIClientOptions(helperOpts...))
+		}
 	}
 
-	if err := dockerCLI.Initialize(opts); err != nil {
+	if err := dockerCLI.Initialize(opts, cliOpts...); err != nil {
 		return nil, fmt.Errorf("failed to initialize docker CLI: %w", err)
 	}
 
@@ -61,6 +80,26 @@ func NewManagerWithHost(root, host string) (*Manager, error) {
 	}
 
 	return &Manager{service: svc, cli: dockerCLI, Paths: project.At(root)}, nil
+}
+
+func sshConnHelperOpts(host string) ([]client.Opt, error) {
+	helper, err := connhelper.GetConnectionHelper(host)
+	if err != nil {
+		return nil, fmt.Errorf("invalid docker host %s: %w", host, err)
+	}
+	if helper == nil {
+		return nil, nil
+	}
+	return []client.Opt{
+		client.WithHTTPClient(&http.Client{
+			Transport: &http.Transport{
+				DialContext:     helper.Dialer,
+				MaxConnsPerHost: 1,
+			},
+		}),
+		client.WithHost(helper.Host),
+		client.WithDialContext(helper.Dialer),
+	}, nil
 }
 
 func (m *Manager) BuildComposeFiles(envName string) []string {
