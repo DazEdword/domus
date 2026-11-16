@@ -50,9 +50,16 @@ func TestChecklistStyledMarkersAndAlignment(t *testing.T) {
 	// exactly why this test asserts markers and alignment, not escapes.)
 	assert.Contains(t, got, "✓")
 	assert.Contains(t, got, "✗")
-	assert.Contains(t, got, "⛔")
-	assert.Contains(t, got, "docker unreachable")
+	// The open row is the only one that gets a completing command, and it
+	// hangs under its own ✗, indented.
+	assert.Contains(t, got, "✗ keys dev")
 	assert.Contains(t, got, "→ domus deploy setup -e dev")
+	// Blocked is a dim dash and unverified a "?": neither claims a verdict
+	// the checker does not have. The blocked row carries no command hint,
+	// because running it would fail the upstream check anyway.
+	assert.Contains(t, got, "- secrets dev")
+	assert.Contains(t, got, "? deployment dev")
+	assert.Contains(t, got, "docker unreachable")
 	// Labels align at the widest one even though each marker carries ANSI
 	// escapes: "config" is padded to the width of "deployment dev".
 	assert.Contains(t, got, "config"+strings.Repeat(" ", 8))

@@ -10,7 +10,9 @@ import (
 type CheckStatus uint8
 
 const (
-	// CheckUnverified is the zero value: no marker, no color, no claim.
+	// CheckUnverified is the zero value: no verdict — the probe failed,
+	// the tooling is absent, or this build does not check the stage yet.
+	// The renderers mark it with a dim "?", never a claim of failure.
 	CheckUnverified CheckStatus = iota
 	CheckDone
 	CheckMissing
