@@ -584,7 +584,7 @@ func TestFormWalkAskAccessibleKeepsTheDetail(t *testing.T) {
 }
 
 // Ctrl+C at an offer is the walk's stop: the same sentinel the
-// interviews abort on, and never an error the command reports.
+// wizards abort on, and never an error the command reports.
 func TestFormWalkAskInterruptedAborts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

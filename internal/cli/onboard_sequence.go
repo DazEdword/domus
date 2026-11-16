@@ -7,7 +7,7 @@ package cli
 // the same act, never a mode.
 //
 // This is CLI choreography, not domain state: it renders through the
-// renderer, asks through the same huh session the interviews use, and
+// renderer, asks through the same huh session the wizards use, and
 // executes through the same performers (and risk gates) the individual
 // commands use. The onboard package decides WHAT IS TRUE; the walk decides
 // WHEN to ask and WHAT TO RUN NEXT.
@@ -513,7 +513,7 @@ func (w *walk) note(text string) { w.ui.Note(text) }
 
 // formWalk is the production walkUI. Output — the checklist, the notes,
 // the spinner — is the renderer's; questions are huh, run through the same
-// forms.Session the interviews use, so the walk's offer and init's
+// forms.Session the wizards use, so the walk's offer and init's
 // "Write project.yaml?" gate are one mechanism with two sentences on it.
 type formWalk struct {
 	render ui.Renderer

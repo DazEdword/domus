@@ -26,13 +26,7 @@ linters:
     depguard:
       rules:
         presentation-at-the-edge:
-          # The human-contact surface: terminal rendering (ui), the huh
-          # interview machinery (forms) and huh itself may be reached only
-          # from the CLI edge and its own tooling hosts. This is the law
-          # the old per-package "services-presentation-free" note kept
-          # half-enforcing: an interview living inside a domain package
-          # (config/wizard.go used to be one) silently dragged bubbletea
-          # into every service's dependency graph through it.
+          # interactive wizard input must live at the CLI level, not in the domain
           files:
             - "$all"
             - "!**/internal/cli/**"
@@ -44,7 +38,7 @@ linters:
             - pkg: github.com/dazedword/domus/internal/ui
               desc: terminal presentation belongs to internal/cli; services speak console.Progress/console.Streams
             - pkg: github.com/dazedword/domus/internal/forms
-              desc: the interview machinery belongs to internal/cli, never to a domain package
+              desc: the wizard machinery belongs to internal/cli, never to a domain package
             - pkg: charm.land/huh/v2
               desc: huh forms are CLI-edge conversation; domain packages build no prompts
         domain-floor:

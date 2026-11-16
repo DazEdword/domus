@@ -98,8 +98,8 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 // command and the onboarding sequencer run it — one wizard, two entry
 // points, so "embedded in the walk" can never behave differently from
 // "run standalone".
-func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*interviewResult, error) {
-	res, err := runProjectInterview(ctx, paths, root.config, root.wizardOptions())
+func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizardResult, error) {
+	res, err := runProjectWizard(ctx, paths, root.config, root.wizardOptions())
 	if err != nil {
 		return nil, err
 	}

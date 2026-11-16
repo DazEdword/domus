@@ -15,29 +15,29 @@ import (
 	"github.com/dazedword/domus/internal/forms"
 )
 
-// The real store is deliberate here: the interview's contract is that it
+// The real store is deliberate here: the wizard's contract is that it
 // writes (and refuses to write) the very file the config package renders.
 
-// configTestPath is the config file the interview writes in a temp home.
+// configTestPath is the config file the wizard writes in a temp home.
 func configTestPath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "config.yaml")
 }
 
-// runConfigAccessible drives the whole interview through line prompts with
+// runConfigAccessible drives the whole wizard through line prompts with
 // scripted answers (one line per field, blanks keep the pre-filled value),
 // which is how the flow is exercised without a TTY.
-func runConfigAccessible(t *testing.T, path, script string) (*configInterviewResult, error) {
+func runConfigAccessible(t *testing.T, path, script string) (*configWizardResult, error) {
 	t.Helper()
 
-	return runConfigInterview(context.Background(), config.NewStore(), path, forms.Options{
+	return runConfigWizard(context.Background(), config.NewStore(), path, forms.Options{
 		Accessible: true,
 		Input:      strings.NewReader(script),
 		Output:     io.Discard,
 	})
 }
 
-func TestConfigInterviewWithoutFileWritesDocumentedDefaults(t *testing.T) {
+func TestConfigWizardWithoutFileWritesDocumentedDefaults(t *testing.T) {
 	path := configTestPath(t)
 
 	// Blank answers all the way: every prompt keeps the built-in default
@@ -53,9 +53,9 @@ func TestConfigInterviewWithoutFileWritesDocumentedDefaults(t *testing.T) {
 	assert.Contains(t, content, "theme: auto")
 	assert.Contains(t, content, "plain: false")
 	assert.NotContains(t, content, "projects:",
-		"workspace memory is not the config interview's business")
+		"workspace memory is not the config wizard's business")
 	assert.Contains(t, content, "# Fallback environment for checkouts",
-		"the interview writes the same self-documenting file as config init")
+		"the wizard writes the same self-documenting file as config init")
 	require.NoError(t, config.NewStore().Validate(path))
 
 	info, err := os.Stat(path)
@@ -63,7 +63,7 @@ func TestConfigInterviewWithoutFileWritesDocumentedDefaults(t *testing.T) {
 	assert.EqualValues(t, 0o600, info.Mode().Perm())
 }
 
-func TestConfigInterviewKeepsStoredValuesOnBlankAnswers(t *testing.T) {
+func TestConfigWizardKeepsStoredValuesOnBlankAnswers(t *testing.T) {
 	store := config.NewStore()
 	path := configTestPath(t)
 	require.NoError(t, store.Write(path, config.Config{
@@ -84,7 +84,7 @@ func TestConfigInterviewKeepsStoredValuesOnBlankAnswers(t *testing.T) {
 	assert.Equal(t, true, cfg.Plain)
 }
 
-func TestConfigInterviewDeclineWritesNothing(t *testing.T) {
+func TestConfigWizardDeclineWritesNothing(t *testing.T) {
 	store := config.NewStore()
 	path := configTestPath(t)
 	require.NoError(t, store.Write(path, config.Config{Env: "prod", Theme: "dark"}))
@@ -99,12 +99,12 @@ func TestConfigInterviewDeclineWritesNothing(t *testing.T) {
 	assert.Equal(t, string(before), string(after), "declining the review must leave the file untouched")
 }
 
-func TestConfigInterviewCancelledContextAbortsBeforeAnyForm(t *testing.T) {
+func TestConfigWizardCancelledContextAbortsBeforeAnyForm(t *testing.T) {
 	path := configTestPath(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	res, err := runConfigInterview(ctx, config.NewStore(), path, forms.Options{Accessible: true, Output: io.Discard})
+	res, err := runConfigWizard(ctx, config.NewStore(), path, forms.Options{Accessible: true, Output: io.Discard})
 	require.ErrorIs(t, err, forms.ErrAborted)
 	assert.Nil(t, res)
 	assert.NoFileExists(t, path)
@@ -122,7 +122,7 @@ func TestConfigSummaryCoversEveryKey(t *testing.T) {
 	assert.Contains(t, got, "theme:      dark")
 	assert.Contains(t, got, "plain:      true")
 	assert.Contains(t, got, "workspaces.yaml",
-		"the review points at the file the interview deliberately does not own")
+		"the review points at the file the wizard deliberately does not own")
 
 	fresh := configSummary(config.Defaults(), false, "/x/config.yaml")
 	assert.Contains(t, fresh, "built-in defaults (no config file)")

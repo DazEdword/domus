@@ -9,11 +9,11 @@ file. Verdicts: `done | missing | blocked | unverified` (zero value).
 
 | Surface | Mechanism | Where |
 | --- | --- | --- |
-| **Interview** — multi-field forms | huh via `internal/forms`, driven from `internal/cli` | `domus init`, `domus config set` |
+| **Wizard** — multi-field forms | huh via `internal/forms`, driven from `internal/cli` | `domus init`, `domus config set` |
 | **Walk** — sequence of confirmations | one `Confirm` per open row, same `forms.Session` (`onboard_sequence.go`) | `domus onboard` only |
 | **Verb** — single-shot command | flags, `--yes`/`--force`, risk gates (`ConfirmYesNo`/`ConfirmText`) | everything else |
 
-Interviews and walk questions share one mechanism, so a question can never
+Wizards and walk questions share one mechanism, so a question can never
 look two ways. Offers default to **no**: EOF must decline, never run a
 stage.
 
@@ -37,7 +37,7 @@ Rules that keep the surfaces from diverging:
 Arrows point down; depguard enforces two laws.
 
 ```text
-internal/cli        human edge: cobra adapters, performers, interviews, the walk
+internal/cli        human edge: cobra adapters, performers, wizards, the walk
 internal/ui         renderer vocabulary          ─┐ CLI edge only
 internal/forms      huh session machinery        ─┘
 internal/onboard    derived stage model

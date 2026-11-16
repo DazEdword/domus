@@ -75,7 +75,7 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 
 			// Ctrl+C is the walk's stop: the session carries the command's
 			// context, so an interrupted offer ends the walk the same way
-			// an interrupted interview does — softly, receipt included.
+			// an interrupted wizard does — softly, receipt included.
 			w := newWalk(
 				formWalk{render: root.render, forms: forms.New(cmd.Context(), root.wizardOptions())},
 				stageRunner{root: root, paths: paths}.actions(skipDeploy),

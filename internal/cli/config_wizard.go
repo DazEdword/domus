@@ -12,19 +12,19 @@ import (
 	"github.com/dazedword/domus/internal/forms"
 )
 
-// configInterviewResult reports what the interview wrote so the command
+// configWizardResult reports what the wizard wrote so the command
 // can render the receipt.
-type configInterviewResult struct {
+type configWizardResult struct {
 	Path string
 }
 
-// runConfigInterview drives `domus config set`: collects every key of the
+// runConfigWizard drives `domus config set`: collects every key of the
 // CLI user configuration file — existing values pre-filled, the documented
 // defaults suggested for anything unset — and writes the whole documented
 // file after one review. Per-project state (workspaces.yaml) is
 // deliberately not part of it: 'env activate' owns that file. The store
 // half (schema, merge, validation) is internal/config; this is the
-// conversation, sharing internal/forms with the init interview so the two
+// conversation, sharing internal/forms with the init wizard so the two
 // flows are functionally and aesthetically identical: same huh groups,
 // same palette, same Enter advances, same accessible line prompts, same
 // review-before-write gate.
@@ -33,7 +33,7 @@ type configInterviewResult struct {
 // alike — nothing is ever written after a cancellation. forms.ErrAborted
 // means the user declined the review or cancelled: not an error, but
 // nothing was written.
-func runConfigInterview(ctx context.Context, store *config.Store, path string, opts forms.Options) (*configInterviewResult, error) {
+func runConfigWizard(ctx context.Context, store *config.Store, path string, opts forms.Options) (*configWizardResult, error) {
 	s := forms.New(ctx, opts)
 
 	// The stored file, or the documented defaults where a key is unset:
@@ -58,13 +58,13 @@ func runConfigInterview(ctx context.Context, store *config.Store, path string, o
 	if err := store.Write(path, cfg); err != nil {
 		return nil, err
 	}
-	return &configInterviewResult{Path: path}, nil
+	return &configWizardResult{Path: path}, nil
 }
 
 // configScalarKeys collects env, theme and plain — every non-list Config
 // field — as one form group. Each prompt carries the field's `desc` tag,
 // the very text that becomes the file comment and the help row, so the
-// interview can never explain a key differently from the file.
+// wizard can never explain a key differently from the file.
 func configScalarKeys(s *forms.Session, cfg *config.Config) error {
 	themeOptions := make([]huh.Option[string], 0, len(config.Themes))
 	for _, t := range config.Themes {

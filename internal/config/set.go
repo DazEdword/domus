@@ -1,7 +1,7 @@
 // The `domus config set` store operations: merge one key into the user
 // config file through the schema, and validate raw arguments per field
-// type. The interactive collection of those keys is an interview and lives
-// at the CLI edge (internal/cli/config_interview.go); this file knows only
+// type. The interactive collection of those keys is a wizard and lives
+// at the CLI edge (internal/cli/config_wizard.go); this file knows only
 // the file and its schema.
 
 package config
