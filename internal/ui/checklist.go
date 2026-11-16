@@ -6,9 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// CheckStatus is the presentation role of one derived onboarding verdict.
-// The domain semantics live in internal/onboard; the CLI maps verdicts to
-// these four values so the renderers know markers and colors, not stages.
+// CheckStatus is the presentation role of one derived onboarding verdict
 type CheckStatus uint8
 
 const (
@@ -31,9 +29,6 @@ func (s CheckStatus) String() string {
 	return "unverified"
 }
 
-// CheckRow is one checklist line: an aligned label ("scaffold homelab"),
-// the derived detail, and the completing command as an indented hint when
-// the row is open.
 type CheckRow struct {
 	Status CheckStatus
 	Label  string
@@ -51,7 +46,7 @@ func (r *styled) checkMark(s CheckStatus) string {
 	case CheckMissing:
 		return r.styles.Error.Render("✗")
 	case CheckBlocked:
-		return r.styles.Dim.Render("⛔")
+		return r.styles.Dim.Render("-")
 	}
 	return r.styles.Warn.Render("?")
 }

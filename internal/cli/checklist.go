@@ -21,9 +21,11 @@ import (
 // --fast.
 func (c *RootCommand) stageResolver(paths project.Paths, fast bool) *onboard.Resolver {
 	userCfgPath, _ := c.userConfigPath()
+
 	res := onboard.NewResolver(paths, userCfgPath)
 	dsvc := deploy.NewService(paths, nil, console.Streams{})
 	dsvc.PreferLocal = c.cfg.GetBool("local")
+
 	res.PsProbe = deploymentProbe(dsvc, fast)
 	// Stage 7 reads the step registry through a neutral adapter — the
 	// layering choice (the onboarding model does not import the deploy

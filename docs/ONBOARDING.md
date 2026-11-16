@@ -1,25 +1,15 @@
 # Onboarding Architecture
 
-`domus onboard` walks an empty directory to a running, usable stack. The
-design has one spine and three interaction surfaces; this document is the
-contract that keeps them from blurring.
+`domus onboard` takes guides the user towards a fully functional domus cloud setup.
+It can be run from an empty folder or after a partial onboarding, and designed to be idempotent.
 
-## The spine: derived state, never recorded state
+## Detecting state
 
-Progress is **derived** from artifacts — files, `project.yaml`, the vault,
-live probes — by `internal/onboard` (the stage model in `onboard.go`, the
-walk in `sequence.go`). Nothing about onboarding is written to a state
-file: the same honest answer holds in any clone, at any interruption point
-and under any binary, and "start over" is just re-running the idempotent
-command a row hints at.
+Progress is derived from artifacts such as files, the secret vault,
+and live probes. Nothing about onboarding is written to a state
+file.
 
-Verdicts are `done | missing | blocked | unverified`, and `unverified` is
-the zero value on purpose: a probe that cannot run yields "no verdict",
-never a silent pass, a silent failure, or an error. The checklist renders
-on every exit path of every surface — `domus status`, the walk's map and
-receipt, and the tails of `init`, `deploy setup` and friends all show the
-same rows because `renderChecklist` in `internal/cli` is the only place
-onboarding semantics meet styling.
+Verdicts are `done | missing | blocked | unverified`, with `unverified` as the zero value.
 
 ## The three surfaces, and where each may appear
 
@@ -54,7 +44,7 @@ Rules that keep them from diverging:
 
 Two laws, one direction: arrows point down, and depguard says so.
 
-```
+```text
 internal/cli        the human edge: cobra adapters, performers, renderers, and the
                     interviews (init_interview.go, config_interview.go)
 internal/ui         the renderer vocabulary — reachable from the CLI edge only
