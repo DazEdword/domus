@@ -93,7 +93,13 @@ func New(cfg *viper.Viper, out io.Writer, in io.Reader) Renderer {
 	if cfg != nil {
 		theme = cfg.GetString("theme")
 	}
-	return NewStyledWithStyles(out, in, StylesFor(theme))
+	// Only auto needs the terminal's answer; explicit themes never pay
+	// for a live query whose result would be discarded.
+	darkBG := false
+	if !ExplicitTheme(theme) {
+		darkBG = DetectDarkBackground(in, out)
+	}
+	return NewStyledWithStyles(out, in, StylesFor(theme, darkBG))
 }
 
 // IsInteractive reports whether BOTH streams are attached to a terminal.

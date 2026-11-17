@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"io"
+	"os"
 	"strings"
 
+	lipglossv2 "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/term"
 )
 
 // palette holds foreground colors for one terminal-background mode.
@@ -48,6 +52,17 @@ type Colors struct {
 	Warn    string
 	Error   string
 	Dim     string
+}
+
+// ExplicitTheme reports whether theme names a definite scheme ("light" or
+// "dark"). Anything else — the explicit "auto", the legacy empty string,
+// unknown values — means auto-detection.
+func ExplicitTheme(theme string) bool {
+	switch strings.ToLower(theme) {
+	case "light", "dark":
+		return true
+	}
+	return false
 }
 
 // resolvePalette picks a palette from an explicit theme ("light" or "dark");
@@ -95,11 +110,13 @@ type Styles struct {
 	pal palette
 }
 
-// StylesFor builds styles for the given theme ("light", "dark" or "auto");
-// "auto" (like any unrecognised value, including the legacy empty string)
-// falls back to terminal background auto-detection.
-func StylesFor(theme string) Styles {
-	p := resolvePalette(theme, lipgloss.HasDarkBackground())
+// StylesFor builds styles for the given theme ("light", "dark" or "auto").
+// hasDarkBackground is consulted only for auto (like any unrecognised
+// value, including the legacy empty string); explicit themes ignore it, so
+// callers must not spend a terminal query on their behalf. Produce the
+// answer with DetectDarkBackground once, at the edge that owns the streams.
+func StylesFor(theme string, hasDarkBackground bool) Styles {
+	p := resolvePalette(theme, hasDarkBackground)
 	return Styles{
 		Header:  lipgloss.NewStyle().Bold(true).Foreground(p.header),
 		Info:    lipgloss.NewStyle().Foreground(p.info),
@@ -125,8 +142,32 @@ func (s Styles) Colors() Colors {
 	}
 }
 
-// DetectStyles builds styles purely from terminal background detection.
-// Intended for dev tooling (mage); the CLI resolves its theme via viper.
+// DetectStyles builds styles purely from terminal background detection
+// against os.Stdin/os.Stdout. Intended for dev tooling (mage); the CLI
+// resolves its theme through ui.New.
 func DetectStyles() Styles {
-	return StylesFor("")
+	return StylesFor("", DetectDarkBackground(os.Stdin, os.Stdout))
+}
+
+// DetectDarkBackground reports whether the terminal behind in/out has a
+// dark background by asking it live over OSC 11 (lipgloss v2's standalone
+// query: raw mode, restore). With no terminal to ask — and when the query
+// times out — the answer is dark, the same default every charm library
+// falls back to. It holds no state: callers resolve once and pass the
+// answer to StylesFor.
+func DetectDarkBackground(in io.Reader, out io.Writer) bool {
+	inF, inFile := in.(*os.File)
+	outF, outFile := out.(*os.File)
+	inTTY := inFile && term.IsTerminal(int(inF.Fd()))
+	outTTY := outFile && term.IsTerminal(int(outF.Fd()))
+	switch {
+	case inTTY && outTTY:
+		return lipglossv2.HasDarkBackground(inF, outF)
+	case outTTY:
+		return lipglossv2.HasDarkBackground(outF, outF)
+	case inTTY:
+		return lipglossv2.HasDarkBackground(inF, inF)
+	default:
+		return true
+	}
 }

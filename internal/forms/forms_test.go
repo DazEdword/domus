@@ -14,8 +14,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/dazedword/domus/internal/ui"
 )
 
 // TestAwaitReturnsAbortOnCancel covers the race that makes accessible
@@ -125,14 +123,20 @@ func TestStyledRequiredInputConsumesBlankAnswer(t *testing.T) {
 	assert.Equal(t, "b2:keep", hostB, "EOF falls back to the pre-filled value")
 }
 
-func TestFallbackThemeUsesRendererDarkScheme(t *testing.T) {
-	want := ui.StylesFor("dark").Colors()
-	assert.Equal(t, want, domusColors, "fallback palette must BE the ui dark scheme, not a copy")
+// TestAutoPaletteFollowsTerminalDetection pins the auto contract: with no
+// explicit palette, the theme paints internal/ui's dark scheme on a dark
+// terminal and its light scheme on a light one — huh's live OSC 11 answer
+// (the isDark argument) decides, not a COLORFGBG guess.
+func TestAutoPaletteFollowsTerminalDetection(t *testing.T) {
+	theme := paletteTheme(Palette{})
 
-	st := domusTheme.Theme(false)
-	assertStyleColor(t, st.Group.Title, want.Header, "fallback header color")
-	assertStyleColor(t, st.Focused.ErrorMessage, want.Error, "fallback error color")
-	assertStyleColor(t, st.Focused.Description, want.Dim, "fallback description color")
+	dark := theme.Theme(true)
+	assertStyleColor(t, dark.Group.Title, string(darkScheme.Header), "dark-terminal header")
+	assertStyleColor(t, dark.Focused.ErrorMessage, string(darkScheme.Error), "dark-terminal error")
+
+	light := theme.Theme(false)
+	assertStyleColor(t, light.Group.Title, string(lightScheme.Header), "light-terminal header")
+	assertStyleColor(t, light.Focused.ErrorMessage, string(lightScheme.Error), "light-terminal error")
 }
 
 // TestLineReaderKeepsEveryPastedLine pins the accessible-stdin fix: a
