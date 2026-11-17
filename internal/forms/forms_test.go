@@ -14,6 +14,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dazedword/domus/internal/ui"
 )
 
 // TestAwaitReturnsAbortOnCancel covers the race that makes accessible
@@ -123,20 +125,14 @@ func TestStyledRequiredInputConsumesBlankAnswer(t *testing.T) {
 	assert.Equal(t, "b2:keep", hostB, "EOF falls back to the pre-filled value")
 }
 
-// TestDefaultPaletteMirrorsRendererDarkScheme guards the fallback path
-// (mage tooling, direct tests) against drift from internal/ui's dark
-// palette — the scheme the wizards shipped with.
-func TestDefaultPaletteMirrorsRendererDarkScheme(t *testing.T) {
-	// Keep in sync with internal/ui/styles.go darkPalette (Dracula-derived).
-	assert.Equal(t, "#5CDBFF", defaultPalette.Header)
-	assert.Equal(t, "#8BE9FD", defaultPalette.Info)
-	assert.Equal(t, "#50FA7B", defaultPalette.Success)
-	assert.Equal(t, "#F1FA8C", defaultPalette.Warn)
-	assert.Equal(t, "#FF5555", defaultPalette.Error)
-	assert.Equal(t, "#6272A4", defaultPalette.Dim)
+func TestFallbackThemeUsesRendererDarkScheme(t *testing.T) {
+	want := ui.StylesFor("dark").Colors()
+	assert.Equal(t, want, domusColors, "fallback palette must BE the ui dark scheme, not a copy")
 
 	st := domusTheme.Theme(false)
-	assertStyleColor(t, st.Focused.ErrorMessage, "#FF5555", "fallback error color")
+	assertStyleColor(t, st.Group.Title, want.Header, "fallback header color")
+	assertStyleColor(t, st.Focused.ErrorMessage, want.Error, "fallback error color")
+	assertStyleColor(t, st.Focused.Description, want.Dim, "fallback description color")
 }
 
 // TestLineReaderKeepsEveryPastedLine pins the accessible-stdin fix: a

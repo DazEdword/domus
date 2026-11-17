@@ -17,6 +17,8 @@ import (
 
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/dazedword/domus/internal/ui"
 )
 
 // ErrAborted signals the user declined or cancelled at any prompt;
@@ -24,16 +26,11 @@ import (
 var ErrAborted = errors.New("setup aborted")
 
 // Palette carries the CLI renderer's resolved role colors as hex strings
-// (ui.Styles.Colors) so forms share one scheme across lipgloss majors.
-// Empty fields inherit the built-in Dracula-derived defaults.
-type Palette struct {
-	Header  string
-	Info    string
-	Success string
-	Warn    string
-	Error   string
-	Dim     string
-}
+// so forms share one scheme across lipgloss majors. It is ui.Colors
+// verbatim: the palette internal/ui resolves is the palette the forms
+// paint, so a role color can never drift from the styles package.
+// Empty fields inherit the dark scheme resolved from internal/ui.
+type Palette = ui.Colors
 
 // Options configures a wizard session's presentation for the calling
 // terminal.
@@ -43,7 +40,7 @@ type Options struct {
 	// DOMUS_PLAIN friendly.
 	Accessible bool
 	// Palette holds the resolved theme colors; zero value falls back to
-	// the built-in dark defaults (ignored when Accessible).
+	// internal/ui's dark scheme (ignored when Accessible).
 	Palette Palette
 	// Input overrides stdin for accessible line reads (nil: os.Stdin).
 	// Tests drive whole wizards with scripted answers through it; styled
@@ -203,18 +200,20 @@ func keyMap() *huh.KeyMap {
 
 // theme builds the form theme: accessible runs stay decoration-free
 // (strict ANSI output, screen-reader friendly), styled runs paint the
-// palette resolved from the CLI renderer — falling back to the
-// Dracula-derived defaults the wizards shipped with.
+// palette resolved from the CLI renderer — falling back to internal/ui's
+// dark scheme when the caller has no resolved theme.
 func (s *Session) theme() huh.ThemeFunc {
 	if s.accessible {
 		return func(isDark bool) *huh.Styles { return huh.ThemeBase(isDark) }
 	}
 	p := s.opts.Palette
+
 	for _, v := range []string{p.Header, p.Info, p.Success, p.Error, p.Dim} {
 		if v != "" {
 			return paletteTheme(p)
 		}
 	}
+
 	return domusTheme
 }
 
@@ -230,11 +229,11 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 	}
 	return func(isDark bool) *huh.Styles {
 		t := huh.ThemeBase(isDark)
-		header := picks(p.Header, defaultPalette.Header)
-		info := picks(p.Info, defaultPalette.Info)
-		success := picks(p.Success, defaultPalette.Success)
-		errColor := picks(p.Error, defaultPalette.Error)
-		dim := picks(p.Dim, defaultPalette.Dim)
+		header := picks(p.Header, domusColors.Header)
+		info := picks(p.Info, domusColors.Info)
+		success := picks(p.Success, domusColors.Success)
+		errColor := picks(p.Error, domusColors.Error)
+		dim := picks(p.Dim, domusColors.Dim)
 
 		t.Group.Title = t.Focused.Title.Foreground(header).Bold(true)
 		t.Group.Description = t.Focused.Description.Foreground(dim)
@@ -254,23 +253,15 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 	}
 }
 
-// defaultPalette mirrors internal/ui's dark scheme — the fallback when
-// the caller has no resolved theme (mage tooling, direct tests).
-var defaultPalette = Palette{
-	Header:  "#5CDBFF",
-	Info:    "#8BE9FD",
-	Success: "#50FA7B",
-	Warn:    "#F1FA8C",
-	Error:   "#FF5555",
-	Dim:     "#6272A4",
-}
+// domusColors is the fallback scheme for callers with no resolved theme
+// (mage tooling, direct tests) — read straight from internal/ui's dark
+// palette so the codebase holds exactly one copy of every hex value.
+var domusColors = ui.StylesFor("dark").Colors()
 
 // domusTheme follows the CLI's Dracula-derived renderer palette: cyan
 // headers, blue explanatory text, green success/selection, yellow warnings,
 // red errors, and muted blue descriptions.
-var domusTheme = huh.ThemeFunc(func(isDark bool) *huh.Styles {
-	return paletteTheme(defaultPalette)(isDark)
-})
+var domusTheme = paletteTheme(domusColors)
 
 // await runs fn but returns ErrAborted as soon as ctx is cancelled —
 // huh's accessible line reads block inside the library and never observe

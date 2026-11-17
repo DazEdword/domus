@@ -142,14 +142,7 @@ func (c *RootCommand) wizardOptions() forms.Options {
 		return forms.Options{Accessible: true}
 	}
 	colors := ui.StylesFor(c.cfg.GetString("theme")).Colors()
-	return forms.Options{Palette: forms.Palette{
-		Header:  colors.Header,
-		Info:    colors.Info,
-		Success: colors.Success,
-		Warn:    colors.Warn,
-		Error:   colors.Error,
-		Dim:     colors.Dim,
-	}}
+	return forms.Options{Palette: colors}
 }
 
 // initPaths resolves the target root for init itself. Unlike every other
