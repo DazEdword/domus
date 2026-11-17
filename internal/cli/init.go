@@ -3,9 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
@@ -102,7 +99,7 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 
 	// Seed the ignore rules BEFORE advising 'git init', so following
 	// that advice can never commit age keys.
-	if created, err := seedProjectGitIgnore(paths.ProjectRoot); err != nil {
+	if created, err := project.SeedGitIgnore(paths.ProjectRoot); err != nil {
 		root.render.Warn("Could not seed .gitignore: " + err.Error())
 	} else if created {
 		root.render.Note("Created .gitignore (age keys and plaintext secrets stay out of git)")
@@ -154,41 +151,4 @@ func (c *RootCommand) initPaths() (project.Paths, error) {
 		return project.Paths{}, err
 	}
 	return project.At(cwd), nil
-}
-
-// projectGitIgnore keeps a naive "track everything" from leaking age
-// identities or plaintext secrets. Encrypted secrets and .domus/state.json
-// are deliberately NOT ignored — they belong in git.
-const projectGitIgnore = `# Domus — age identities and plaintext secrets must never be
-# committed. Encrypted deploy/env/secrets.*.enc.yaml and
-# .domus/state.json ARE meant to be tracked; they are not ignored here.
-.sops/
-/secrets/
-*.key
-id_rsa*
-
-# Local editor / OS noise
-.env.local
-*.swp
-.DS_Store
-__pycache__/
-*.pyc
-
-# Local overrides for generated env files (generated ones are committed)
-.env.*.local
-`
-
-// seedProjectGitIgnore writes the safety .gitignore only when the project
-// has none; an existing file is the user's and never touched.
-func seedProjectGitIgnore(projectRoot string) (bool, error) {
-	path := filepath.Join(projectRoot, ".gitignore")
-	if _, err := os.Stat(path); err == nil {
-		return false, nil
-	} else if !os.IsNotExist(err) {
-		return false, err
-	}
-	if err := os.WriteFile(path, []byte(projectGitIgnore), 0o644); err != nil {
-		return false, fmt.Errorf("failed to write %s: %w", path, err)
-	}
-	return true, nil
 }
