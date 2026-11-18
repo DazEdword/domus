@@ -11,6 +11,7 @@ import (
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
@@ -319,4 +320,30 @@ func (c *RootCommand) requireProject() (project.Paths, error) {
 		return project.Paths{}, err
 	}
 	return paths, nil
+}
+
+// wizardAvailable gates the interactive commands: styled forms need a
+// full TTY, accessible forms at least a terminal stdin. Otherwise they
+// point at their scripted paths instead of half-running the UI.
+func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
+	if ui.IsInteractive(c.in, c.out) {
+		return true
+	}
+	return opts.Accessible && ui.IsTerminalReader(c.in)
+}
+
+// wizardOptions maps CLI presentation onto form options: the plain
+// renderer opts into accessible line prompts; an explicit theme becomes the
+// palette; auto leaves it empty so forms paint from the live terminal
+// detection huh does.
+func (c *RootCommand) wizardOptions() forms.Options {
+	if c.render == nil || c.render.Plain() {
+		return forms.Options{Accessible: true}
+	}
+	theme := c.cfg.GetString("theme")
+	if !ui.ExplicitTheme(theme) {
+		return forms.Options{}
+	}
+	// Only explicit themes get here; StylesFor ignores the bool for them.
+	return forms.Options{Palette: ui.StylesFor(theme, false).Colors()}
 }

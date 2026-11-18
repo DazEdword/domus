@@ -6,7 +6,6 @@ import (
 
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -31,15 +30,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			"existing file idempotently.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The user config is created first, idempotently; its failure
-			// warns but never blocks — project.yaml is what this command is for.
-			if path, err := root.userConfigPath(); err != nil {
-				root.render.Warn("Could not determine the CLI config path: " + err.Error())
-			} else if created, err := root.userCfg.EnsureAt(path); err != nil {
-				root.render.Warn("Could not create the CLI config: " + err.Error())
-			} else if created {
-				root.render.Note("Created CLI config: " + path)
-			}
+			ensureUserConfig(root)
 
 			paths, err := root.initPaths()
 			if err != nil {
@@ -85,6 +76,26 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 	return cmd
 }
 
+// ensureUserConfig creates the CLI config file before init's real work,
+// idempotently. Its failure warns but never blocks: project.yaml is what
+// this command is for, and a missing settings home only costs the user a
+// later 'domus config init'.
+func ensureUserConfig(root *RootCommand) {
+	path, err := root.userConfigPath()
+	if err != nil {
+		root.render.Warn("Could not determine the CLI config path: " + err.Error())
+		return
+	}
+	created, err := root.userCfg.EnsureAt(path)
+	if err != nil {
+		root.render.Warn("Could not create the CLI config: " + err.Error())
+		return
+	}
+	if created {
+		root.render.Note("Created CLI config: " + path)
+	}
+}
+
 // runInitWizard is the interactive core of init: drive the form, write
 // project.yaml, seed the safety .gitignore. The init command and the
 // onboarding sequencer share it, so embedded and standalone cannot drift.
@@ -105,32 +116,6 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 		root.render.Note("Created .gitignore (age keys and plaintext secrets stay out of git)")
 	}
 	return res, nil
-}
-
-// wizardAvailable gates the interactive commands: styled forms need a
-// full TTY, accessible forms at least a terminal stdin. Otherwise they
-// point at their scripted paths instead of half-running the UI.
-func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
-	if ui.IsInteractive(c.in, c.out) {
-		return true
-	}
-	return opts.Accessible && ui.IsTerminalReader(c.in)
-}
-
-// wizardOptions maps CLI presentation onto form options: the plain
-// renderer opts into accessible line prompts; an explicit theme becomes the
-// palette; auto leaves it empty so forms paint from the live terminal
-// detection huh does.
-func (c *RootCommand) wizardOptions() forms.Options {
-	if c.render == nil || c.render.Plain() {
-		return forms.Options{Accessible: true}
-	}
-	theme := c.cfg.GetString("theme")
-	if !ui.ExplicitTheme(theme) {
-		return forms.Options{}
-	}
-	// Only explicit themes get here; StylesFor ignores the bool for them.
-	return forms.Options{Palette: ui.StylesFor(theme, false).Colors()}
 }
 
 // initPaths resolves init's target root. Unlike the other commands, init

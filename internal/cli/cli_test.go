@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/dazedword/domus/internal/backup"
 	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/state"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
@@ -133,6 +135,38 @@ func TestPlainFlagYieldsANSIFreeOutput(t *testing.T) {
 	out, err := run(t, "", "version", "--plain")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "\x1b[")
+}
+
+func TestWizardOptionsPlainRendererSelectsAccessible(t *testing.T) {
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
+	root.render = ui.NewPlain(io.Discard, nil)
+
+	opts := root.wizardOptions()
+	assert.True(t, opts.Accessible)
+	assert.Equal(t, forms.Palette{}, opts.Palette, "accessible mode must carry no colors")
+}
+
+func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
+	root.cfg.Set("theme", "light")
+	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("light", false))
+
+	opts := root.wizardOptions()
+	assert.False(t, opts.Accessible)
+	assert.Equal(t, forms.Palette{
+		Header: "#0B6E99", Info: "#0E7C9E", Success: "#1E8A45",
+		Warn: "#8A6D00", Error: "#C21E2E", Dim: "#526080",
+	}, opts.Palette)
+}
+
+func TestWizardOptionsAutoLeavesPaletteToForms(t *testing.T) {
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
+	root.cfg.Set("theme", "auto")
+	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("dark", true))
+
+	// Empty palette: forms paints from huh's live terminal-background
+	// detection. The v1 COLORFGBG guess must not pre-bake this choice.
+	assert.Equal(t, forms.Options{}, root.wizardOptions())
 }
 
 func TestProvisionDeclinesWithoutTTYInput(t *testing.T) {
