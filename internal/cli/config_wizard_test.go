@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -118,9 +121,14 @@ func TestConfigSummaryCoversEveryKey(t *testing.T) {
 	}
 	got := configSummary(cfg, true, "/x/config.yaml")
 	assert.Contains(t, got, "based on:   the existing config.yaml")
-	assert.Contains(t, got, "env:        prod")
-	assert.Contains(t, got, "theme:      dark")
-	assert.Contains(t, got, "plain:      true")
+	// The reflection contract, same shape as the help test: whatever
+	// fields the struct grows, the review already shows them with their
+	// values. Padding is the summary loop's business, so the value is
+	// matched loosely after its key.
+	v := reflect.ValueOf(cfg)
+	for _, f := range config.Schema() {
+		assert.Regexp(t, f.Key+":\\s+"+regexp.QuoteMeta(fmt.Sprint(v.FieldByName(f.Name))), got)
+	}
 	assert.Contains(t, got, "workspaces.yaml",
 		"the review points at the file the wizard deliberately does not own")
 

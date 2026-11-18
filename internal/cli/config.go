@@ -7,7 +7,6 @@ import (
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/editor"
-	"github.com/dazedword/domus/internal/forms"
 	"github.com/spf13/cobra"
 )
 
@@ -160,37 +159,6 @@ func runConfigSetKey(root *RootCommand, path, key, value string) error {
 	}
 	root.render.Success(fmt.Sprintf("Set %s to %q", strings.ToLower(key), stored))
 	root.render.Note("Wrote " + path)
-	return nil
-}
-
-// runConfigSetWizard runs the interactive full-file flow. Like init it
-// needs a human at the keyboard (see wizardAvailable) and otherwise points
-// at the scripted paths instead of half-running the UI.
-func runConfigSetWizard(cmd *cobra.Command, root *RootCommand, path string) error {
-	opts := root.wizardOptions()
-	if !root.wizardAvailable(opts) {
-		root.render.Warn("config set needs an interactive terminal — nothing was written.")
-		root.render.Note("Without one, set a single key:")
-		root.render.Blank()
-		root.render.Note("  domus config set <key> <value>   # e.g. 'config set theme dark'")
-		root.render.Note("  domus config edit                # or edit the whole file")
-		return nil
-	}
-
-	res, err := runConfigWizard(cmd.Context(), root.userCfg, path, opts)
-	if errors.Is(err, forms.ErrAborted) {
-		// Declining the write or hitting Ctrl+C both mean "nothing
-		// happened" — the setup is soft-aborted, never an ERROR.
-		root.render.Warn("Setup aborted — nothing written.")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	root.render.Blank()
-	root.render.Success("Wrote " + res.Path)
-	root.render.Note("Settings take effect on the next command run.")
 	return nil
 }
 
