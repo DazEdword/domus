@@ -11,7 +11,6 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -151,28 +150,24 @@ func TestConfirmNilReaderDeclines(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestIsPlain(t *testing.T) {
+func TestForcePlain(t *testing.T) {
 	cases := []struct {
 		name    string
-		plain   bool
 		noColor string
 		want    bool
 	}{
-		{"flag plain", true, "", true},
-		{"no color", false, "1", true},
-		{"default non-tty writer", false, "", true},
+		{"no color", "1", true},
+		{"default non-tty writer", "", true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := viper.New()
-			cfg.Set("plain", tc.plain)
 			if tc.noColor != "" {
 				t.Setenv("NO_COLOR", tc.noColor)
 			}
 
 			var out bytes.Buffer
-			assert.Equal(t, tc.want, IsPlain(cfg, &out))
+			assert.Equal(t, tc.want, ForcePlain(&out))
 		})
 	}
 }
@@ -208,16 +203,13 @@ func TestIsInteractiveRequiresTerminalStreams(t *testing.T) {
 }
 
 func TestNewSelectsRenderer(t *testing.T) {
-	cfg := viper.New()
-	cfg.Set("plain", true)
 	var out bytes.Buffer
 
-	assert.True(t, New(cfg, &out, nil).Plain())
+	assert.True(t, New(Settings{Plain: true}, &out, nil).Plain())
 
-	cfg.Set("plain", false)
 	t.Setenv("NO_COLOR", "")
 	// bytes.Buffer is not a terminal, so styled falls back to plain.
-	assert.True(t, New(cfg, &out, nil).Plain())
+	assert.True(t, New(Settings{}, &out, nil).Plain())
 }
 
 // TestPromptsAbortOnInterrupt pins the Ctrl+C contract: once an interrupt
@@ -236,8 +228,7 @@ func TestPromptsAbortOnInterrupt(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// The write half stays open: the read must block on input, not
-			// hit EOF, so only the interrupt can release it.
+			// Write half open: only the interrupt can release the read.
 			in, keep, err := os.Pipe()
 			require.NoError(t, err)
 			t.Cleanup(func() {

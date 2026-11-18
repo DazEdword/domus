@@ -1,4 +1,4 @@
-package cli
+package app
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,4 +37,23 @@ func TestDeploymentProbeFastSkipsOnlyRealDials(t *testing.T) {
 	_, err = probe(context.Background(), "prod")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "not probed")
+}
+
+// NewResolver assembles the derivation for a session; the user-config row
+// keys off the resolved file path.
+func TestNewResolverCarriesSessionPrefs(t *testing.T) {
+	root := fakeProject(t)
+	sess := &Session{Paths: project.At(root), UI: &recordingUI{}, PreferLocal: true, UserConfigPath: "nowhere.yaml"}
+
+	res := NewResolver(sess, true)
+	require.NotNil(t, res)
+
+	// PreferLocal makes every environment local, so a fast resolver
+	// probes all of them: nothing "fails" with the skip message.
+	rep := res.Check(context.Background())
+	for _, row := range rep {
+		if row.Stage == onboard.Deployment {
+			assert.NotContains(t, row.Detail, "not probed")
+		}
+	}
 }

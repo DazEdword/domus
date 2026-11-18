@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/spf13/cobra"
 )
 
@@ -37,21 +39,20 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 
-			// init needs a human at the keyboard; without one, point at the
-			// hand-edit path instead of half-running a form UI.
+			// init needs a human; without one, print the hand-edit path.
 			opts := root.wizardOptions()
 			if !root.wizardAvailable(opts) {
 				root.render.Warn("init needs an interactive terminal — nothing was written.")
 				root.render.Note("Without one, create project.yaml by hand (see the README example or a")
 				root.render.Note("previous project), then work the checklist it unlocks:")
 				root.render.Blank()
-				renderChecklist(root.render, root.stageResolver(paths, true).Check(cmd.Context()))
+				views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(cmd.Context()))
 				return nil
 			}
 
 			_, err = runInitWizard(cmd.Context(), root, paths)
 			if errors.Is(err, forms.ErrAborted) {
-				// Decline or Ctrl+C: nothing was written — soft abort, not an error.
+				// Decline or Ctrl+C: nothing written — soft abort, not an error.
 				root.render.Warn("Setup aborted — nothing written.")
 				return nil
 			}
@@ -63,7 +64,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			// never SSH-dial to answer "what next".
 			root.render.Blank()
 			root.render.Note("Onboarding stages, derived from this project's files:")
-			renderChecklist(root.render, root.stageResolver(paths, true).Check(cmd.Context()))
+			views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(cmd.Context()))
 			root.render.Blank()
 			root.render.Note("Continue the walk:  domus onboard")
 			root.render.Note("Track this project in git — 'domus upgrade' refreshes managed")
@@ -76,10 +77,8 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 	return cmd
 }
 
-// ensureUserConfig creates the CLI config file before init's real work,
-// idempotently. Its failure warns but never blocks: project.yaml is what
-// this command is for, and a missing settings home only costs the user a
-// later 'domus config init'.
+// ensureUserConfig creates the CLI config file idempotently before init's
+// real work; failure warns but never blocks.
 func ensureUserConfig(root *RootCommand) {
 	path, err := root.userConfigPath()
 	if err != nil {
@@ -96,9 +95,8 @@ func ensureUserConfig(root *RootCommand) {
 	}
 }
 
-// runInitWizard is the interactive core of init: drive the form, write
-// project.yaml, seed the safety .gitignore. The init command and the
-// onboarding sequencer share it, so embedded and standalone cannot drift.
+// runInitWizard drives the form, writes project.yaml, seeds the safety
+// .gitignore. The init command and the walk share it.
 func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizardResult, error) {
 	res, err := runProjectWizard(ctx, paths, root.config, root.wizardOptions())
 	if err != nil {
@@ -108,8 +106,8 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 	root.render.Blank()
 	root.render.Success("Wrote " + res.Path)
 
-	// Seed the ignore rules BEFORE advising 'git init', so following
-	// that advice can never commit age keys.
+	// Seed ignores BEFORE advising 'git init', so following it can
+	// never commit age keys.
 	if created, err := project.SeedGitIgnore(paths.ProjectRoot); err != nil {
 		root.render.Warn("Could not seed .gitignore: " + err.Error())
 	} else if created {
@@ -118,11 +116,8 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 	return res, nil
 }
 
-// initPaths resolves init's target root. Unlike the other commands, init
-// runs BEFORE a project marker exists, so ErrNotFound falls back to cwd —
-// the wizard seeds from the built-in defaults (see project.DefaultBase).
-// Any other discovery error surfaces rather than being masked as "fresh
-// start".
+// initPaths resolves init's target root: ErrNotFound falls back to cwd
+// (the wizard seeds from defaults); other discovery errors surface.
 func (c *RootCommand) initPaths() (project.Paths, error) {
 	paths, err := c.projectPaths()
 	if err == nil {

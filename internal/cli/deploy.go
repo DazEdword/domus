@@ -1,105 +1,12 @@
 package cli
 
 import (
-	"context"
-	"fmt"
-
-	"github.com/dazedword/domus/internal/compose"
-	"github.com/dazedword/domus/internal/deploy"
-	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/app"
 	"github.com/spf13/cobra"
 )
 
-// renderBootstrapTable prints the step registry — STATE, STEP,
-// GUIDANCE — the deliverable of the bootstrap command: the human
-// checklist for a stack that is up but not yet usable. stepID narrows to
-// a single step ("" = all). Returns the registry's automatable count and
-// how many rows matched the filter.
-func renderBootstrapTable(ctx context.Context, r ui.Renderer, envName, stepID string) (automatable, matched int, err error) {
-	registered := deploy.Steps()
-	for _, s := range registered {
-		if s.Auto {
-			automatable++
-		}
-	}
-
-	var shown []deploy.Step
-	for _, s := range registered {
-		if stepID != "" && s.ID != stepID {
-			continue
-		}
-		shown = append(shown, s)
-	}
-	if stepID != "" && len(shown) == 0 {
-		return automatable, 0, fmt.Errorf("unknown bootstrap step %q — see 'domus deploy bootstrap --check -e %s'", stepID, envName)
-	}
-
-	r.Blank()
-	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps (%d automatable in this build)",
-		envName, len(registered), automatable))
-
-	rows := make([][]string, 0, len(shown))
-	for _, s := range shown {
-		// Phase 0: no probe exists, so classification cannot fail;
-		// StepDeps will carry access URLs and the vault once probes land.
-		status, err := s.Status(ctx, deploy.StepDeps{EnvName: envName})
-		if err != nil {
-			r.Warn(fmt.Sprintf("%s: probe failed — %v", s.ID, err))
-			continue
-		}
-		rows = append(rows, []string{status.String(), s.Service + "/" + s.ID + " — " + s.Title, s.Guidance})
-	}
-	r.Table(ui.Table{
-		Headers:   []string{"STATE", "STEP", "GUIDANCE"},
-		Rows:      rows,
-		StatusCol: 0,
-	})
-	return automatable, len(shown), nil
-}
-
-// performDeployUp is `domus deploy up`'s body AND the walk's Deployment
-// action — one place where the service wiring, the protected-environment
-// gate, the run and its receipt meet. completed=false reports a declined
-// risk gate (approve has already rendered its own note) with no error:
-// the command ends softly, the walk converts to onboard.ErrDeclined.
-// The walk always passes force=false: --yes accepts its offers and never
-// swallows a gate.
-func performDeployUp(ctx context.Context, root *RootCommand, paths project.Paths, envName string, wait, force bool) (completed bool, err error) {
-	svc := deploy.NewService(paths, root.progress(), root.streams())
-	svc.PreferLocal = root.cfg.GetBool("local")
-	root.warnStaleScaffold(svc.Paths)
-
-	cfg, err := svc.ConfigFor(envName)
-	if err != nil {
-		return false, err
-	}
-	ok, err := root.approve(upRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), force)
-	if err != nil || !ok {
-		return false, err
-	}
-	res, err := svc.Up(ctx, envName, wait)
-	if err != nil {
-		return false, err
-	}
-	RenderDeployOutcome(root.render, res)
-	return true, nil
-}
-
-// performEnvSetup scaffolds one environment's keys and vault — the body
-// of `domus deploy setup` and of the walk's Keys action alike. The
-// command keeps the verification receipt to itself: the walk renders the
-// same checklist at its own rhythm.
-func performEnvSetup(ctx context.Context, root *RootCommand, paths project.Paths, envName string) (*deploy.SetupResult, error) {
-	svc := deploy.NewSetupService(paths, root.progress(), root.streams())
-	root.warnStaleScaffold(paths)
-	return svc.Setup(ctx, envName)
-}
-
-// newDeployCommand assembles the deploy group from one builder per verb
-// (the pattern newOtelCommand established): each command's flags, risk
-// gate and body read as one small unit, and the assembly here is a
-// table of names, nothing more.
+// newDeployCommand assembles the deploy group: one builder per verb,
+// flags + one app call. Bodies and gates live in internal/app.
 func newDeployCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("deploy", "Deploy and manage Domus environments")
 	cmd.AddCommand(
@@ -129,7 +36,7 @@ func newDeployUpCommand(root *RootCommand) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = performDeployUp(cmd.Context(), root, paths, root.envName(), !upNoWait, upForce)
+			_, err = app.DeployUp(cmd.Context(), root.session(paths), root.envName(), !upNoWait, upForce)
 			return err
 		},
 	}
@@ -144,20 +51,11 @@ func newDeployDownCommand(root *RootCommand) *cobra.Command {
 		Use:   "down",
 		Short: "Stop all services, preserving data",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := root.deployService()
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-			cfg, err := svc.ConfigFor(envName)
-			if err != nil {
-				return err
-			}
-			ok, err := root.approve(downRisk(envName, cfg), downForce)
-			if err != nil || !ok {
-				return err
-			}
-			return svc.Down(cmd.Context(), envName)
+			return app.DeployDown(cmd.Context(), root.session(paths), root.envName(), downForce)
 		},
 	}
 	addForceFlag(down, &downForce, "skip the protected-environment confirmation")
@@ -170,26 +68,11 @@ func newDeployDestroyCommand(root *RootCommand) *cobra.Command {
 		Use:   "destroy",
 		Short: "Stop and remove all services and data",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := root.deployService()
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-			cfg, err := svc.ConfigFor(envName)
-			if err != nil {
-				return err
-			}
-			r := destroyRisk(envName, cfg)
-			root.render.Warn("This will delete all " + envName + " data!")
-			if destroyForce {
-				root.renderRiskDetails(r)
-				return svc.Destroy(cmd.Context(), envName)
-			}
-			ok, err := root.approve(r, false)
-			if err != nil || !ok {
-				return err
-			}
-			return svc.Destroy(cmd.Context(), envName)
+			return app.DeployDestroy(cmd.Context(), root.session(paths), root.envName(), destroyForce)
 		},
 	}
 	addForceFlag(destroy, &destroyForce, "skip the confirmation prompt")
@@ -216,25 +99,11 @@ func newDeployHealthCommand(root *RootCommand) *cobra.Command {
 		Use:   "health",
 		Short: "Check the health status of all services (exits non-zero when not running)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := root.deployService()
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-			res, err := svc.Health(cmd.Context(), envName)
-			if err != nil {
-				return err
-			}
-			// Local and remote render identically: the remote listing
-			// dials the daemon through the same SSH transport Ps uses.
-			renderContainers(root.render, res.Containers)
-			renderHealth(root.render, res.Health, envName)
-			// Like `env generate --check`, the verdict doubles as the
-			// exit code: scripts and CI can gate on health directly.
-			if res.Health.Status != compose.HealthRunning {
-				return fmt.Errorf("environment %s is %s", envName, res.Health.Status)
-			}
-			return nil
+			return app.Health(cmd.Context(), root.session(paths), root.envName())
 		},
 	}
 }
@@ -245,20 +114,11 @@ func newDeployPsCommand(root *RootCommand) *cobra.Command {
 		Use:   "ps",
 		Short: "Show the status of all services",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, err := root.deployService()
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			if psRaw {
-				// The escape hatch: docker's own words, unparsed.
-				return svc.RawPs(cmd.Context(), root.envName())
-			}
-			res, err := svc.Ps(cmd.Context(), root.envName())
-			if err != nil {
-				return err
-			}
-			renderContainers(root.render, res.Containers)
-			return nil
+			return app.DeployPs(cmd.Context(), root.session(paths), root.envName(), psRaw)
 		},
 	}
 	ps.Flags().BoolVar(&psRaw, "raw", false, "stream unmediated 'docker compose ps' output (local or over SSH) instead of the parsed table")
@@ -286,20 +146,11 @@ func newDeployRestartCommand(root *RootCommand) *cobra.Command {
 		Use:   "restart",
 		Short: "Restart all services",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := root.deployService()
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-			cfg, err := svc.ConfigFor(envName)
-			if err != nil {
-				return err
-			}
-			ok, err := root.approve(restartRisk(envName, cfg), restartForce)
-			if err != nil || !ok {
-				return err
-			}
-			return svc.Restart(cmd.Context(), envName)
+			return app.DeployRestart(cmd.Context(), root.session(paths), root.envName(), restartForce)
 		},
 	}
 	addForceFlag(restart, &restartForce, "skip the protected-environment confirmation")
@@ -321,17 +172,13 @@ func newDeployValidateCommand(root *RootCommand) *cobra.Command {
 }
 
 func newDeploySetupCommand(root *RootCommand) *cobra.Command {
-	// The line the two words risk blurring — setup scaffolds files
-	// before the stack exists; bootstrap initializes app state after the
-	// stack is up — is stated in bootstrap's help; this command owns the
-	// scaffolding side.
+	// setup scaffolds before the stack exists; bootstrap is after (see
+	// bootstrap's help). This command owns the scaffolding side.
 	return &cobra.Command{
 		Use:   "setup",
 		Short: "Scaffold a new environment (directories, age keys, templates)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Explicit means the -e/--env flag OR DOMUS_ENV — the same
-			// contract envName applies everywhere else, so an operator who
-			// pins the env var is not failed for "not typing it".
+			// Explicit means -e/--env OR DOMUS_ENV, same as everywhere.
 			if !root.envExplicit() {
 				return errEnvRequired
 			}
@@ -339,22 +186,14 @@ func newDeploySetupCommand(root *RootCommand) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := performEnvSetup(cmd.Context(), root, paths, root.envName())
+			sess := root.session(paths)
+			res, err := app.EnvSetup(cmd.Context(), sess, root.envName())
 			if err != nil {
 				return err
 			}
-
-			// The old static "Next steps" block asserted success; the
-			// shared checklist VERIFIES it — an operator who never fills
-			// DESEC_TOKEN sees the open secrets row immediately, with the
-			// command that would surface it.
-			root.render.Blank()
-			root.render.Success("Environment setup complete for " + res.EnvName)
-			root.render.Note("Verified against the files this run wrote:")
-			rep := root.stageResolver(paths, true).Check(cmd.Context())
-			renderChecklist(root.render, rep.ForEnv(res.EnvName))
-			root.render.Blank()
-			root.render.Note("Continue: domus onboard -e " + res.EnvName)
+			// The receipt VERIFIES against the derived checklist; it
+			// never asserts success.
+			app.SetupReceipt(cmd.Context(), sess, res)
 			return nil
 		},
 	}
@@ -377,27 +216,11 @@ func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 			"(no verdict exists to fail on). --step narrows to one step.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if _, err := root.requireProject(); err != nil {
-				return err
-			}
-			envName := root.envName()
-
-			automatable, matched, err := renderBootstrapTable(cmd.Context(), root.render, envName, bootstrapStep)
+			paths, err := root.requireProject()
 			if err != nil {
 				return err
 			}
-			if bootstrapCheck || matched == 0 {
-				return nil
-			}
-			if automatable == 0 {
-				root.render.Note("No steps are automatable yet — the table above is the checklist.")
-				return nil
-			}
-			// The invariant, enforced by code rather than comment: a step
-			// flips Auto only in the same change that lands its runner.
-			// Until such a change exists this line is unreachable, and
-			// when one exists this error is the bug report it replaces.
-			return fmt.Errorf("%d bootstrap step(s) report Auto without a wired runner — bug in this domus build", automatable)
+			return app.Bootstrap(cmd.Context(), root.session(paths), root.envName(), bootstrapStep, bootstrapCheck)
 		},
 	}
 	bootstrap.Flags().StringVar(&bootstrapStep, "step", "", "limit the table to one step id")
@@ -405,9 +228,8 @@ func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 	return bootstrap
 }
 
-// newOtelCommand builds the observability-stack subcommand group. The OTEL
-// stack shares the deploy service's transport but is a separate lifecycle
-// concern, so it owns its own group builder.
+// newOtelCommand builds the OTEL stack group: shared transport, separate
+// lifecycle.
 func newOtelCommand(root *RootCommand) *cobra.Command {
 	otel := groupCmd("otel", "Manage the observability (OTEL) stack")
 

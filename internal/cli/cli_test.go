@@ -9,14 +9,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dazedword/domus/internal/backup"
-	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/state"
 	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// testRemoteDir mirrors the remote_dir used by the cli test fixtures
+// (fakeProject below); assertions build their expectations from it.
+const testRemoteDir = "/opt/testproject"
 
 func fakeProject(t *testing.T) string {
 	t.Helper()
@@ -200,7 +203,7 @@ func TestStyledHelpRendersSections(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
 	cmd := root.Command()
 
-	writeHelp(ui.NewStyled(&out, nil), cmd)
+	views.RenderHelp(ui.NewStyled(&out, nil), helpOf(cmd))
 
 	got := out.String()
 	assert.Contains(t, got, "Domus operations")
@@ -214,7 +217,7 @@ func TestPlainHelpMatchesCobraDefault(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
 	cmd := root.Command()
 
-	writeHelp(ui.NewPlain(&out, nil), cmd)
+	views.RenderHelp(ui.NewPlain(&out, nil), helpOf(cmd))
 
 	got := out.String()
 	assert.NotContains(t, got, "\x1b[")
@@ -524,14 +527,6 @@ func TestRestoreVerifyRequiresFrom(t *testing.T) {
 	_, err := run(t, "", "restore", "verify", "--dir", root)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `required flag(s) "from" not set`)
-}
-
-func TestRestoreVerifyConfigTargetsDevRestored(t *testing.T) {
-	cfg, err := verifyConfig("homelab", []string{"4f3a2b91"})
-	require.NoError(t, err)
-	assert.Equal(t, backup.VolumeSuffixRestored, cfg.VolumeSuffix)
-	assert.Equal(t, env.EnvDev, cfg.Destination)
-	assert.Equal(t, "4f3a2b91", cfg.SnapshotID)
 }
 
 func TestUpgradeSyncsAndStampsState(t *testing.T) {

@@ -9,11 +9,14 @@ import (
 	"os"
 	"strings"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -29,8 +32,8 @@ type VersionInfo struct {
 	Date    string
 }
 
-// RootCommand owns the root domus command, its Viper config, the CLI user
-// config store, and the active renderer (styled or plain).
+// RootCommand owns the root domus command, its Viper config, the user
+// config store, and the active renderer.
 type RootCommand struct {
 	cfg     *viper.Viper
 	config  *config.Manager
@@ -39,9 +42,7 @@ type RootCommand struct {
 	in      io.Reader
 	out     io.Writer
 	version VersionInfo
-	// pflags is set by Command(); env resolution checks whether --env was
-	// explicitly provided, which Viper's bound-flag lookup hides behind
-	// the flag's default value.
+	// pflags lets env resolution see whether --env was explicitly set.
 	pflags *pflag.FlagSet
 }
 
@@ -81,9 +82,8 @@ func ExecuteWithArgs(ctx context.Context, args []string, in io.Reader, out io.Wr
 	return cmd.ExecuteContext(ctx)
 }
 
-// NewViper creates a Viper instance configured with the DOMUS_ env prefix.
-// The replacer covers both separator styles — "-" for today's flat keys,
-// "." for any nested key — so AutomaticEnv never looks for a literal dot.
+// NewViper creates a Viper with the DOMUS_ prefix; the replacer maps both
+// "-" and "." separators so AutomaticEnv never seeks a literal dot.
 func NewViper() *viper.Viper {
 	v := viper.New()
 	v.SetEnvPrefix("DOMUS")
@@ -107,10 +107,9 @@ func (c *RootCommand) Command() *cobra.Command {
 			if err := c.initConfig(configFile); err != nil {
 				return err
 			}
-			c.render = ui.New(c.cfg, c.out, c.in)
-			// Ctrl+C must abort a blocked prompt too, not just running
-			// subprocesses: main's signal.NotifyContext cancels this context
-			// and the renderer turns that into ui.ErrInterrupted.
+			c.render = ui.New(c.uiSettings(), c.out, c.in)
+			// Ctrl+C must abort blocked prompts too: the renderer turns
+			// the cancelled context into ui.ErrInterrupted.
 			if i, ok := c.render.(ui.Interruptible); ok {
 				i.WithContext(cmd.Context())
 			}
@@ -131,8 +130,7 @@ func (c *RootCommand) Command() *cobra.Command {
 	}
 	c.pflags = pf
 
-	// Help runs outside PersistentPreRunE, so the renderer (and config) are
-	// (re)built here; cobra propagates this func to all subcommands.
+	// Help runs outside PersistentPreRunE: rebuild config+renderer here.
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
 		c.customHelpWrapper(cmd, configFile)
 	})
@@ -155,9 +153,8 @@ func (c *RootCommand) Command() *cobra.Command {
 	return rootCmd
 }
 
-// groupCmd creates a command group that prints help when run bare and fails
-// with a clear error on unknown subcommands (cobra skips arg validation for
-// non-runnable parents, so a RunE is required).
+// groupCmd creates a command group: help when run bare, error on unknown
+// subcommands (cobra skips arg validation for non-runnable parents).
 func groupCmd(use, short string) *cobra.Command {
 	return &cobra.Command{
 		Use:   use,
@@ -169,8 +166,14 @@ func groupCmd(use, short string) *cobra.Command {
 	}
 }
 
-// firstArg returns args[0], or "" when no positional argument was given —
-// the shared shape of the optional [service] argument on logs/shell.
+// addForceFlag declares the shared --force/-y escape hatch on a gated
+// command; desc distinguishes protected-environment gates from always-on
+// prompts.
+func addForceFlag(cmd *cobra.Command, target *bool, desc string) {
+	cmd.Flags().BoolVarP(target, "force", "y", false, desc)
+}
+
+// firstArg returns args[0] or "" — the optional [service] argument shape.
 func firstArg(args []string) string {
 	if len(args) > 0 {
 		return args[0]
@@ -178,63 +181,35 @@ func firstArg(args []string) string {
 	return ""
 }
 
-// customHelpWrapper renders help through the active renderer: plain text in
-// plain mode, section headers styled with lipgloss otherwise.
+// customHelpWrapper renders help through the active renderer.
 func (c *RootCommand) customHelpWrapper(cmd *cobra.Command, configFile string) {
-	// Help is the one surface that must stay useful even when the config is
-	// broken: the user needs to find the --config flag to point elsewhere.
-	// Commands hard-fail on the same error via PersistentPreRunE.
+	// Help stays useful even with a broken config: it is how the user
+	// finds --config. Commands hard-fail on the same error.
 	_ = c.initConfig(configFile)
-	writeHelp(ui.New(c.cfg, c.out, c.in), cmd)
+	views.RenderHelp(ui.New(c.uiSettings(), c.out, c.in), helpOf(cmd))
 }
 
-var helpSections = map[string]bool{
-	"Usage:":                    true,
-	"Aliases:":                  true,
-	"Examples:":                 true,
-	"Available Commands:":       true,
-	"Flags:":                    true,
-	"Global Flags:":             true,
-	"Additional help topics:":   true,
-	"Additional help commands:": true,
-}
-
-func writeHelp(render ui.Renderer, cmd *cobra.Command) {
-	out := render.Out()
-
+// helpOf converts cobra's help into the plain data views.RenderHelp draws.
+func helpOf(cmd *cobra.Command) views.Help {
 	description := cmd.Long
 	if description == "" {
 		description = cmd.Short
 	}
+	return views.Help{Description: description, Usage: cmd.UsageString()}
+}
 
-	if render.Plain() {
-		_, _ = fmt.Fprintln(out, description)
-		_, _ = fmt.Fprintln(out)
-		_, _ = fmt.Fprint(out, cmd.UsageString())
-		return
-	}
-
-	render.Header(description)
-	render.Blank()
-	for _, line := range strings.Split(strings.TrimRight(cmd.UsageString(), "\n"), "\n") {
-		switch {
-		case line == "":
-			render.Blank()
-		case helpSections[line]:
-			render.Header(line)
-		default:
-			_, _ = fmt.Fprintln(out, line)
-		}
+// uiSettings resolves the renderer settings from Viper; NO_COLOR and
+// non-TTY forcing are ui's call at construction.
+func (c *RootCommand) uiSettings() ui.Settings {
+	return ui.Settings{
+		Plain: c.cfg.GetBool("plain"),
+		Theme: c.cfg.GetString("theme"),
 	}
 }
 
-// initConfig loads the optional user config file into Viper. Absence is
-// fine — the file is optional, so flags and env drive everything when it is
-// not there (including an explicit --config path that does not exist: that
-// is how 'env activate' bootstraps a fresh file). Everything else —
-// malformed YAML, unreadable file — is a real error: silently running on
-// defaults while the user believes their config applies is worse than
-// failing early.
+// initConfig loads the optional user config into Viper. Absence is fine
+// (flags and env drive everything); a malformed or unreadable file is a
+// real error — running on silent defaults would be worse.
 func (c *RootCommand) initConfig(configFile string) error {
 	if configFile != "" {
 		c.cfg.SetConfigFile(configFile)
@@ -249,18 +224,15 @@ func (c *RootCommand) initConfig(configFile string) error {
 	return nil
 }
 
-// configIsAbsent reports whether err means "no config file found": the
-// search-path miss or an explicit path that does not exist. Parse and
-// permission errors are not absence.
+// configIsAbsent reports "no config file found"; parse and permission
+// errors are not absence.
 func configIsAbsent(err error) bool {
 	var notFound viper.ConfigFileNotFoundError
 	return errors.As(err, &notFound) || errors.Is(err, fs.ErrNotExist)
 }
 
-// envName returns the resolved target environment. Precedence: an explicit
-// --env flag or DOMUS_ENV, then the workspace file's remembered
-// environment for the current project, then the global env key in the user
-// config file (legacy form, still honored), then the --env default (dev).
+// envName resolves the target environment: explicit flag/env > project
+// workspace memory > global config key > the default (dev).
 func (c *RootCommand) envName() string {
 	if c.envExplicit() {
 		return c.cfg.GetString("env")
@@ -271,16 +243,12 @@ func (c *RootCommand) envName() string {
 	return c.cfg.GetString("env")
 }
 
-// envExplicit reports whether --env or DOMUS_ENV was set for this
-// invocation: either one outranks every stored activation.
+// envExplicit: an explicit --env/DOMUS_ENV outranks every activation.
 func (c *RootCommand) envExplicit() bool {
 	return (c.pflags != nil && c.pflags.Changed("env")) || os.Getenv("DOMUS_ENV") != ""
 }
 
-// projectScopedEnv returns the environment remembered for the current
-// project, or "" outside a project and when nothing is activated for it.
-// Workspace memory lives in workspaces.yaml beside the loaded config file
-// (see config.WorkspacePath).
+// projectScopedEnv returns the workspace-remembered environment, or "".
 func (c *RootCommand) projectScopedEnv() string {
 	paths, err := c.projectPaths()
 	if err != nil {
@@ -293,13 +261,29 @@ func (c *RootCommand) projectScopedEnv() string {
 	return c.userCfg.WorkspaceEnv(wsPath, paths.ProjectRoot)
 }
 
-// projectPaths resolves the domus project root: --dir flag, DOMUS_DIR,
-// then an upward search from the current directory.
+// projectPaths resolves the project root: --dir, DOMUS_DIR, upward search.
 func (c *RootCommand) projectPaths() (project.Paths, error) {
 	if d := c.cfg.GetString("dir"); d != "" {
 		return project.At(d), nil
 	}
 	return project.Discover("")
+}
+
+// session assembles the app.Session — the CLI's whole contribution beyond
+// cobra: resolved paths, env, preferences, streams, and the terminal UI.
+func (c *RootCommand) session(paths project.Paths) *app.Session {
+	userCfgPath, _ := c.userConfigPath()
+	return &app.Session{
+		Paths:          paths,
+		EnvName:        c.envName(),
+		EnvPinned:      c.envExplicit(),
+		PreferLocal:    c.cfg.GetBool("local"),
+		Version:        c.version.Version,
+		UserConfigPath: userCfgPath,
+		VCSAdvisory:    c.cfg.GetString("warnings.vcs") != "off",
+		UI:             terminalUI{render: c.render},
+		Streams:        c.streams(),
+	}
 }
 
 // deployService builds the deploy service for the resolved project.
@@ -313,7 +297,17 @@ func (c *RootCommand) deployService() (*deploy.Service, error) {
 	return svc, nil
 }
 
-// requireProject renders a fatal error when the project root is unresolved.
+// progress exposes the active renderer as the services' console.Progress.
+func (c *RootCommand) progress() console.Progress {
+	return c.render
+}
+
+// streams wires subprocess IO to the CLI's own: shared stdout, inherited stdin.
+func (c *RootCommand) streams() console.Streams {
+	return console.Streams{Stdin: c.in, Stdout: c.out, Stderr: c.out}
+}
+
+// requireProject fails when the project root is unresolved.
 func (c *RootCommand) requireProject() (project.Paths, error) {
 	paths, err := c.projectPaths()
 	if err != nil {
@@ -322,9 +316,8 @@ func (c *RootCommand) requireProject() (project.Paths, error) {
 	return paths, nil
 }
 
-// wizardAvailable gates the interactive commands: styled forms need a
-// full TTY, accessible forms at least a terminal stdin. Otherwise they
-// point at their scripted paths instead of half-running the UI.
+// wizardAvailable: styled forms need a full TTY, accessible forms a
+// terminal stdin; otherwise commands point at their scripted paths.
 func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
 	if ui.IsInteractive(c.in, c.out) {
 		return true
@@ -332,10 +325,9 @@ func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
 	return opts.Accessible && ui.IsTerminalReader(c.in)
 }
 
-// wizardOptions maps CLI presentation onto form options: the plain
-// renderer opts into accessible line prompts; an explicit theme becomes the
-// palette; auto leaves it empty so forms paint from the live terminal
-// detection huh does.
+// wizardOptions maps presentation onto form options: plain → accessible
+// line prompts; an explicit theme → the palette; auto → empty, so forms
+// paint from huh's live terminal detection.
 func (c *RootCommand) wizardOptions() forms.Options {
 	if c.render == nil || c.render.Plain() {
 		return forms.Options{Accessible: true}
@@ -344,6 +336,6 @@ func (c *RootCommand) wizardOptions() forms.Options {
 	if !ui.ExplicitTheme(theme) {
 		return forms.Options{}
 	}
-	// Only explicit themes get here; StylesFor ignores the bool for them.
+	// Only explicit themes get here.
 	return forms.Options{Palette: ui.StylesFor(theme, false).Colors()}
 }

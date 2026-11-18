@@ -1,4 +1,4 @@
-package cli
+package app
 
 import (
 	"context"
@@ -9,24 +9,22 @@ import (
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/onboard"
-	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/ui"
 )
 
-func (c *RootCommand) stageResolver(paths project.Paths, fast bool) *onboard.Resolver {
-	userCfgPath, _ := c.userConfigPath()
-
-	res := onboard.NewResolver(paths, userCfgPath)
-	dsvc := deploy.NewService(paths, nil, console.Streams{})
-	dsvc.PreferLocal = c.cfg.GetBool("local")
+// NewResolver assembles the derivation for a session; fast skips probes
+// that would SSH-dial — the contract status and receipts run under.
+func NewResolver(s *Session, fast bool) *onboard.Resolver {
+	res := onboard.NewResolver(s.Paths, s.UserConfigPath)
+	dsvc := deploy.NewService(s.Paths, nil, console.Streams{})
+	dsvc.PreferLocal = s.PreferLocal
 
 	res.PsProbe = deploymentProbe(dsvc, fast)
 	res.StepsProbe = func(context.Context, string) ([]onboard.FirstStartStep, error) {
 		registered := deploy.Steps()
 		out := make([]onboard.FirstStartStep, 0, len(registered))
-		for _, s := range registered {
+		for _, st := range registered {
 			out = append(out, onboard.FirstStartStep{
-				ID: s.ID, Service: s.Service, Title: s.Title, Automated: s.Auto,
+				ID: st.ID, Service: st.Service, Title: st.Title, Automated: st.Auto,
 			})
 		}
 		return out, nil
@@ -50,31 +48,16 @@ func deploymentProbe(dsvc *deploy.Service, fast bool) onboard.DeploymentProbe {
 	}
 }
 
-func renderChecklist(r ui.Renderer, rep onboard.Report) {
-	rows := make([]ui.CheckRow, 0, len(rep))
-	for _, res := range rep {
-		label := string(res.Stage)
-		if res.Env != "" {
-			label += " " + res.Env
+// ValidateEnvSelection fails a pinned -e that names no environment in the
+// loaded project, before any walk or checklist renders.
+func ValidateEnvSelection(s *Session, res *onboard.Resolver) error {
+	if !s.EnvPinned {
+		return nil
+	}
+	if proj := res.Project(); proj != nil {
+		if proj.Environments[s.EnvName].Name == "" {
+			return fmt.Errorf("invalid environment: %s", s.EnvName)
 		}
-		rows = append(rows, ui.CheckRow{
-			Status: checkStatus(res.Status),
-			Label:  label,
-			Detail: res.Detail,
-			Hint:   res.Hint,
-		})
 	}
-	r.Checklist(rows)
-}
-
-func checkStatus(s onboard.Status) ui.CheckStatus {
-	switch s {
-	case onboard.Done:
-		return ui.CheckDone
-	case onboard.Missing:
-		return ui.CheckMissing
-	case onboard.Blocked:
-		return ui.CheckBlocked
-	}
-	return ui.CheckUnverified
+	return nil
 }

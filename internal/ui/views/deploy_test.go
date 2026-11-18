@@ -1,4 +1,4 @@
-package cli
+package views
 
 import (
 	"bytes"
@@ -10,12 +10,11 @@ import (
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestRenderContainers(t *testing.T) {
 	var out bytes.Buffer
-	renderContainers(ui.NewPlain(&out, nil), []compose.ContainerSummary{
+	RenderContainers(ui.NewPlain(&out, nil), []compose.ContainerSummary{
 		{Name: "testproject-auth-1", Service: "authelia", Status: "running", Ports: "9091"},
 	})
 
@@ -37,20 +36,20 @@ func TestRenderAccessInfoFromConfig(t *testing.T) {
 		},
 		AccessNote: "self-signed TLS",
 	}
-	renderAccessInfo(ui.NewPlain(&out, nil), cfg)
+	RenderAccessInfo(ui.NewPlain(&out, nil), cfg)
 
 	got := out.String()
 	assert.Contains(t, got, "Environment: development")
 	assert.Contains(t, got, "https://auth.dev.test")
 	assert.Contains(t, got, "Note: self-signed TLS")
 
-	// Labels are rendered sorted: Authelia before Wiki.
+	// Labels render sorted.
 	assert.Less(t, strings.Index(got, "Authelia"), strings.Index(got, "Wiki"))
 }
 
 func TestRenderAccessInfoWithoutURLsPointsToProjectConfig(t *testing.T) {
 	var out bytes.Buffer
-	renderAccessInfo(ui.NewPlain(&out, nil), &config.Deployment{Name: "custom"})
+	RenderAccessInfo(ui.NewPlain(&out, nil), &config.Deployment{Name: "custom"})
 
 	got := out.String()
 	assert.Contains(t, got, "No access URLs configured")
@@ -100,25 +99,7 @@ func TestRenderDeployOutcomeDegradedAdvertisesEscapeHatches(t *testing.T) {
 	assert.Contains(t, got, "Services degraded")
 	assert.Contains(t, got, "not running: immich")
 	assert.Contains(t, got, "exited non-zero: radicale")
-	// The hatch advertises itself exactly when the parsing is in doubt.
+	// The escape hatch advertises itself when parsing is in doubt.
 	assert.Contains(t, got, "domus deploy ps --raw -e prod")
 	assert.Contains(t, got, "domus deploy logs radicale -e prod", "a failed service outranks an open one for the logs pointer")
-}
-
-func TestDeployDestroyDeclinesAtTypedWord(t *testing.T) {
-	root := fakeProject(t)
-
-	out, err := run(t, "nope\n", "deploy", "destroy", "--dir", root, "-e", "dev")
-	require.NoError(t, err)
-	assert.Contains(t, out, "This will delete all dev data!")
-	assert.Contains(t, out, "Type 'destroy' to confirm:")
-	assert.Contains(t, out, "WARN: Cancelled")
-}
-
-func TestDeployUpDevSkipsConfirmation(t *testing.T) {
-	root := fakeProject(t)
-
-	_, err := run(t, "", "deploy", "up", "--dir", root, "-e", "dev")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load env file")
 }

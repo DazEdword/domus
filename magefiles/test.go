@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dazedword/domus/internal/cli"
 	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
@@ -19,6 +18,7 @@ import (
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
 )
@@ -258,7 +258,7 @@ func deployDev(paths Paths) error {
 	if err != nil {
 		return err
 	}
-	cli.RenderDeployOutcome(render, res)
+	views.RenderDeployOutcome(render, res)
 	if err := bringUpDevInstance(); err != nil {
 		return err
 	}
