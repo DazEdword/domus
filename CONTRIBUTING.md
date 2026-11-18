@@ -40,7 +40,7 @@ Please be respectful and constructive in all interactions. We're building softwa
 
 ### Prerequisites
 
-- Go 1.26+
+- Go 1.27+
 - Docker and Docker Compose
 - Mage (`go install github.com/magefile/mage@v1.17.2`)
 - age and SOPS (domus shells out to `age-keygen` and `sops` for keypairs and secret sealing)
