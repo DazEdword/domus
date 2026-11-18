@@ -14,5 +14,5 @@
       {{ admin_username }} ALL=(ALL:ALL) NOPASSWD: ALL
     owner: root
     group: root
-    mode: '0440'
-    validate: 'visudo -cf %s'
+    mode: "0440"
+    validate: "visudo -cf %s"

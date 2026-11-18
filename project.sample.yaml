@@ -139,11 +139,41 @@ environments:
     lldap:
       groups: [admin, family]
       users:
-        - {id: fc-admin, email: admin@dev.home, display_name: Admin, groups: [admin], password: dev-admin-2026}
-        - {id: parent1, email: parent1@dev.home, display_name: Parent One, groups: [admin, family], password: parent1dev}
-        - {id: parent2, email: parent2@dev.home, display_name: Parent Two, groups: [admin, family], password: parent2dev}
-        - {id: child, email: child@dev.home, display_name: Child, groups: [family], password: childdev2026}
-        - {id: playwright-bot, email: playwright-bot@dev.home, display_name: Playwright Bot, groups: [family], password: pw-bot-dev-2026}
+        - {
+            id: fc-admin,
+            email: admin@dev.home,
+            display_name: Admin,
+            groups: [admin],
+            password: dev-admin-2026,
+          }
+        - {
+            id: parent1,
+            email: parent1@dev.home,
+            display_name: Parent One,
+            groups: [admin, family],
+            password: parent1dev,
+          }
+        - {
+            id: parent2,
+            email: parent2@dev.home,
+            display_name: Parent Two,
+            groups: [admin, family],
+            password: parent2dev,
+          }
+        - {
+            id: child,
+            email: child@dev.home,
+            display_name: Child,
+            groups: [family],
+            password: childdev2026,
+          }
+        - {
+            id: playwright-bot,
+            email: playwright-bot@dev.home,
+            display_name: Playwright Bot,
+            groups: [family],
+            password: pw-bot-dev-2026,
+          }
     # External services: edge-hosted stacks outside this compose project
     # (own repo, own compose, attached to the shared <slug>-edge network —
     # here domusclouddemo-edge, created manually once per host). Presence =
@@ -252,23 +282,23 @@ environments:
       seafile_smtp_user: hello@example.net
       seafile_smtp_insecure: false
       resources:
-        caddy: {memory: 128M, cpus: "0.5"}
-        authelia: {memory: 256M, cpus: "0.5"}
-        lldap: {memory: 128M, cpus: "0.25"}
-        radicale: {memory: 64M, cpus: "0.25"}
-        postgres: {memory: 384M, cpus: "1.0"}
-        valkey: {memory: 64M, cpus: "0.25"}
-        immich-server: {memory: 1G, cpus: "1.0"}
-        immich-machine-learning: {memory: 512M, cpus: "0.5"}
-        seafile: {memory: 1G, cpus: "0.5"}
-        seafile-db: {memory: 256M, cpus: "0.5"}
-        affine-migration: {memory: 512M, cpus: "0.5"}
-        affine: {memory: 1G, cpus: "1.0"}
-        firefly-app: {memory: 512M, cpus: "0.5"}
-        firefly-cron: {memory: 64M, cpus: "0.1"}
-        kitchenowl-web: {memory: 64M, cpus: "0.1"}
-        kitchenowl-back: {memory: 256M, cpus: "0.5"}
-        restic-scheduler: {memory: 256M, cpus: "0.25"}
+        caddy: { memory: 128M, cpus: "0.5" }
+        authelia: { memory: 256M, cpus: "0.5" }
+        lldap: { memory: 128M, cpus: "0.25" }
+        radicale: { memory: 64M, cpus: "0.25" }
+        postgres: { memory: 384M, cpus: "1.0" }
+        valkey: { memory: 64M, cpus: "0.25" }
+        immich-server: { memory: 1G, cpus: "1.0" }
+        immich-machine-learning: { memory: 512M, cpus: "0.5" }
+        seafile: { memory: 1G, cpus: "0.5" }
+        seafile-db: { memory: 256M, cpus: "0.5" }
+        affine-migration: { memory: 512M, cpus: "0.5" }
+        affine: { memory: 1G, cpus: "1.0" }
+        firefly-app: { memory: 512M, cpus: "0.5" }
+        firefly-cron: { memory: 64M, cpus: "0.1" }
+        kitchenowl-web: { memory: 64M, cpus: "0.1" }
+        kitchenowl-back: { memory: 256M, cpus: "0.5" }
+        restic-scheduler: { memory: 256M, cpus: "0.25" }
     provision:
       host_alias: domusclouddemo
       group_alias: vps_servers
@@ -342,10 +372,15 @@ environments:
     lldap:
       groups: [admin, family]
       users:
-        - {id: fc-admin, email: admin@example.net, display_name: Admin, groups: [admin]}
-        - {id: parent1, email: parent1@example.net, display_name: Parent One, groups: [admin, family]}
-        - {id: parent2, email: parent2@example.net, display_name: Parent Two, groups: [family]}
-        - {id: family, email: hello@example.net, display_name: Family, groups: [family]}
+        - { id: fc-admin, email: admin@example.net, display_name: Admin, groups: [admin] }
+        - {
+            id: parent1,
+            email: parent1@example.net,
+            display_name: Parent One,
+            groups: [admin, family],
+          }
+        - { id: parent2, email: parent2@example.net, display_name: Parent Two, groups: [family] }
+        - { id: family, email: hello@example.net, display_name: Family, groups: [family] }
     # Self-managed apps on the edge — shape documented in the dev block above.
     external_services: {}
     compose:
@@ -365,23 +400,23 @@ environments:
       seafile_smtp_user: admin@example.net
       seafile_smtp_insecure: true
       resources:
-        caddy: {memory: 256M, cpus: "0.5"}
-        authelia: {memory: 512M, cpus: "0.5"}
-        lldap: {memory: 128M, cpus: "0.25"}
-        radicale: {memory: 128M, cpus: "0.25"}
-        postgres: {memory: 768M, cpus: "2.0"}
-        valkey: {memory: 256mb, cpus: "0.25"}
-        immich-server: {memory: 2G, cpus: "2.0"}
-        immich-machine-learning: {memory: 1G, cpus: "1.0"}
-        seafile: {memory: 1536M, cpus: "1.0"}
-        seafile-db: {memory: 512M, cpus: "0.5"}
-        affine-migration: {memory: 512M, cpus: "0.5"}
-        affine: {memory: 1G, cpus: "1.0"}
-        firefly-app: {memory: 512M, cpus: "0.5"}
-        firefly-cron: {memory: 64M, cpus: "0.1"}
-        kitchenowl-web: {memory: 64M, cpus: "0.1"}
-        kitchenowl-back: {memory: 256M, cpus: "0.5"}
-        restic-scheduler: {memory: 256M, cpus: "0.25"}
+        caddy: { memory: 256M, cpus: "0.5" }
+        authelia: { memory: 512M, cpus: "0.5" }
+        lldap: { memory: 128M, cpus: "0.25" }
+        radicale: { memory: 128M, cpus: "0.25" }
+        postgres: { memory: 768M, cpus: "2.0" }
+        valkey: { memory: 256mb, cpus: "0.25" }
+        immich-server: { memory: 2G, cpus: "2.0" }
+        immich-machine-learning: { memory: 1G, cpus: "1.0" }
+        seafile: { memory: 1536M, cpus: "1.0" }
+        seafile-db: { memory: 512M, cpus: "0.5" }
+        affine-migration: { memory: 512M, cpus: "0.5" }
+        affine: { memory: 1G, cpus: "1.0" }
+        firefly-app: { memory: 512M, cpus: "0.5" }
+        firefly-cron: { memory: 64M, cpus: "0.1" }
+        kitchenowl-web: { memory: 64M, cpus: "0.1" }
+        kitchenowl-back: { memory: 256M, cpus: "0.5" }
+        restic-scheduler: { memory: 256M, cpus: "0.25" }
     provision:
       host_alias: homelab
       group_alias: homelab_servers
