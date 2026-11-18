@@ -133,8 +133,3 @@ func (s *Session) RenderService() *render.Service {
 func (s *Session) ProvisionService() *provision.Service {
 	return provision.NewService(s.Paths, s.Streams)
 }
-
-// RestoreService builds the daemon-backed restore engine.
-func (s *Session) RestoreService() (RestoreService, error) {
-	return NewRestoreService(s.Paths)
-}

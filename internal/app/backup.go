@@ -68,7 +68,7 @@ func BackupRun(ctx context.Context, s *Session, envName string) error {
 		return err
 	}
 	if output != "" {
-		fmt.Fprint(s.Streams.Out(), output)
+		_, _ = fmt.Fprint(s.Streams.Out(), output)
 	}
 
 	s.UI.Success("Backup completed: " + envName)
@@ -88,7 +88,7 @@ func BackupList(ctx context.Context, s *Session, envName string) error {
 		return err
 	}
 	if output != "" {
-		fmt.Fprint(s.Streams.Out(), output)
+		_, _ = fmt.Fprint(s.Streams.Out(), output)
 	}
 
 	s.UI.Success("Snapshot list complete: " + envName)
@@ -108,7 +108,7 @@ func BackupVerify(ctx context.Context, s *Session, envName string) error {
 		return err
 	}
 	if output != "" {
-		fmt.Fprint(s.Streams.Out(), output)
+		_, _ = fmt.Fprint(s.Streams.Out(), output)
 	}
 
 	s.UI.Success("Backup verification complete: " + envName)

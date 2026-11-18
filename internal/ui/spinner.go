@@ -12,18 +12,18 @@ import (
 
 var spinDim = lipgloss.NewStyle().Faint(true)
 
-// Spin animates charm's dot spinner on one self-overwriting line while
-// a blocking step runs — the checklist derivation dialing remote
-// daemons, typically. The returned stop clears the line and waits for
-// the animation goroutine, so nothing interleaves with the output
-// that follows; it is safe to call twice. Callers on a plain
-// (ANSI-free) stream should not call Spin at all — a spinner is
-// animation, and plain output promises none.
+// Spin animates a clockwise spinner on one self-overwriting line while a
+// blocking step runs — the checklist derivation dialing remote daemons,
+// typically. MiniDot on purpose: charm's stock Dot spins counter-clockwise
+// (its gap travels down the left side, which reads as running backwards).
+// stop clears the line and waits for the animation goroutine, so nothing
+// interleaves with following output; safe to call twice. Plain streams
+// must not call Spin — plain output promises no animation.
 func Spin(w io.Writer, text string) (stop func()) {
 	if w == nil || text == "" {
 		return func() {}
 	}
-	sp := spinner.New(spinner.WithSpinner(spinner.Dot))
+	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	var once sync.Once

@@ -12,7 +12,6 @@ import (
 	"github.com/dazedword/domus/internal/backup"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/deploy"
-	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,10 +29,6 @@ func fakeProject(t *testing.T) string {
 	return root
 }
 
-func newSession(ui UI, root string) *Session {
-	return &Session{Paths: project.At(root), EnvName: "dev", UI: ui}
-}
-
 // recordingUI captures rendered lines (plain-renderer prefixes) and
 // answers confirmations from a queue; an empty queue declines like EOF.
 type recordingUI struct {
@@ -42,10 +37,8 @@ type recordingUI struct {
 	lines   []string
 	replies []string
 
-	// showChecklist records the last checklist for assertions.
-	checklists [][]string
-	plans      []string
-	risks      []Risk
+	plans []string
+	risks []Risk
 }
 
 func (u *recordingUI) line(text string) { u.lines = append(u.lines, text) }

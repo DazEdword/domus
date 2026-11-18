@@ -286,20 +286,15 @@ func (c *RootCommand) session(paths project.Paths) *app.Session {
 	}
 }
 
-// deployService builds the deploy service for the resolved project.
+// deployService builds the deploy service for the passthrough verbs
+// (logs, shell, validate, otel): the exact Session wiring the gated
+// flows use, never a second construction path that can drift.
 func (c *RootCommand) deployService() (*deploy.Service, error) {
 	paths, err := c.projectPaths()
 	if err != nil {
 		return nil, err
 	}
-	svc := deploy.NewService(paths, c.progress(), c.streams())
-	svc.PreferLocal = c.cfg.GetBool("local")
-	return svc, nil
-}
-
-// progress exposes the active renderer as the services' console.Progress.
-func (c *RootCommand) progress() console.Progress {
-	return c.render
+	return c.session(paths).DeployService(), nil
 }
 
 // streams wires subprocess IO to the CLI's own: shared stdout, inherited stdin.

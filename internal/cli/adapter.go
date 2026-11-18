@@ -124,7 +124,7 @@ func (s terminalWalk) Ask(q app.Offer) (bool, error) {
 	return run, nil
 }
 
-// Wait animates the dot spinner; plain output never animates.
+// Wait animates the spinner; plain output never animates.
 func (s terminalWalk) Wait(text string) func() {
 	if s.render.Plain() {
 		return func() {}
