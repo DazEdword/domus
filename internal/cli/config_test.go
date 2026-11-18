@@ -1,19 +1,3 @@
-// The test home for everything config-related at the CLI edge, in two
-// layers:
-//
-// Command surface — what cobra owns: help assembly, receipt wording,
-// argument arity, confirmation prompts, terminal gates, and the one
-// end-to-end round trip through the real editor. The contracts the
-// commands enforce (the documented file, the clobber policy, edit's
-// seed-validate flow, value parsing and merge) are pinned at their source
-// in internal/config; what is asserted here is only what the command says
-// and how it exits. Where a test spot-checks file contents it does so as
-// wiring proof — that the command reached the real path.
-//
-// Wizard — the interactive full-file flow (config_wizard.go). The real
-// store is deliberate there: the wizard's contract is that it writes (and
-// refuses to write) the very file the config package renders.
-
 package cli
 
 import (

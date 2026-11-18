@@ -45,6 +45,7 @@ func runConfigSetWizard(cmd *cobra.Command, root *RootCommand, path string) erro
 	root.render.Blank()
 	root.render.Success("Wrote " + res.Path)
 	root.render.Note("Settings take effect on the next command run.")
+
 	return nil
 }
 
