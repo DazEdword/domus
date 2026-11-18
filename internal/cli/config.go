@@ -3,11 +3,10 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
-	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/editor"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/spf13/cobra"
 )
@@ -199,16 +198,10 @@ func runConfigEdit(cmd *cobra.Command, root *RootCommand, path string) error {
 		root.render.Note("Created " + path + " with documented defaults — opening it.")
 	}
 
-	editor := editorCommand()
 	streams := root.streams()
 	root.render.Step("Editing " + path)
-	runner := &command.Manager{}
-	if err := runner.RunStream(cmd.Context(), command.StreamOptions{
-		Stdin:  streams.In(),
-		Stdout: streams.Out(),
-		Stderr: streams.Err(),
-	}, editor[0], append(editor[1:], path)...); err != nil {
-		return fmt.Errorf("failed to run editor %q: %w", editor[0], err)
+	if err := editor.Open(cmd.Context(), streams, path); err != nil {
+		return err
 	}
 
 	if err := root.userCfg.Validate(path); err != nil {
@@ -242,16 +235,4 @@ func runConfigRemove(root *RootCommand, path string, force bool) error {
 	root.render.Success("Removed " + path)
 	root.render.Note("Settings fall back to flags, DOMUS_* variables and defaults; 'domus config init' recreates the file.")
 	return nil
-}
-
-// editorCommand resolves the editor to launch: $VISUAL then $EDITOR (the
-// universal convention, matching the fallback the secrets service hands to
-// sops), split on whitespace so multi-word editors like "code -w" work.
-func editorCommand() []string {
-	for _, name := range []string{"VISUAL", "EDITOR"} {
-		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return strings.Fields(v)
-		}
-	}
-	return []string{"vi"}
 }

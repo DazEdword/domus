@@ -10,6 +10,7 @@ import (
 
 	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/editor"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
@@ -103,7 +104,8 @@ func (s *Service) checkPrereqs(envName string) error {
 }
 
 // Edit decrypts the encrypted secrets file into a temporary buffer, opens it in
-// $EDITOR (fallback: vi), and re-encrypts on save.
+// the user's editor (see internal/editor: $VISUAL then $EDITOR, fallback vi),
+// and re-encrypts on save.
 func (s *Service) Edit(ctx context.Context, envName string) error {
 	if err := s.checkPrereqs(envName); err != nil {
 		return err
@@ -111,17 +113,14 @@ func (s *Service) Edit(ctx context.Context, envName string) error {
 
 	secretsEnc := s.encryptedPath(envName)
 	ageKeyFile := s.ageKeyPath(envName)
-	editor := os.Getenv("EDITOR")
-	if editor == "" {
-		editor = "vi"
-	}
+	ed := editor.Value()
 
 	s.prog().Step("Editing encrypted secrets for " + envName)
 	return s.Exec.RunStream(ctx, command.StreamOptions{
 		Env: map[string]string{
 			"SOPS_AGE_KEY_FILE": ageKeyFile,
-			"EDITOR":            editor,
-			"VISUAL":            editor,
+			"EDITOR":            ed,
+			"VISUAL":            ed,
 		},
 		Stdin:  s.Streams.In(),
 		Stdout: s.Streams.Out(),
