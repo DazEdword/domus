@@ -13,14 +13,8 @@ import (
 
 // The wizard vocabulary — the abort sentinel, the presentation options,
 // and the palette — lives in internal/forms, shared with the config
-// wizard so both flows look and behave identically. These aliases let
-// callers spell them wizard.Options / wizard.Palette; the sentinel is
-// referred to as forms.ErrAborted, the one name every aborting flow
-// shares (see internal/cli/config.go).
-type (
-	Options = forms.Options
-	Palette = forms.Palette
-)
+// wizard (internal/cli/config_wizard.go) so both flows look and behave
+// identically.
 
 // Result reports what init wrote so the CLI can render next steps.
 type wizardResult struct {
@@ -54,7 +48,10 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 	}
 	answers.Normalize()
 	spec := answers.ToSpec(existing.Shared)
-	if _, err := spec.YAML(); err != nil { // validate before asking anything else
+	data, err := spec.YAML()
+	if err != nil {
+		// Validate before asking anything final: whatever the review
+		// confirms, the writer can produce — one render, checked once.
 		return nil, err
 	}
 
@@ -69,10 +66,6 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 		return nil, forms.ErrAborted
 	}
 
-	data, err := spec.YAML()
-	if err != nil {
-		return nil, err
-	}
 	proj, err := project.WriteSpec(cfg, paths, data)
 	if err != nil {
 		return nil, err
