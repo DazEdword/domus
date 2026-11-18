@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
@@ -98,4 +99,19 @@ func TestWizardOptionsAutoLeavesPaletteToForms(t *testing.T) {
 	// Empty palette: forms paints from huh's live terminal-background
 	// detection. The v1 COLORFGBG guess must not pre-bake this choice.
 	assert.Equal(t, forms.Options{}, root.wizardOptions())
+}
+
+// TestInitCreatesUserConfigFirst pins the phase-4 contract: the very first
+// act of `domus init` is creating the CLI config — before the
+// interactive-terminal gate, so even a scripted no-tty run leaves the
+// settings home ready for later runs.
+func TestInitCreatesUserConfigFirst(t *testing.T) {
+	path := xdgConfigFile(t)
+	dir := t.TempDir()
+
+	out, err := run(t, "", "init", "--dir", dir)
+	require.NoError(t, err)
+	assert.Contains(t, out, "Created CLI config: "+path)
+	assert.FileExists(t, path)
+	require.NoError(t, config.NewStore().Validate(path))
 }

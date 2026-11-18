@@ -1,3 +1,13 @@
+// The command surface of `domus config`: what cobra owns — help assembly,
+// receipt wording, argument arity, confirmation prompts, terminal gates,
+// and the end-to-end wiring from flags/env to the services. The contracts
+// these commands enforce (the documented file, the clobber policy,
+// edit's seed-validate round trip, value parsing and merge) are pinned at
+// their source in internal/config; what is asserted here is only what the
+// command says and how it exits. Where a test spot-checks file contents it
+// does so as wiring proof — that the command reached the real path — not
+// as a second home for the store's tests.
+
 package cli
 
 import (
@@ -22,43 +32,36 @@ func xdgConfigFile(t *testing.T) string {
 	return path
 }
 
-func TestConfigInitCreatesDocumentedDefaults(t *testing.T) {
+func TestConfigInitReceiptsFreshFile(t *testing.T) {
 	path := xdgConfigFile(t)
 
 	out, err := run(t, "", "config", "init")
 	require.NoError(t, err)
 	assert.Contains(t, out, "OK: Wrote "+path)
+	assert.Contains(t, out, "domus config edit")
 
+	// Wiring proof only: the documented-file contract is userconfig_test's.
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "env: dev")
-	assert.Contains(t, string(data), "# Fallback environment for checkouts")
-	require.NoError(t, config.NewStore().Validate(path))
-
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.EqualValues(t, 0o600, info.Mode().Perm(), "user config must not be world-readable")
 }
 
-func TestConfigInitNeverClobbers(t *testing.T) {
+func TestConfigInitRendersClobberGuidance(t *testing.T) {
 	path := xdgConfigFile(t)
 	require.NoError(t, os.WriteFile(path, []byte("theme: dark\n"), 0o600))
 
+	// An existing file is a clean no-op, said out loud, never an error;
+	// --force announces the loss before it happens. The policy itself —
+	// untouched vs replaced — is pinned by config.Store.Init tests.
 	out, err := run(t, "", "config", "init")
-	require.NoError(t, err) // existing file is a clean no-op, not an error
-	assert.Contains(t, out, "already exists")
-
-	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, "theme: dark\n", string(data), "init must not touch an existing file")
+	assert.Contains(t, out, "already exists")
+	assert.Contains(t, out, "Left untouched")
 
-	// --force is the declared escape hatch and says so out loud.
 	out, err = run(t, "", "config", "init", "--force")
 	require.NoError(t, err)
 	assert.Contains(t, out, "WARN: Overwriting")
-	data, err = os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), "env: dev")
+	assert.Contains(t, out, "OK: Wrote "+path)
 }
 
 func TestConfigHelpListsEverySchemaKey(t *testing.T) {
@@ -67,8 +70,8 @@ func TestConfigHelpListsEverySchemaKey(t *testing.T) {
 	assert.Contains(t, out, "USER CONFIG FILE KEYS")
 	assert.Contains(t, out, "precedence is flag > environment variable > file")
 
-	// The reflection contract: whatever fields the struct grows, the help
-	// already documents them. This test can never go stale.
+	// The reflection contract reaches the rendered help: whatever fields
+	// the struct grows, `domus config --help` already documents them.
 	for _, typ := range []reflect.Type{reflect.TypeOf(config.Config{})} {
 		for i := 0; i < typ.NumField(); i++ {
 			key := strings.ToLower(typ.Field(i).Name)
@@ -80,6 +83,12 @@ func TestConfigHelpListsEverySchemaKey(t *testing.T) {
 	}
 }
 
+// TestConfigEditRunsEditorAndValidates is the one round trip deliberately
+// driven end to end: $EDITOR through internal/editor into the store's
+// Edit use case and back to the receipts. Every other seam along that
+// path (seed, open, validate, resolve) is faked in its own package's
+// tests; this pins that the real wires connect, including a loud exit when
+// the saved file is invalid.
 func TestConfigEditRunsEditorAndValidates(t *testing.T) {
 	path := xdgConfigFile(t)
 	t.Setenv("VISUAL", "")
@@ -114,6 +123,9 @@ func TestConfigRemoveAsksFirst(t *testing.T) {
 	_, err := run(t, "", "config", "init")
 	require.NoError(t, err)
 
+	// The confirmation ceremony is command-layer by design (services take
+	// no approval parameters — see internal/console), so this is the
+	// remove flow's home test.
 	out, err := run(t, "n\n", "config", "remove")
 	require.NoError(t, err)
 	assert.Contains(t, out, "WARN: Aborted.")
@@ -128,19 +140,4 @@ func TestConfigRemoveAsksFirst(t *testing.T) {
 	out, err = run(t, "", "config", "remove", "-y")
 	require.NoError(t, err)
 	assert.Contains(t, out, "nothing to remove")
-}
-
-// TestInitCreatesUserConfigFirst pins the phase-4 contract: the very first
-// act of `domus init` is creating the CLI config — before the
-// interactive-terminal gate, so even a scripted no-tty run leaves the
-// settings home ready for later runs.
-func TestInitCreatesUserConfigFirst(t *testing.T) {
-	path := xdgConfigFile(t)
-	dir := t.TempDir()
-
-	out, err := run(t, "", "init", "--dir", dir)
-	require.NoError(t, err)
-	assert.Contains(t, out, "Created CLI config: "+path)
-	assert.FileExists(t, path)
-	require.NoError(t, config.NewStore().Validate(path))
 }

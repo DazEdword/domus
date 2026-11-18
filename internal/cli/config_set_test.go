@@ -1,15 +1,20 @@
+// The command surface of `domus config set`: how the store's key/value
+// operation is reached and reported through cobra. The operation itself —
+// normalisation, merge-preserves-others, documented bootstrap, every
+// validation message — is pinned by internal/config's set_test.go; these
+// tests only prove the command routes to it and speaks its outcome.
+
 package cli
 
 import (
 	"os"
 	"testing"
 
-	"github.com/dazedword/domus/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestConfigSetKeyCreatesDocumentedFile(t *testing.T) {
+func TestConfigSetKeyReportsTheEdit(t *testing.T) {
 	path := xdgConfigFile(t)
 
 	out, err := run(t, "", "config", "set", "theme", "dark")
@@ -17,58 +22,20 @@ func TestConfigSetKeyCreatesDocumentedFile(t *testing.T) {
 	assert.Contains(t, out, `OK: Set theme to "dark"`)
 	assert.Contains(t, out, "Wrote "+path)
 
+	// Wiring proof only: that the receipt names the file actually written.
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "theme: dark")
-	assert.Contains(t, string(data), "env: dev", "unset keys land on the documented defaults")
-	assert.Contains(t, string(data), "# Color theme for styled output")
-	require.NoError(t, config.NewStore().Validate(path))
-
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.EqualValues(t, 0o600, info.Mode().Perm())
 }
 
-func TestConfigSetKeyPreservesStoredSettings(t *testing.T) {
-	path := xdgConfigFile(t)
-	require.NoError(t, os.WriteFile(path,
-		[]byte("theme: dark\nplain: true\n"), 0o600))
-
-	_, err := run(t, "", "config", "set", "env", "prod")
-	require.NoError(t, err)
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	content := string(data)
-	assert.Contains(t, content, "env: prod")
-	assert.Contains(t, content, "theme: dark")
-	assert.Contains(t, content, "plain: true",
-		"a single-key edit rewrites the whole file with every other value kept")
-	assert.NotContains(t, content, "projects:",
-		"the retired workspace key never comes back")
-}
-
-func TestConfigSetKeyValidation(t *testing.T) {
+func TestConfigSetKeyErrorPropagates(t *testing.T) {
 	xdgConfigFile(t)
 
-	cases := []struct {
-		name    string
-		args    []string
-		wantErr string
-	}{
-		{"unknown key", []string{"color", "blue"}, `unknown config key "color"`},
-		{"retired projects key", []string{"projects", "/x dev"}, `unknown config key "projects"`},
-		{"theme outside the enum", []string{"theme", "neon"}, "theme must be one of light, dark, auto"},
-		{"junk bool", []string{"plain", "maybe"}, "plain must be true or false"},
-		{"empty value", []string{"env", ""}, "a value is required"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := run(t, "", append([]string{"config", "set"}, tc.args...)...)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.wantErr)
-		})
-	}
+	// One representative (the parse table lives in set_test.go): a store
+	// rejection must exit the command non-zero, not render as success.
+	_, err := run(t, "", "config", "set", "color", "blue")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unknown config key "color"`)
 }
 
 func TestConfigSetSingleArgFails(t *testing.T) {
