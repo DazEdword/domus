@@ -1,8 +1,10 @@
 // The user config file: schema, location, and the store that reads and
 // writes it. Reflection-driven rendering and the schema table live in
 // schema.go; the per-checkout memory file beside it lives in workspaces.go;
-// wizard.go drives the interactive editing flow on top of this store.
-// See the package doc for the contracts these files implement.
+// the init/edit use-case policies live in service.go; the interactive
+// editing flow drives this store from the CLI edge
+// (internal/cli/config_wizard.go). See the package doc for the contracts
+// these files implement.
 
 package config
 
