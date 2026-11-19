@@ -187,6 +187,11 @@ Expected resources on 2GB system:
 - Seafile (DB): ~100MB
 - **Total**: ~1.0GB (plenty of headroom for testing)
 
+Every service also carries a hard cap from `environments.dev.compose.resources`
+(see *Performance Tuning → Development* below): the dev stack is the exact
+stack the CI e2e job boots alongside Chromium on a 7 GB GitHub runner, and the
+caps exist so nothing can balloon into the browser's memory.
+
 ## Homelab Environment
 
 ### Purpose
@@ -435,9 +440,12 @@ docker compose restart <service>
 **Out of memory:**
 
 ```bash
-# Dev has minimal resource limits
+# Dev services are capped (environments.dev.compose.resources in project.yaml)
 docker stats --no-stream
-# Reduce worker counts in docker-compose.dev.yml
+# A container hitting its cap during startup (immich jobs, KitchenOwl's first
+# migration, …): raise that service in project.yaml, never hand-edit the
+# generated compose file. Then:
+domus env generate -e dev && domus deploy up -e dev
 ```
 
 ### Production Issues
@@ -469,7 +477,23 @@ never in the generated compose files.
 
 ### Development
 
-- No tuning needed - focus on testing
+Two deliberate knobs ship in the sample, sized for the CI e2e job (whole
+stack + Playwright on a 7 GB runner — see `tests/e2e/README.md`, "CI
+Reliability"):
+
+```yaml
+# project.yaml — environments.dev
+immich_machine_learning: false # renders machineLearning.enabled into immich.json;
+                               # with IMMICH_CONFIG_FILE mounted this file is the
+                               # only settings authority (the admin API refuses updates)
+compose:
+  resources: # per-service caps; services absent here stay uncapped
+    immich-server: { memory: 1G, cpus: '1.0' }
+```
+
+For a local demo of smart search or face recognition, set
+`immich_machine_learning: true`, raise `immich-machine-learning` to 1G, and
+`domus env generate -e dev && domus deploy up -e dev`.
 
 ### Homelab & Production
 
@@ -485,6 +509,7 @@ compose:
   resources: # per-service memory/cpus limits
     immich-server: { memory: 2G, cpus: '2.0' }
 immich_workers: 2 # preview/thumbnail worker counts
+immich_machine_learning: false # omit = ML on; only dev ships it off for the CI e2e memory budget
 ```
 
 For a memory-starved VPS, drop the limits a tier and raise it when `docker stats`

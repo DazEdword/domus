@@ -133,3 +133,51 @@ npm test
 ```
 
 This is useful in CI environments where you might want to pre-provision the key or avoid the OAuth flow.
+
+## CI Reliability: The Memory Budget
+
+Historically `mage test:e2e` failed intermittently on the GitHub Actions e2e
+job with `Page crashed` during the Immich upload spec. That is not a selector
+flake — it is the Linux OOM killer reaping Chromium's renderer: the e2e job
+boots the **entire dev stack** (Immich server + ML, Postgres, Seafile, AFFiNE,
+Firefly, …) on one 7 GB runner, and the upload spec fires Immich's async
+thumbnail/ML jobs at the exact moment the timeline SPA loads into the
+browser. Retries re-ran on the same exhausted host and died in the same
+minute. Three repo-level defenses, all CI-equivalent locally:
+
+1. **Per-service memory/CPU caps in the dev profile** —
+   `project.sample.yaml` → `environments.dev.compose.resources`, rendered into
+   `docker-compose.dev.yml` as `deploy.resources.limits`. They are caps, not
+   reservations: their job is to clamp runaway growth (especially
+   `immich-machine-learning` and `immich-server`) so the browser always has
+   headroom. Services absent from the map stay uncapped.
+2. **`immich_machine_learning: false` for dev** — rendered into
+   `deploy/configs/immich/immich.json`. The behavior specs need only metadata
+   search and thumbnails (server-side); with ML off, no ONNX model ever loads
+   during a run. This **must** be a config-file change: the stack runs Immich
+   with `IMMICH_CONFIG_FILE`, under which the DB-backed admin settings API
+   (`PUT /api/admin/config`) rejects every update — so there is no API/e2e-side
+   equivalent, and toggling it requires `domus env generate` + a redeploy, not
+   the web UI. Flip it to `true` for a local smart-search demo and raise the
+   `immich-machine-learning` cap to 1G while you're there.
+3. **No video recording on CI** — `playwright.config.ts` keeps
+   `video: "retain-on-failure"` locally but sets `"off"` when `CI=true`:
+   the per-test ffmpeg screencast transcodes memory right back into the
+   pressure the caps are relieving. Traces (`on-first-retry`) and failure
+   screenshots carry the forensics either way.
+
+Reproduce CI conditions locally (1 worker, retries, video off, same bring-up):
+
+```bash
+mage demo:up && cd tests/e2e && CI=true npx playwright test
+```
+
+Existing instances keep their old `demo/project.yaml` (`mage demo:bootstrap` is
+idempotent and never rewrites a seeded manifest): add the two `dev` knobs by
+hand + `domus env generate -e dev`, or delete `demo/project.yaml` to re-seed
+from the sample.
+
+If the suite ever crashes again: `free -h && sudo dmesg -T | grep -i oom | tail`
+and `docker stats --no-stream` on the runner distinguish "caps too loose"
+(another service ballooned) from "caps too tight" (a container itself OOMs —
+check `docker inspect <c> --format '{{.State.OOMKilled}}'`).

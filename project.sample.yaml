@@ -94,6 +94,7 @@ environments:
     authelia_notifier_disable_startup_check: true
     debug_features: true
     immich_workers: 1
+    immich_machine_learning: false
     seafile_http_port: 8000
     seafile_debug: true
     admin_email: admin@dev.home
@@ -193,7 +194,25 @@ environments:
       avatars: false
       local_backup: false
       seafile_smtp_override: false
-      resources: {}
+      resources:
+        caddy: { memory: 128M, cpus: "0.5" }
+        authelia: { memory: 256M, cpus: "0.5" }
+        lldap: { memory: 128M, cpus: "0.25" }
+        radicale: { memory: 64M, cpus: "0.25" }
+        mailpit: { memory: 64M, cpus: "0.25" }
+        postgres: { memory: 384M, cpus: "1.0" }
+        valkey: { memory: 128M, cpus: "0.25" }
+        immich-server: { memory: 1G, cpus: "1.0" }
+        immich-machine-learning: { memory: 512M, cpus: "0.5" }
+        seafile: { memory: 1G, cpus: "0.5" }
+        seafile-db: { memory: 256M, cpus: "0.5" }
+        firefly-app: { memory: 512M, cpus: "0.5" }
+        firefly-cron: { memory: 64M, cpus: "0.1" }
+        kitchenowl-back: { memory: 512M, cpus: "0.5" }
+        kitchenowl-web: { memory: 128M, cpus: "0.25" }
+        affine-migration: { memory: 512M, cpus: "0.5" }
+        affine: { memory: 1G, cpus: "1.0" }
+        restic-scheduler: { memory: 128M, cpus: "0.25" }
     access_note: >-
       Uses self-signed TLS (tls internal). Make sure local DNS resolves
       (via hosts file or router config): auth.dev.home calendar.dev.home
