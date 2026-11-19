@@ -55,35 +55,6 @@ type BootstrapRow struct {
 	Guidance string
 }
 
-// NopUI is a silent UI whose confirmations decline. Embed it and override
-// only the verbs a test observes.
-type NopUI struct{}
-
-func (NopUI) Step(string)    {}
-func (NopUI) Success(string) {}
-func (NopUI) Warn(string)    {}
-func (NopUI) Note(string)    {}
-func (NopUI) Blank()         {}
-func (NopUI) Header(string)  {}
-
-func (NopUI) ConfirmYesNo(string) (bool, error)        { return false, nil }
-func (NopUI) ConfirmText(string, string) (bool, error) { return false, nil }
-
-func (NopUI) ShowChecklist(onboard.Report)                   {}
-func (NopUI) ShowStatusHeader(*config.Project, string)       {}
-func (NopUI) ShowDeployOutcome(*deploy.UpResult)             {}
-func (NopUI) ShowContainers([]compose.ContainerSummary)      {}
-func (NopUI) ShowHealth(compose.HealthReport, string)        {}
-func (NopUI) ShowAccess(*config.Deployment)                  {}
-func (NopUI) ShowBootstrap(string, []BootstrapRow, int, int) {}
-func (NopUI) ShowRestorePlan(*backup.RestorePlan)            {}
-func (NopUI) ShowDestroyPlan(*backup.DestroyTarget)          {}
-func (NopUI) ShowSecretsAudit(string, *env.SecretsReport)    {}
-func (NopUI) ShowUpgradeSummary(*render.ApplyResult)         {}
-func (NopUI) ShowConflicts([]render.Conflict)                {}
-func (NopUI) ShowProvisionPlan(provision.Plan)               {}
-func (NopUI) ShowRisk(Risk)                                  {}
-
 // Session is one resolved command run: project, target environment,
 // preferences, streams, and the UI. The front end builds it; workflows
 // never see cobra or viper.

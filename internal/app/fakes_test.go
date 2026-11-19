@@ -10,8 +10,13 @@ import (
 	"testing"
 
 	"github.com/dazedword/domus/internal/backup"
+	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/onboard"
+	"github.com/dazedword/domus/internal/provision"
+	"github.com/dazedword/domus/internal/render"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,10 +34,43 @@ func fakeProject(t *testing.T) string {
 	return root
 }
 
+// nopUI is the silent base a UI double embeds so it satisfies the whole UI
+// port while overriding only the verbs it observes. It is a test-seam
+// implementation: a concrete UI belongs in the test layer, not the headless
+// app package, which exposes only the interface.
+type nopUI struct{}
+
+var _ UI = nopUI{}
+
+func (nopUI) Step(string)    {}
+func (nopUI) Success(string) {}
+func (nopUI) Warn(string)    {}
+func (nopUI) Note(string)    {}
+func (nopUI) Blank()         {}
+func (nopUI) Header(string)  {}
+
+func (nopUI) ConfirmYesNo(string) (bool, error)        { return false, nil }
+func (nopUI) ConfirmText(string, string) (bool, error) { return false, nil }
+
+func (nopUI) ShowChecklist(onboard.Report)                   {}
+func (nopUI) ShowStatusHeader(*config.Project, string)       {}
+func (nopUI) ShowDeployOutcome(*deploy.UpResult)             {}
+func (nopUI) ShowContainers([]compose.ContainerSummary)      {}
+func (nopUI) ShowHealth(compose.HealthReport, string)        {}
+func (nopUI) ShowAccess(*config.Deployment)                  {}
+func (nopUI) ShowBootstrap(string, []BootstrapRow, int, int) {}
+func (nopUI) ShowRestorePlan(*backup.RestorePlan)            {}
+func (nopUI) ShowDestroyPlan(*backup.DestroyTarget)          {}
+func (nopUI) ShowSecretsAudit(string, *env.SecretsReport)    {}
+func (nopUI) ShowUpgradeSummary(*render.ApplyResult)         {}
+func (nopUI) ShowConflicts([]render.Conflict)                {}
+func (nopUI) ShowProvisionPlan(provision.Plan)               {}
+func (nopUI) ShowRisk(Risk)                                  {}
+
 // recordingUI captures rendered lines (plain-renderer prefixes) and
 // answers confirmations from a queue; an empty queue declines like EOF.
 type recordingUI struct {
-	NopUI
+	nopUI
 
 	lines   []string
 	replies []string
@@ -40,6 +78,8 @@ type recordingUI struct {
 	plans []string
 	risks []Risk
 }
+
+var _ UI = (*recordingUI)(nil)
 
 func (u *recordingUI) line(text string) { u.lines = append(u.lines, text) }
 

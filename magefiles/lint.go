@@ -192,9 +192,8 @@ func (Lint) Deadcode() error {
 
 	// Allowlist: seams exercised only by tests (backup option funcs, the CLI
 	// test harness, the recorder double, mocks, the render contract-test
-	// entry, the silent NopUI base for UI doubles) plus public UI
-	// constructors kept for API symmetry. New seam or new orphan? This list
-	// is where that decision gets made on purpose.
+	// entry) plus public UI constructors kept for API symmetry. New seam or
+	// new orphan? This list is where that decision gets made on purpose.
 	allow := []string{
 		"WithRunner", "WithEnvLoader", "WithLogger",
 		"WithStreams", "ExecuteWithArgs",
@@ -202,7 +201,6 @@ func (Lint) Deadcode() error {
 		"MockKeyGenerator", "MockSecretGenerator", "MockFileManager",
 		"RenderEnv",
 		"NewStyled", "DetectStyles",
-		"NopUI.",
 	}
 
 	var unexpected []string
