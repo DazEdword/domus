@@ -83,9 +83,8 @@ func TestDeploySetupAcceptsDOMUSEnv(t *testing.T) {
 	t.Setenv("DOMUS_ENV", "dev")
 
 	_, err := run(t, "", "deploy", "setup", "--dir", root)
-	if err != nil {
-		assert.NotContains(t, err.Error(), "--env is required")
-	}
+	require.False(t, err != nil && strings.Contains(err.Error(), "--env is required"),
+		"DOMUS_ENV must satisfy the explicit-env gate (err=%v)", err)
 }
 
 func TestBrokenDefaultUserConfigFailsCommands(t *testing.T) {

@@ -100,6 +100,13 @@ func (s *Session) RenderService() *render.Service {
 	return svc
 }
 
+// ConfigService builds the raw project.yaml reader for workflows that need
+// the loaded project (or one environment's Deployment) without a service
+// wrapper — the one wiring point for it, like the services above.
+func (s *Session) ConfigService() *config.Manager {
+	return &config.Manager{}
+}
+
 // ProvisionService builds the Ansible playbook runner.
 func (s *Session) ProvisionService() *provision.Service {
 	return provision.NewService(s.Paths, s.Streams)

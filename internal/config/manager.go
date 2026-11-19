@@ -33,6 +33,15 @@ type Project struct {
 	Environments map[string]Deployment `yaml:"environments"`
 }
 
+// ErrEnvNotInProject is the single wording for "this name resolves to no
+// environment in the loaded project" — the project-scoped rule owned by the
+// Environments map above, distinct from env.EnvName.Validate's closed
+// vocabulary. Every layer that rejects a -e value says it through here so
+// the hint can never drift from the schema it points at.
+func ErrEnvNotInProject(name string) error {
+	return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
+}
+
 // DefaultTimezone is the fallback when timezone/app_timezone are unset in
 // project.yaml. UTC everywhere is the house standard: databases and infra
 // containers never run on local time so stored data and logs stay
@@ -509,7 +518,7 @@ func (m *Manager) GetConfig(envName, configPath string) (*Deployment, error) {
 
 	envCfg, ok := cfg.Environments[envName]
 	if !ok {
-		return nil, fmt.Errorf("invalid environment: %s (must be dev, prod, or homelab)", envName)
+		return nil, ErrEnvNotInProject(envName)
 	}
 	return &envCfg, nil
 }

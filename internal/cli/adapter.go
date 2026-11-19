@@ -74,8 +74,7 @@ func (u terminalUI) ShowSecretsAudit(envName string, rep *env.SecretsReport) {
 }
 
 func (u terminalUI) ShowUpgradeSummary(res *render.ApplyResult) {
-	u.render.Blank()
-	u.render.Success("Upgrade complete: " + views.UpgradeSummary(res))
+	views.RenderUpgradeSummary(u.render, res)
 }
 
 func (u terminalUI) ShowConflicts(conflicts []render.Conflict) {

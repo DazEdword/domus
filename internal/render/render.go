@@ -243,7 +243,7 @@ type itemData struct {
 func (s *Service) renderEnv(proj *config.Project, m *manifest, envName string) ([]planned, error) {
 	cfg, ok := proj.Environments[envName]
 	if !ok {
-		return nil, fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", envName)
+		return nil, config.ErrEnvNotInProject(envName)
 	}
 	data := Data{
 		Env:         envName,

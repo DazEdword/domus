@@ -29,6 +29,12 @@ func UpgradeSummary(res *render.ApplyResult) string {
 	return strings.Join(parts, ", ")
 }
 
+// RenderUpgradeSummary presents a completed sync pass as its receipt line.
+func RenderUpgradeSummary(r ui.Renderer, res *render.ApplyResult) {
+	r.Blank()
+	r.Success("Upgrade complete: " + UpgradeSummary(res))
+}
+
 // RenderConflicts surfaces preserved local edits: the managed file is
 // untouched, the incoming payload version is staged beside it.
 func RenderConflicts(r ui.Renderer, conflicts []render.Conflict) {

@@ -24,7 +24,9 @@ func newProvisionCommand(root *RootCommand) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return app.ProvisionRun(cmd.Context(), root.session(paths), target, bootstrap, force)
+				return app.ProvisionRun(cmd.Context(), root.session(paths), target, app.ProvisionOptions{
+					Bootstrap: bootstrap, Force: force,
+				})
 			},
 		}
 		sub.Flags().BoolVar(&bootstrap, "bootstrap", false, "bootstrap with root SSH extra-vars")

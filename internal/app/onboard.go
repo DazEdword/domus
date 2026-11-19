@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/onboard"
@@ -56,7 +57,7 @@ func ValidateEnvSelection(s *Session, res *onboard.Resolver) error {
 	}
 	if proj := res.Project(); proj != nil {
 		if proj.Environments[s.EnvName].Name == "" {
-			return fmt.Errorf("invalid environment: %s", s.EnvName)
+			return config.ErrEnvNotInProject(s.EnvName)
 		}
 	}
 	return nil

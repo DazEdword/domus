@@ -36,7 +36,9 @@ func newDeployUpCommand(root *RootCommand) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = app.DeployUp(cmd.Context(), root.session(paths), root.envName(), !upNoWait, upForce)
+			_, err = app.DeployUp(cmd.Context(), root.session(paths), root.envName(), app.DeployUpOptions{
+				Wait: !upNoWait, Force: upForce,
+			})
 			return err
 		},
 	}
@@ -67,6 +69,11 @@ func newDeployDestroyCommand(root *RootCommand) *cobra.Command {
 	destroy := &cobra.Command{
 		Use:   "destroy",
 		Short: "Stop and remove all services and data",
+		Long: "Stop and remove all services AND permanently delete the environment's\n" +
+			"data volumes. Every environment is gated, including dev: the prompt\n" +
+			"requires typing the word 'destroy'. --force/-y skips that too and\n" +
+			"deletes immediately — use it only where the data is disposable or a\n" +
+			"verified backup exists ('domus backup verify').",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.requireProject()
 			if err != nil {
@@ -75,7 +82,7 @@ func newDeployDestroyCommand(root *RootCommand) *cobra.Command {
 			return app.DeployDestroy(cmd.Context(), root.session(paths), root.envName(), destroyForce)
 		},
 	}
-	addForceFlag(destroy, &destroyForce, "skip the confirmation prompt")
+	addForceFlag(destroy, &destroyForce, "skip the typed-word confirmation and delete immediately (data loss is irreversible)")
 	return destroy
 }
 
@@ -220,7 +227,9 @@ func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.Bootstrap(cmd.Context(), root.session(paths), root.envName(), bootstrapStep, bootstrapCheck)
+			return app.Bootstrap(cmd.Context(), root.session(paths), root.envName(), app.BootstrapOptions{
+				Step: bootstrapStep, Check: bootstrapCheck,
+			})
 		},
 	}
 	bootstrap.Flags().StringVar(&bootstrapStep, "step", "", "limit the table to one step id")

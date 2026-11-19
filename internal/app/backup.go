@@ -40,7 +40,7 @@ func NewRestoreService(paths project.Paths) (RestoreService, error) {
 // BackupRun drives one environment's restic backup, on the remote docker
 // host when the environment has one.
 func BackupRun(ctx context.Context, s *Session, envName string) error {
-	cfg, err := (&config.Manager{}).GetConfig(envName, s.Paths.ProjectFile)
+	cfg, err := s.ConfigService().GetConfig(envName, s.Paths.ProjectFile)
 	if err != nil {
 		return err
 	}

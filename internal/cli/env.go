@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/ui/views"
@@ -45,7 +43,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 			}
 			cfg, ok := cfgs.Environments[name]
 			if !ok {
-				return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
+				return config.ErrEnvNotInProject(name)
 			}
 			views.RenderEnvDetails(root.render, name, cfg, name == root.envName())
 			return nil
@@ -67,7 +65,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 			if _, ok := cfgs.Environments[name]; !ok {
-				return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
+				return config.ErrEnvNotInProject(name)
 			}
 
 			target, err := root.setActiveEnv(paths.ProjectRoot, name)

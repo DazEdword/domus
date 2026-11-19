@@ -177,7 +177,7 @@ func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 func (a stageRunner) Deploy(ctx context.Context, envName string) error {
 	// Same performer and gate as `deploy up`: even under --yes, a
 	// protected environment confirms explicitly.
-	completed, err := app.DeployUp(ctx, a.sess, envName, true, false)
+	completed, err := app.DeployUp(ctx, a.sess, envName, app.DeployUpOptions{Wait: true})
 	if err != nil {
 		return err
 	}

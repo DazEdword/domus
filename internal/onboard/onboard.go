@@ -305,20 +305,18 @@ func (r *Resolver) project() (*config.Project, error) {
 }
 
 func (r *Resolver) checkConfig() Result {
-	res := Result{Stage: Config, Detail: "config path could not be determined"}
 	if r.UserConfigPath == "" {
-		return res
+		return Result{Stage: Config, Detail: "config path could not be determined"}
 	}
-	if _, err := r.FS.Stat(r.UserConfigPath); err == nil {
+	_, err := r.FS.Stat(r.UserConfigPath)
+	switch {
+	case err == nil:
 		return Result{Stage: Config, Status: Done, Detail: "user config present"}
-	} else if errors.Is(err, fs.ErrNotExist) {
-		res.Status = Missing
-		res.Detail = "no user config — built-in defaults in effect"
-		res.Hint = byID[Config].hint
-		return res
-	} else {
-		res.Detail = "user config unreadable: " + brief(err)
-		return res
+	case errors.Is(err, fs.ErrNotExist):
+		return Result{Stage: Config, Status: Missing,
+			Detail: "no user config — built-in defaults in effect", Hint: byID[Config].hint}
+	default:
+		return Result{Stage: Config, Detail: "user config unreadable: " + brief(err)}
 	}
 }
 

@@ -14,10 +14,18 @@ import (
 // walks on.
 var ErrDeclined = errors.New("declined")
 
+// DeployUpOptions selects the deploy up behaviour: Wait polls for healthy
+// containers; Force pre-approves the protected-environment gate (the walk
+// never sets it — --yes accepts offers, never gates).
+type DeployUpOptions struct {
+	Wait  bool
+	Force bool
+}
+
 // DeployUp is `deploy up`'s body and the walk's Deployment action alike.
 // completed=false means a declined gate (its note already printed), not an
-// error. The walk never passes force: --yes accepts offers, never gates.
-func DeployUp(ctx context.Context, s *Session, envName string, wait, force bool) (completed bool, err error) {
+// error.
+func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOptions) (completed bool, err error) {
 	svc := s.DeployService()
 	WarnStaleScaffold(s)
 
@@ -25,11 +33,11 @@ func DeployUp(ctx context.Context, s *Session, envName string, wait, force bool)
 	if err != nil {
 		return false, err
 	}
-	ok, err := s.Approve(UpRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), force)
+	ok, err := s.Approve(UpRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), opts.Force)
 	if err != nil || !ok {
 		return false, err
 	}
-	res, err := svc.Up(ctx, envName, wait)
+	res, err := svc.Up(ctx, envName, opts.Wait)
 	if err != nil {
 		return false, err
 	}
@@ -138,11 +146,17 @@ func SetupReceipt(ctx context.Context, s *Session, res *deploy.SetupResult) {
 	s.UI.Note("Continue: domus onboard -e " + res.EnvName)
 }
 
+// BootstrapOptions narrows the first-startup registry: Step selects one
+// step id ("" = all); Check prints the table without offers (CI-safe).
+type BootstrapOptions struct {
+	Step  string
+	Check bool
+}
+
 // Bootstrap presents the first-startup step registry for a stack that is
-// up but not yet usable. stepID narrows to one step ("" = all). A step
-// reporting Auto without a wired runner is a bug in this build — enforced
-// here by code, not comment.
-func Bootstrap(ctx context.Context, s *Session, envName, stepID string, check bool) error {
+// up but not yet usable. A step reporting Auto without a wired runner is
+// a bug in this build — enforced here by code, not comment.
+func Bootstrap(ctx context.Context, s *Session, envName string, opts BootstrapOptions) error {
 	registered := deploy.Steps()
 	automatable := 0
 	for _, st := range registered {
@@ -153,13 +167,13 @@ func Bootstrap(ctx context.Context, s *Session, envName, stepID string, check bo
 
 	var shown []deploy.Step
 	for _, st := range registered {
-		if stepID != "" && st.ID != stepID {
+		if opts.Step != "" && st.ID != opts.Step {
 			continue
 		}
 		shown = append(shown, st)
 	}
-	if stepID != "" && len(shown) == 0 {
-		return fmt.Errorf("unknown bootstrap step %q — see 'domus deploy bootstrap --check -e %s'", stepID, envName)
+	if opts.Step != "" && len(shown) == 0 {
+		return fmt.Errorf("unknown bootstrap step %q — see 'domus deploy bootstrap --check -e %s'", opts.Step, envName)
 	}
 
 	rows := make([]BootstrapRow, 0, len(shown))
@@ -178,7 +192,7 @@ func Bootstrap(ctx context.Context, s *Session, envName, stepID string, check bo
 	}
 	s.UI.ShowBootstrap(envName, rows, len(registered), automatable)
 
-	if check || len(shown) == 0 {
+	if opts.Check || len(shown) == 0 {
 		return nil
 	}
 	if automatable == 0 {

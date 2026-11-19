@@ -46,7 +46,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 				root.render.Note("Without one, create project.yaml by hand (see the README example or a")
 				root.render.Note("previous project), then work the checklist it unlocks:")
 				root.render.Blank()
-				views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(cmd.Context()))
+				renderDerivedChecklist(cmd.Context(), root, paths)
 				return nil
 			}
 
@@ -64,7 +64,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			// never SSH-dial to answer "what next".
 			root.render.Blank()
 			root.render.Note("Onboarding stages, derived from this project's files:")
-			views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(cmd.Context()))
+			renderDerivedChecklist(cmd.Context(), root, paths)
 			root.render.Blank()
 			root.render.Note("Continue the walk:  domus onboard")
 			root.render.Note("Track this project in git — 'domus upgrade' refreshes managed")
@@ -93,6 +93,13 @@ func ensureUserConfig(root *RootCommand) {
 	if created {
 		root.render.Note("Created CLI config: " + path)
 	}
+}
+
+// renderDerivedChecklist draws the fast-derived checklist — shared by
+// init's no-TTY guidance path and the post-wizard receipt: the same
+// question ("what is true now?") answered and rendered the same way.
+func renderDerivedChecklist(ctx context.Context, root *RootCommand, paths project.Paths) {
+	views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(ctx))
 }
 
 // runInitWizard drives the form, writes project.yaml, seeds the safety

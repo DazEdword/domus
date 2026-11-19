@@ -33,13 +33,13 @@ func SecretsDecrypt(ctx context.Context, s *Session, envName string, force bool)
 // in internal/env, so this command, the checklist row and the walk's edit
 // loop can never drift from each other.
 func SecretsCheck(ctx context.Context, s *Session, envName string, strict bool) error {
-	proj, err := (&config.Manager{}).Load(s.Paths.ProjectFile)
+	proj, err := s.ConfigService().Load(s.Paths.ProjectFile)
 	if err != nil {
 		return err
 	}
 	depl, ok := proj.Environments[envName]
 	if !ok {
-		return fmt.Errorf("invalid environment: %s", envName)
+		return config.ErrEnvNotInProject(envName)
 	}
 
 	rep, err := env.NewAuditor(s.Paths).Audit(ctx, &depl, envName)
