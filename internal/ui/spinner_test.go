@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/spinner"
 	"github.com/stretchr/testify/assert"
@@ -30,23 +31,45 @@ func (b *syncBuf) String() string {
 	return b.buf.String()
 }
 
-func dotFramesIn(s string) []string {
+// observedFrames returns the spinner glyphs in the order they were
+// written, so a reversal or stutter shows up as a broken cycle.
+func observedFrames(s string) []string {
 	var seen []string
-	for _, f := range spinner.Dot.Frames {
-		if strings.Contains(s, f) {
-			seen = append(seen, f)
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		i += n
+		for _, f := range spinner.MiniDot.Frames {
+			if f == string(r) {
+				seen = append(seen, f)
+			}
 		}
 	}
 	return seen
 }
 
-func TestSpinRendersCharmDotAndClears(t *testing.T) {
+func frameIndex(f string) int {
+	for i, candidate := range spinner.MiniDot.Frames {
+		if candidate == f {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestSpinAdvancesFramesAndClears(t *testing.T) {
 	var out syncBuf
 	stop := Spin(&out, "Deriving onboarding state…")
 
+	var frames []string
 	require.Eventually(t, func() bool {
-		return len(dotFramesIn(out.String())) >= 2
+		frames = observedFrames(out.String())
+		return len(frames) >= 3
 	}, time.Second, 10*time.Millisecond, "the bubbles model advances on our ticks")
+
+	for i := 1; i < len(frames); i++ {
+		want := (frameIndex(frames[i-1]) + 1) % len(spinner.MiniDot.Frames)
+		assert.Equal(t, want, frameIndex(frames[i]), "frames must march forward through the cycle, never backwards")
+	}
 
 	stop()
 	got := out.String()

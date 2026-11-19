@@ -25,9 +25,7 @@ func requireAnswered(field, value string) error {
 // collectAnswers walks the wizard sections in order. Each section is a
 // small form boundary, so defaults and validation stay testable on the
 // project.Answers model and the user can cancel between any two sections.
-func (w *projectWizard) collectAnswers(a *project.Answers, existing *config.Project) error { // "Your project" opens the wizard: the slug names the /opt/<slug>
-	// deploy folder, the compose project, and every volume, so every
-	// later answer can show a default derived from it.
+func (w *projectWizard) collectAnswers(a *project.Answers, existing *config.Project) error {
 	if err := w.yourProject(a); err != nil {
 		return err
 	}

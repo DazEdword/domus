@@ -13,7 +13,7 @@
     create: true
     owner: root
     group: root
-    mode: '0644'
+    mode: "0644"
   register: fstab_updated
 
 - name: Reload systemd daemon
@@ -31,5 +31,5 @@
   ansible.builtin.file:
     path: /media/backups/cloud
     state: directory
-    mode: '0755'
+    mode: "0755"
   when: mount_check.rc != 0

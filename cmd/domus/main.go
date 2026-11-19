@@ -23,7 +23,7 @@ func main() {
 
 	err := cli.Execute(ctx, cli.VersionInfo{Version: version, Commit: commit, Date: date})
 	if err != nil {
-		render := ui.New(nil, os.Stderr, nil)
+		render := ui.New(ui.Settings{}, os.Stderr, nil)
 		render.Error(err.Error())
 		os.Exit(1)
 	}

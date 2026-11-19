@@ -1,13 +1,9 @@
 package cli
 
 import (
-	"fmt"
-	"slices"
-
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/env"
-	"github.com/dazedword/domus/internal/render"
-	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/spf13/cobra"
 )
 
@@ -30,31 +26,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 			if err != nil {
 				return err
 			}
-
-			active := root.envName()
-			rows := make([][]string, 0, len(cfgs.Environments))
-			for _, name := range cfgs.SortedEnvironmentNames() {
-				cfg := cfgs.Environments[name]
-				marker := ""
-				if name == active {
-					marker = "*"
-				}
-				remote := "-"
-				if cfg.RemoteHost != "" {
-					remote = fmt.Sprintf("%s@%s", cfg.RemoteUser, cfg.RemoteHost)
-				}
-				display := cfg.DisplayName
-				if display == "" {
-					display = name
-				}
-				rows = append(rows, []string{marker, name, display, remote})
-			}
-
-			root.render.Table(ui.Table{
-				Headers:   []string{"ACTIVE", "NAME", "DISPLAY", "REMOTE"},
-				Rows:      rows,
-				StatusCol: ui.NoStatusCol,
-			})
+			views.RenderEnvList(root.render, cfgs, root.envName())
 			return nil
 		},
 	}
@@ -71,53 +43,9 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 			}
 			cfg, ok := cfgs.Environments[name]
 			if !ok {
-				return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
+				return config.ErrEnvNotInProject(name)
 			}
-
-			display := cfg.DisplayName
-			if display == "" {
-				display = "-"
-			}
-			protected := "no"
-			if env.EnvName(name).IsProtected() {
-				protected = "yes"
-			}
-			remoteHost, remoteUser, remotePort, remoteDir := "-", "-", "-", "-"
-			if cfg.RemoteHost != "" {
-				remoteHost, remoteUser, remotePort, remoteDir = cfg.RemoteHost, cfg.RemoteUser, cfg.RemotePort, cfg.RemoteDir
-			}
-			if cfg.Name == root.envName() {
-				root.render.Header("Environment: " + name + " (active)")
-			} else {
-				root.render.Header("Environment: " + name)
-			}
-			root.render.Note("  Display name:  " + display)
-			root.render.Note("  Protected:     " + protected)
-			root.render.Note("  Remote host:   " + remoteHost)
-			root.render.Note("  Remote user:   " + remoteUser)
-			root.render.Note("  Remote port:   " + remotePort)
-			root.render.Note("  Remote dir:    " + remoteDir)
-
-			if len(cfg.AccessURLs) > 0 {
-				root.render.Note("  Access URLs:")
-				labels := make([]string, 0, len(cfg.AccessURLs))
-				for label := range cfg.AccessURLs {
-					labels = append(labels, label)
-				}
-				slices.Sort(labels)
-				rows := make([][]string, 0, len(labels))
-				for _, label := range labels {
-					rows = append(rows, []string{"    " + label, cfg.AccessURLs[label]})
-				}
-				root.render.Table(ui.Table{
-					Headers:   []string{"SERVICE", "URL"},
-					Rows:      rows,
-					StatusCol: ui.NoStatusCol,
-				})
-			}
-			if cfg.AccessNote != "" {
-				root.render.Note("  Access note:   " + cfg.AccessNote)
-			}
+			views.RenderEnvDetails(root.render, name, cfg, name == root.envName())
 			return nil
 		},
 	}
@@ -137,7 +65,7 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 			if _, ok := cfgs.Environments[name]; !ok {
-				return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
+				return config.ErrEnvNotInProject(name)
 			}
 
 			target, err := root.setActiveEnv(paths.ProjectRoot, name)
@@ -163,42 +91,9 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if generateForce && generateAdopt {
-				return fmt.Errorf("--force and --adopt are mutually exclusive: overwrite the edits or keep them, not both")
-			}
-			svc := render.NewService(paths, root.progress())
-			svc.Version = root.version.Version
-
-			if generateCheck {
-				envs := []string{root.envName()}
-				if generateAll {
-					envs = nil
-				}
-				drift, err := svc.Check(envs)
-				for _, d := range drift {
-					root.render.Warn(d.Message())
-				}
-				if err != nil {
-					return err
-				}
-				root.render.Success("All generated files are up to date")
-				return nil
-			}
-			opts := render.ApplyOptions{Force: generateForce, Adopt: generateAdopt}
-			if generateAll {
-				res, err := svc.GenerateAll(opts)
-				if err != nil {
-					return err
-				}
-				reportConflicts(root, res.Conflicts)
-				return nil
-			}
-			res, err := svc.Generate(root.envName(), opts)
-			if err != nil {
-				return err
-			}
-			reportConflicts(root, res.Conflicts)
-			return nil
+			return app.EnvGenerate(root.session(paths), app.EnvGenerateOptions{
+				All: generateAll, Check: generateCheck, Force: generateForce, Adopt: generateAdopt,
+			})
 		},
 	}
 	generate.Flags().BoolVar(&generateAll, "all", false, "generate every environment defined in project.yaml")
@@ -210,12 +105,9 @@ func newEnvCommand(root *RootCommand) *cobra.Command {
 	return cmd
 }
 
-// setActiveEnv persists the default environment for one project into the
-// workspaces file beside the loaded config file. Config settings and their
-// comments are never touched: workspace memory is a file of its own, keyed
-// by absolute project root, so sibling projects sharing one user account
-// never inherit each other's active environment (see internal/config).
-// The resolved file path is returned for display.
+// setActiveEnv persists the project's default environment into
+// workspaces.yaml beside the config file (its own file, keyed by absolute
+// project root — see internal/config). Returns the path for display.
 func (c *RootCommand) setActiveEnv(projectRoot, envName string) (string, error) {
 	path, err := config.WorkspacePath(c.cfg.ConfigFileUsed())
 	if err != nil {
@@ -224,10 +116,8 @@ func (c *RootCommand) setActiveEnv(projectRoot, envName string) (string, error) 
 	return path, c.userCfg.SetWorkspaceEnv(path, projectRoot, envName)
 }
 
-// userConfigPath resolves the file the config commands operate on: the one
-// Viper actually loaded (explicit --config, or the default location when it
-// exists), else the default location itself — which may not exist yet and is
-// then the create target.
+// userConfigPath resolves the config file commands operate on: the loaded
+// one, else the default location (the create target when absent).
 func (c *RootCommand) userConfigPath() (string, error) {
 	if p := c.cfg.ConfigFileUsed(); p != "" {
 		return p, nil

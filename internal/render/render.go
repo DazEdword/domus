@@ -204,6 +204,15 @@ var templateFuncs = template.FuncMap{
 	"j2c": func(expr string) string {
 		return "{{" + expr + "}}"
 	},
+	// derefOr resolves a *bool tri-state: unset (nil) falls back to the
+	// default, set means exactly what the user wrote. Go's zero value
+	// cannot tell "absent" from "false", and templates cannot deref.
+	"derefOr": func(p *bool, def bool) bool {
+		if p == nil {
+			return def
+		}
+		return *p
+	},
 }
 
 func (s *Service) load() (*config.Project, *manifest, error) {
@@ -243,7 +252,7 @@ type itemData struct {
 func (s *Service) renderEnv(proj *config.Project, m *manifest, envName string) ([]planned, error) {
 	cfg, ok := proj.Environments[envName]
 	if !ok {
-		return nil, fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", envName)
+		return nil, config.ErrEnvNotInProject(envName)
 	}
 	data := Data{
 		Env:         envName,

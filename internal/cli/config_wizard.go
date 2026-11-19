@@ -2,15 +2,52 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"charm.land/huh/v2"
+	"github.com/spf13/cobra"
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/forms"
 )
+
+// runConfigSetWizard is `domus config set` with no arguments: the whole
+// interactive full-file flow, from the terminal gate to the receipt, in
+// one place. Like init it needs a human at the keyboard (see
+// wizardAvailable) and otherwise points at the scripted paths instead of
+// half-running the UI.
+func runConfigSetWizard(cmd *cobra.Command, root *RootCommand, path string) error {
+	opts := root.wizardOptions()
+	if !root.wizardAvailable(opts) {
+		root.render.Warn("config set needs an interactive terminal — nothing was written.")
+		root.render.Note("Without one, set a single key:")
+		root.render.Blank()
+		root.render.Note("  domus config set <key> <value>   # e.g. 'config set theme dark'")
+		root.render.Note("  domus config edit                # or edit the whole file")
+		return nil
+	}
+
+	res, err := runConfigWizard(cmd.Context(), root.userCfg, path, opts)
+	if errors.Is(err, forms.ErrAborted) {
+		// Declining the write or hitting Ctrl+C both mean "nothing
+		// happened" — the setup is soft-aborted, never an ERROR.
+		root.render.Warn("Setup aborted — nothing written.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	root.render.Blank()
+	root.render.Success("Wrote " + res.Path)
+	root.render.Note("Settings take effect on the next command run.")
+
+	return nil
+}
 
 // configWizardResult reports what the wizard wrote so the command
 // can render the receipt.
@@ -95,8 +132,10 @@ func configReview(s *forms.Session, path string, cfg config.Config, existed bool
 }
 
 // configSummary renders the review block: what the answers were based on,
-// then every key exactly as the file will carry it. The drift-guard test
-// pins that it covers every schema key.
+// then every key exactly as the file will carry it. The rows iterate
+// config.Schema() reflectively — a new Config field appears in the review
+// without touching this function, the same driver the file renderer and
+// the help table use.
 func configSummary(cfg config.Config, existed bool, path string) string {
 	source := "built-in defaults (no config file)"
 	if existed {
@@ -104,9 +143,10 @@ func configSummary(cfg config.Config, existed bool, path string) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "  based on:   %s\n", source)
-	fmt.Fprintf(&b, "  env:        %s\n", cfg.Env)
-	fmt.Fprintf(&b, "  theme:      %s\n", cfg.Theme)
-	fmt.Fprintf(&b, "  plain:      %t\n", cfg.Plain)
+	v := reflect.ValueOf(cfg)
+	for _, f := range config.Schema() {
+		fmt.Fprintf(&b, "  %-12s%v\n", f.Key+":", v.FieldByName(f.Name))
+	}
 	b.WriteString("  (per-project state lives beside it in workspaces.yaml,\n" +
 		"   maintained by 'domus env activate')")
 	return b.String()

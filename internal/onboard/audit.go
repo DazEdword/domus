@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
 )
 
@@ -20,7 +21,7 @@ func (r *Resolver) AuditSecrets(ctx context.Context, envName string) (*env.Secre
 	}
 	depl, ok := proj.Environments[envName]
 	if !ok {
-		return nil, fmt.Errorf("invalid environment: %s", envName)
+		return nil, config.ErrEnvNotInProject(envName)
 	}
 	aud := r.auditor()
 	if err := aud.Preflight(envName); err != nil {

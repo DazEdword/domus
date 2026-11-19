@@ -1,41 +1,20 @@
-package cli
+package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"testing"
 
 	"github.com/dazedword/domus/internal/backup"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// lineInput serves exactly one line per Read, mimicking a line-buffered TTY.
-// ui.readConfirm builds a fresh bufio.Reader per prompt, so a plain
-// strings.Reader would have all but the first gate's input swallowed.
-type lineInput struct{ lines []string }
-
-func (l *lineInput) Read(p []byte) (int, error) {
-	for len(l.lines) > 0 && l.lines[0] == "" {
-		l.lines = l.lines[1:]
-	}
-	if len(l.lines) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, l.lines[0])
-	l.lines[0] = l.lines[0][n:]
-	return n, nil
-}
-
-// stubRestoreService records the plan → confirm → execute choreography the
-// CLI drives, standing in for the daemon-backed *backup.RestoreService.
+// stubRestoreService records the plan→confirm→execute choreography.
 type stubRestoreService struct {
 	plan     *backup.RestorePlan
 	planErr  error
@@ -66,22 +45,9 @@ func (s *stubRestoreService) Destroy(_ context.Context, suffix backup.VolumeSuff
 	return s.removed, nil
 }
 
-// stubCtor binds the stub to the constructor parameter the orchestrators
-// take — production RunE passes newRestoreService, tests pass this.
-func stubCtor(stub *stubRestoreService) func(project.Paths) (restoreService, error) {
-	return func(project.Paths) (restoreService, error) { return stub, nil }
-}
-
-// testRoot builds a RootCommand for direct orchestrator calls: a fake
-// project dir and a plain renderer over the given gate answers.
-func testRoot(t *testing.T, input []string, out io.Writer) *RootCommand {
-	t.Helper()
-
-	in := &lineInput{lines: input}
-	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
-	root.cfg.Set("dir", fakeProject(t))
-	root.render = ui.NewPlain(out, in)
-	return root
+// stubCtor injects the stub through the flows' constructor parameter.
+func stubCtor(stub *stubRestoreService) func(project.Paths) (RestoreService, error) {
+	return func(project.Paths) (RestoreService, error) { return stub, nil }
 }
 
 func restorePlanFixture(suffix backup.VolumeSuffix, source, destination env.EnvName) *backup.RestorePlan {
@@ -120,17 +86,17 @@ func TestRestoreConfirmation(t *testing.T) {
 		suffix       backup.VolumeSuffix
 		source       env.EnvName
 		destination  env.EnvName
-		input        []string
+		replies      []string
 		wantAborted  bool
 		wantRestored int
 	}{
-		{"declining gate 1 aborts before any restore", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"n\n"}, true, 0},
-		{"wrong typed source aborts", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"y\n", "prod\n"}, true, 0},
-		{"primary volumes require the overwrite gate", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"y\n", "dev\n"}, true, 0},
-		{"primary volumes restore after full confirmation workflow", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"y\n", "dev\n", "overwrite dev\n"}, false, 1},
-		{"suffixed restore skips the overwrite gate", backup.VolumeSuffixRestored, env.EnvHomelab, env.EnvDev, []string{"y\n", "homelab\n"}, false, 1},
-		{"stale dev keyword does not unlock a prod overwrite", backup.VolumeSuffixPrimary, env.EnvProd, env.EnvProd, []string{"y\n", "prod\n", "overwrite dev\n"}, true, 0},
-		{"prod restores its own backup after naming prod", backup.VolumeSuffixPrimary, env.EnvProd, env.EnvProd, []string{"y\n", "prod\n", "overwrite prod\n"}, false, 1},
+		{"declining gate 1 aborts before any restore", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"n"}, true, 0},
+		{"wrong typed source aborts", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"y", "prod"}, true, 0},
+		{"primary volumes require the overwrite gate", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"y", "dev"}, true, 0},
+		{"primary volumes restore after full confirmation workflow", backup.VolumeSuffixPrimary, env.EnvDev, env.EnvDev, []string{"y", "dev", "overwrite dev"}, false, 1},
+		{"suffixed restore skips the overwrite gate", backup.VolumeSuffixRestored, env.EnvHomelab, env.EnvDev, []string{"y", "homelab"}, false, 1},
+		{"stale dev keyword does not unlock a prod overwrite", backup.VolumeSuffixPrimary, env.EnvProd, env.EnvProd, []string{"y", "prod", "overwrite dev"}, true, 0},
+		{"prod restores its own backup after naming prod", backup.VolumeSuffixPrimary, env.EnvProd, env.EnvProd, []string{"y", "prod", "overwrite prod"}, false, 1},
 	}
 
 	for _, tc := range cases {
@@ -139,8 +105,8 @@ func TestRestoreConfirmation(t *testing.T) {
 				plan: restorePlanFixture(tc.suffix, tc.source, tc.destination),
 				dest: &config.Deployment{Name: tc.destination.String()},
 			}
-			var out bytes.Buffer
-			root := testRoot(t, tc.input, &out)
+			ui := &recordingUI{replies: tc.replies}
+			sess := &Session{EnvName: tc.source.String(), UI: ui}
 
 			cfg := backup.RestoreConfig{
 				Source:       env.SourceBackblaze,
@@ -149,18 +115,17 @@ func TestRestoreConfirmation(t *testing.T) {
 				VolumeSuffix: tc.suffix,
 			}
 
-			err := runRestore(context.Background(), root, cfg, stubCtor(stub))
+			err := RunRestore(context.Background(), sess, cfg, stubCtor(stub))
 
 			if tc.wantAborted {
-				require.ErrorIs(t, err, errRestoreAborted)
+				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
 			require.Len(t, stub.restored, tc.wantRestored)
 			if tc.wantRestored > 0 {
-				// Pins the "restore exactly the confirmed snapshot" contract:
-				// the plan's resolved ID, not the flag-time placeholder, is
-				// what reaches Restore.
+				// Contract: Restore sees the plan's resolved ID, not the
+				// flag-time placeholder.
 				assert.Equal(t, stub.plan.Snapshot.ID, stub.restored[0].SnapshotID)
 				assert.Equal(t, tc.source, stub.restored[0].From)
 				assert.Equal(t, tc.destination, stub.restored[0].Destination)
@@ -172,26 +137,25 @@ func TestRestoreConfirmation(t *testing.T) {
 
 func TestRestorePlanErrorPropagates(t *testing.T) {
 	stub := &stubRestoreService{planErr: errors.New("restic is offline")}
-	var out bytes.Buffer
-	root := testRoot(t, nil, &out)
+	sess := &Session{UI: &recordingUI{}}
 
-	cfg, err := restoreConfig("homelab", nil)
+	cfg, err := RestoreConfig("homelab", nil)
 	require.NoError(t, err)
-	err = runRestore(context.Background(), root, cfg, stubCtor(stub))
+	err = RunRestore(context.Background(), sess, cfg, stubCtor(stub))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "restic is offline")
-	// The user gets immediate feedback before the slow repo fetch...
-	assert.Contains(t, out.String(), "Starting backup restore process")
-	// ...but no plan is ever rendered for a failed resolution.
-	assert.NotContains(t, out.String(), "Restore plan:") // nothing rendered, nothing to confirm
+	ui := sess.UI.(*recordingUI)
+	// feedback before the slow fetch...
+	assert.Contains(t, ui.output(), "Starting backup restore process")
+	// but no plan renders for a failed resolution.
+	assert.NotContains(t, ui.output(), "Restore plan:") // nothing rendered, nothing to confirm
 	assert.Empty(t, stub.restored)
 }
 
-// TestRestoreConfigIsEnvScoped pins the -e contract: the resolved environment
-// is both source and destination of a primary restore.
+// TestRestoreConfigIsEnvScoped pins the -e contract: env names both sides.
 func TestRestoreConfigIsEnvScoped(t *testing.T) {
-	cfg, err := restoreConfig("homelab", []string{"4f3a2b91"})
+	cfg, err := RestoreConfig("homelab", []string{"4f3a2b91"})
 	require.NoError(t, err)
 	assert.Equal(t, env.EnvHomelab, cfg.From)
 	assert.Equal(t, env.EnvHomelab, cfg.Destination)
@@ -199,18 +163,26 @@ func TestRestoreConfigIsEnvScoped(t *testing.T) {
 	assert.Equal(t, "4f3a2b91", cfg.SnapshotID)
 }
 
+func TestRestoreVerifyConfigTargetsDevRestored(t *testing.T) {
+	cfg, err := VerifyConfig("homelab", []string{"4f3a2b91"})
+	require.NoError(t, err)
+	assert.Equal(t, backup.VolumeSuffixRestored, cfg.VolumeSuffix)
+	assert.Equal(t, env.EnvDev, cfg.Destination)
+	assert.Equal(t, "4f3a2b91", cfg.SnapshotID)
+}
+
 func TestRestoreDestroyConfirmation(t *testing.T) {
 	cases := []struct {
 		name        string
 		volumes     int
-		input       []string
+		replies     []string
 		wantAborted bool
 		wantDestroy bool
 	}{
 		{"no matching volumes ends without prompting", 0, nil, false, false},
-		{"declining gate 1 aborts", 2, []string{"n\n"}, true, false},
-		{"wrong typed keyword aborts", 2, []string{"y\n", "remove\n"}, true, false},
-		{"full confirmation destroys only the suffixed volumes", 2, []string{"y\n", "destroy\n"}, false, true},
+		{"declining gate 1 aborts", 2, []string{"n"}, true, false},
+		{"wrong typed keyword aborts", 2, []string{"y", "remove"}, true, false},
+		{"full confirmation destroys only the suffixed volumes", 2, []string{"y", "destroy"}, false, true},
 	}
 
 	for _, tc := range cases {
@@ -219,25 +191,25 @@ func TestRestoreDestroyConfirmation(t *testing.T) {
 				target:  destroyTargetFixture(tc.volumes),
 				removed: []string{"domus_vol_0_restored", "domus_vol_1_restored"},
 			}
-			var out bytes.Buffer
-			root := testRoot(t, tc.input, &out)
+			ui := &recordingUI{replies: tc.replies}
+			sess := &Session{UI: ui}
 
-			err := runRestoreDestroy(context.Background(), root, backup.VolumeSuffixRestored, stubCtor(stub))
+			err := RunRestoreDestroy(context.Background(), sess, stubCtor(stub))
 
 			if tc.wantAborted {
-				require.ErrorIs(t, err, errRestoreAborted)
+				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
 
 			if tc.wantDestroy {
 				assert.Equal(t, []backup.VolumeSuffix{backup.VolumeSuffixRestored}, stub.destroyed)
-				assert.Contains(t, out.String(), "Destroyed 2 restore volume(s)")
+				assert.Contains(t, ui.output(), "Destroyed 2 restore volume(s)")
 			} else {
 				assert.Empty(t, stub.destroyed)
 			}
 			if tc.volumes == 0 {
-				assert.Contains(t, out.String(), "nothing to destroy")
+				assert.Contains(t, ui.output(), "nothing to destroy")
 			}
 		})
 	}

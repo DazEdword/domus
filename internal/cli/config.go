@@ -3,12 +3,10 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
-	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/forms"
+	"github.com/dazedword/domus/internal/editor"
 	"github.com/spf13/cobra"
 )
 
@@ -129,17 +127,21 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 	return cmd
 }
 
+// runConfigInit renders the outcome of the store's clobber policy (see
+// config.Store.Init): what happened to the file decides which lines the
+// user sees, but the rule itself is not here.
 func runConfigInit(root *RootCommand, path string, force bool) error {
-	if root.userCfg.Exists(path) && !force {
+	action, err := root.userCfg.Init(path, force)
+	if err != nil {
+		return err
+	}
+	if action == config.InitUnchanged {
 		root.render.Note("Config file already exists at " + path)
 		root.render.Note("Left untouched. --force replaces it with documented defaults (current settings are lost).")
 		return nil
 	}
-	if force && root.userCfg.Exists(path) {
+	if action == config.InitOverwritten {
 		root.render.Warn("Overwriting " + path + " with documented defaults — previous settings are gone.")
-	}
-	if err := root.userCfg.Write(path, config.Defaults()); err != nil {
-		return err
 	}
 	root.render.Success("Wrote " + path)
 	root.render.Note("Every key is commented in the file; 'domus config edit' opens it.")
@@ -160,61 +162,18 @@ func runConfigSetKey(root *RootCommand, path, key, value string) error {
 	return nil
 }
 
-// runConfigSetWizard runs the interactive full-file flow. Like init it
-// needs a human at the keyboard (see wizardAvailable) and otherwise points
-// at the scripted paths instead of half-running the UI.
-func runConfigSetWizard(cmd *cobra.Command, root *RootCommand, path string) error {
-	opts := root.wizardOptions()
-	if !root.wizardAvailable(opts) {
-		root.render.Warn("config set needs an interactive terminal — nothing was written.")
-		root.render.Note("Without one, set a single key:")
-		root.render.Blank()
-		root.render.Note("  domus config set <key> <value>   # e.g. 'config set theme dark'")
-		root.render.Note("  domus config edit                # or edit the whole file")
-		return nil
-	}
-
-	res, err := runConfigWizard(cmd.Context(), root.userCfg, path, opts)
-	if errors.Is(err, forms.ErrAborted) {
-		// Declining the write or hitting Ctrl+C both mean "nothing
-		// happened" — the setup is soft-aborted, never an ERROR.
-		root.render.Warn("Setup aborted — nothing written.")
-		return nil
-	}
+// runConfigEdit drives the store's edit use-case (see config.Store.Edit) —
+// seed, open, validate all happen there — and renders what came back: the
+// invalid file gets guidance lines and a loud exit, never a silent one.
+func runConfigEdit(cmd *cobra.Command, root *RootCommand, path string) error {
+	res, err := root.userCfg.Edit(cmd.Context(), path, root.render, root.streams(), editor.Open)
 	if err != nil {
 		return err
 	}
-
-	root.render.Blank()
-	root.render.Success("Wrote " + res.Path)
-	root.render.Note("Settings take effect on the next command run.")
-	return nil
-}
-
-func runConfigEdit(cmd *cobra.Command, root *RootCommand, path string) error {
-	if !root.userCfg.Exists(path) {
-		if err := root.userCfg.Write(path, config.Defaults()); err != nil {
-			return err
-		}
-		root.render.Note("Created " + path + " with documented defaults — opening it.")
-	}
-
-	editor := editorCommand()
-	streams := root.streams()
-	root.render.Step("Editing " + path)
-	runner := &command.Manager{}
-	if err := runner.RunStream(cmd.Context(), command.StreamOptions{
-		Stdin:  streams.In(),
-		Stdout: streams.Out(),
-		Stderr: streams.Err(),
-	}, editor[0], append(editor[1:], path)...); err != nil {
-		return fmt.Errorf("failed to run editor %q: %w", editor[0], err)
-	}
-
-	if err := root.userCfg.Validate(path); err != nil {
-		root.render.Warn("Saved config does not validate: " + err.Error())
+	if res.Invalid != nil {
+		root.render.Warn("Saved config does not validate: " + res.Invalid.Error())
 		root.render.Note("Run 'domus config edit' again to fix it, or 'domus config remove' to start over.")
-		return fmt.Errorf("config file %s is invalid: %w", path, err)
+		return fmt.Errorf("config file %s is invalid: %w", path, res.Invalid)
 	}
 	root.render.Success("Saved " + path)
 	return nil
@@ -242,16 +201,4 @@ func runConfigRemove(root *RootCommand, path string, force bool) error {
 	root.render.Success("Removed " + path)
 	root.render.Note("Settings fall back to flags, DOMUS_* variables and defaults; 'domus config init' recreates the file.")
 	return nil
-}
-
-// editorCommand resolves the editor to launch: $VISUAL then $EDITOR (the
-// universal convention, matching the fallback the secrets service hands to
-// sops), split on whitespace so multi-word editors like "code -w" work.
-func editorCommand() []string {
-	for _, name := range []string{"VISUAL", "EDITOR"} {
-		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return strings.Fields(v)
-		}
-	}
-	return []string{"vi"}
 }

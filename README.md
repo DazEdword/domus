@@ -290,7 +290,7 @@ flowchart LR
 - Ubuntu 24.04+
 - Docker & Docker Compose
 - Git (for deployment)
-- Go 1.26+ (to build the `domus` CLI and run Mage dev tasks)
+- Go 1.27+ (to build the `domus` CLI and run Mage dev tasks)
 - [domus CLI](#installing-the-cli) (operations: deploy, backup, restore, secrets, provisioning)
 - [Mage](https://magefile.org/) (development task runner only, `go install github.com/magefile/mage@v1.17.2`)
 - [restic](https://restic.net/) (backup management, `brew install restic` or `sudo apt install restic`)

@@ -1,0 +1,56 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/env"
+)
+
+// SecretsEdit gates and opens the SOPS editor — `secrets edit`'s body and
+// the walk's editor action, so the plaintext-exposure gate exists in
+// exactly one place. completed=false is a declined gate, not an error.
+func SecretsEdit(ctx context.Context, s *Session, envName string, force bool) (completed bool, err error) {
+	// Gate first; precondition failures surface as typed service errors.
+	ok, err := s.Approve(SecretsEditRisk(envName), force)
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, s.SecretsService().Edit(ctx, envName)
+}
+
+// SecretsDecrypt prints the vault behind the plaintext-exposure gate.
+func SecretsDecrypt(ctx context.Context, s *Session, envName string, force bool) error {
+	ok, err := s.Approve(SecretsDecryptRisk(envName), force)
+	if err != nil || !ok {
+		return err
+	}
+	return s.SecretsService().Decrypt(ctx, envName)
+}
+
+// SecretsCheck presents the vault audit — never a value. The audit lives
+// in internal/env, so this command, the checklist row and the walk's edit
+// loop can never drift from each other.
+func SecretsCheck(ctx context.Context, s *Session, envName string, strict bool) error {
+	proj, err := s.ConfigService().Load(s.Paths.ProjectFile)
+	if err != nil {
+		return err
+	}
+	depl, ok := proj.Environments[envName]
+	if !ok {
+		return config.ErrEnvNotInProject(envName)
+	}
+
+	rep, err := env.NewAuditor(s.Paths).Audit(ctx, &depl, envName)
+	if err != nil {
+		return err
+	}
+
+	s.UI.ShowSecretsAudit(envName, rep)
+
+	if strict && !rep.Complete() {
+		return fmt.Errorf("%d required secret(s) unset for %s", len(rep.Open), envName)
+	}
+	return nil
+}

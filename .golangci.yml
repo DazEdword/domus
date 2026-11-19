@@ -26,7 +26,7 @@ linters:
     depguard:
       rules:
         presentation-at-the-edge:
-          # interactive wizard input must live at the CLI level, not in the domain
+          # interactive wizard input must live at the CLI edge, not in the domain
           files:
             - "$all"
             - "!**/internal/cli/**"
@@ -36,11 +36,22 @@ linters:
             - "!**/magefiles/**"
           deny:
             - pkg: github.com/dazedword/domus/internal/ui
-              desc: terminal presentation belongs to internal/cli; services speak console.Progress/console.Streams
+              desc: presentation belongs to the CLI edge; services speak console.Progress, workflows speak app.UI
             - pkg: github.com/dazedword/domus/internal/forms
-              desc: the wizard machinery belongs to internal/cli, never to a domain package
+              desc: the wizard machinery belongs to internal/cli, never to a domain package or internal/app
             - pkg: charm.land/huh/v2
-              desc: huh forms are CLI-edge conversation; domain packages build no prompts
+              desc: huh forms are CLI-edge conversation; nothing else builds prompts
+        layers-point-down:
+          files:
+            - "**/internal/app/**"
+            - "**/internal/ui/**"
+          deny:
+            - pkg: github.com/dazedword/domus/internal/cli
+              desc: nothing below the edge may know about the commands
+            - pkg: github.com/spf13/cobra
+              desc: workflows must be drivable without a command tree
+            - pkg: github.com/spf13/viper
+              desc: settings arrive resolved, on the Session
         domain-floor:
           # The floor describes things — vault schema (env), the project
           # concept (project), config files (config), compose parsing,

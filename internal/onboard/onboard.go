@@ -1,18 +1,10 @@
 // Package onboard is the onboarding domain: the stage table and the
 // Resolver that derives a checklist from artifacts, files and probes.
+// Progress is derived, never recorded, so the honest answer holds in any
+// clone at any interruption point.
 //
-// Progress is derived and never recorded. Every condition is a fresh
-// read of files, of project.yaml, or of the running stack, so the same
-// honest answer holds in any clone, any checkout, at any interruption
-// point and under any binary — "start over" stays a re-run of the
-// idempotent completing command, not a reset.
-//
-// The package computes only: it renders nothing and executes nothing.
-// Results carry detail text and the completing command; the guided walk
-// over these stages — the offers, the answers, the retries — is CLI
-// choreography (internal/cli/onboard_sequence.go) that runs every stage
-// through the same performers the individual commands use. The walk
-// decides WHEN things run; this package only ever says WHAT IS TRUE.
+// The package computes only — no rendering, no execution. It says WHAT
+// IS TRUE; the walk (internal/app/walk.go) decides WHEN things run.
 package onboard
 
 import (
@@ -313,20 +305,18 @@ func (r *Resolver) project() (*config.Project, error) {
 }
 
 func (r *Resolver) checkConfig() Result {
-	res := Result{Stage: Config, Detail: "config path could not be determined"}
 	if r.UserConfigPath == "" {
-		return res
+		return Result{Stage: Config, Detail: "config path could not be determined"}
 	}
-	if _, err := r.FS.Stat(r.UserConfigPath); err == nil {
+	_, err := r.FS.Stat(r.UserConfigPath)
+	switch {
+	case err == nil:
 		return Result{Stage: Config, Status: Done, Detail: "user config present"}
-	} else if errors.Is(err, fs.ErrNotExist) {
-		res.Status = Missing
-		res.Detail = "no user config — built-in defaults in effect"
-		res.Hint = byID[Config].hint
-		return res
-	} else {
-		res.Detail = "user config unreadable: " + brief(err)
-		return res
+	case errors.Is(err, fs.ErrNotExist):
+		return Result{Stage: Config, Status: Missing,
+			Detail: "no user config — built-in defaults in effect", Hint: byID[Config].hint}
+	default:
+		return Result{Stage: Config, Detail: "user config unreadable: " + brief(err)}
 	}
 }
 

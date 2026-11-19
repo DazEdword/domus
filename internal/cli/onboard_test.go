@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
@@ -58,10 +59,10 @@ func TestStageRunnerDeployGateIsNeverSwallowed(t *testing.T) {
 	rt := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(strings.NewReader(""), &buf)
 	rt.render = ui.NewPlain(&buf, strings.NewReader(""))
 
-	r := stageRunner{root: rt, paths: project.At(root)}
+	r := stageRunner{root: rt, sess: rt.session(project.At(root)), paths: project.At(root)}
 	err := r.Deploy(context.Background(), "prod")
 
-	assert.ErrorIs(t, err, ErrDeclined)
+	assert.ErrorIs(t, err, app.ErrDeclined)
 	got := buf.String()
 	assert.Contains(t, got, "Protected environment: prod")
 	assert.Contains(t, got, "Cancelled")
@@ -76,9 +77,9 @@ func TestStageRunnerEditSecretsGatesProtected(t *testing.T) {
 	rt := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(strings.NewReader(""), &buf)
 	rt.render = ui.NewPlain(&buf, strings.NewReader(""))
 
-	r := stageRunner{root: rt, paths: project.At(root)}
+	r := stageRunner{root: rt, sess: rt.session(project.At(root)), paths: project.At(root)}
 	err := r.EditSecrets(context.Background(), "homelab")
 
-	assert.ErrorIs(t, err, ErrDeclined)
+	assert.ErrorIs(t, err, app.ErrDeclined)
 	assert.Contains(t, buf.String(), "Protected environment")
 }

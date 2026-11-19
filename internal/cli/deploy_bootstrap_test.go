@@ -7,8 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Phase 0 contract: the table is the deliverable; guidance never fails.
-
 func TestDeployBootstrapCheckRendersGuidance(t *testing.T) {
 	root := fakeProject(t)
 

@@ -26,7 +26,7 @@ export default defineConfig({
     baseURL: SERVICE_URLS.authelia,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
-    video: "retain-on-failure",
+    video: process.env.CI ? "off" : "retain-on-failure",
     actionTimeout: 10_000,
     navigationTimeout: 15_000,
     ignoreHTTPSErrors: true,

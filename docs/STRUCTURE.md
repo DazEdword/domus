@@ -62,23 +62,35 @@ domus/
 │   │   ├── restore.go                 # RestoreService (Ephemeral, Cleanup)
 │   │   ├── restore_test.go
 │   │   └── types.go
-│   ├── cli/                           # domus CLI command wiring (Cobra)
-│   │   ├── root.go                    # Root command, Viper config, plain/styled mode
+│   ├── cli/                           # domus CLI: cobra wiring + the terminal front end
+│   │   ├── root.go                    # Root command, Viper config, plain/styled mode, Session builder
+│   │   ├── adapter.go                 # terminal front end: app.UI/app.WalkUI over ui.Renderer + views + forms
 │   │   ├── config.go                  # config init|set|edit|remove (CLI user config file)
 │   │   ├── config_wizard.go           # the `config set` wizard (huh forms)
-│   │   ├── init.go                    # init: the project.yaml wizard (drives internal/forms)
+│   │   ├── init.go                    # init: gate + receipt around the project wizard
 │   │   ├── init_wizard.go             # the `init` wizard (huh forms -> project spec)
 │   │   ├── init_sections.go           # init form sections
 │   │   ├── env.go                     # env list|get|activate|generate (gcloud-style)
-│   │   ├── deploy.go                  # deploy up|down|destroy|logs|ps|shell|setup|bootstrap (+ performers)
-│   │   ├── onboard.go                 # onboard: the guided walk (sequencer adapter, stageRunner)
-│   │   ├── status.go                  # status: the derived onboarding checklist (--strict, --fast)
-│   │   ├── checklist.go               # resolver wiring + the one checklist renderer
+│   │   ├── deploy.go                  # deploy up|down|destroy|logs|ps|shell|setup|bootstrap (verbs only)
+│   │   ├── onboard.go                 # onboard: flags, walk selection, stageRunner (verbs + wizard closure)
+│   │   ├── status.go                  # status: flags + app.Status
 │   │   ├── backup.go                  # backup run|list|verify
 │   │   ├── restore.go                 # restore -e <env> | restore verify --from | restore verify destroy
 │   │   ├── secrets.go                 # secrets edit|encrypt|decrypt|check
 │   │   ├── provision.go               # provision vps|homelab [--bootstrap]
 │   │   └── version.go                 # version command
+│   ├── app/                           # the workflow layer (headless: no ui/forms/huh/cobra/viper)
+│   │   ├── app.go                     # Session (resolved run) + the UI port every front end implements
+│   │   ├── risk.go                    # risk policy: Risk, gate builders, Approve
+│   │   ├── deploy.go                  # DeployUp/Down/Destroy/Restart/Ps/Health/EnvSetup/Bootstrap performers
+│   │   ├── secrets.go                 # SecretsEdit/Decrypt/Check performers
+│   │   ├── backup.go                  # restore orchestration + backup run|list|verify
+│   │   ├── upgrade.go                 # upgrade flow, scaffold staleness, the VCS gate
+│   │   ├── status.go                  # the derived onboarding report flow
+│   │   ├── envflow.go                 # env generate/check flows
+│   │   ├── provision.go               # provision plan → gate → run
+│   │   ├── onboard.go                 # resolver composition (probes, fast policy)
+│   │   └── walk.go                    # the guided walk: offers, confirmations, stage actions
 │   ├── command/
 │   │   ├── runner.go                  # Runner interface + Manager (+ RunStream)
 │   │   ├── mock_runner.go             # Generated mock (go:generate mockgen)
@@ -109,9 +121,8 @@ domus/
 │   │   ├── requirements.go            # the vault schema: requiredness, purpose, seed per key
 │   │   ├── audit.go                   # Auditor: preflight → decrypt → classify (secrets check's engine)
 │   │   └── env_test.go
-│   ├── onboard/                       # the onboarding domain: derived stage model + guided walk
+│   ├── onboard/                       # the onboarding domain: derived stage model
 │   │   ├── onboard.go                 # stage table, scopes, verdicts; the Resolver that derives them
-│   │   ├── sequence.go                # the sequencer: Shell + Runner seams, checklist in, receipt out
 │   │   ├── audit.go                   # secrets row (views env.Auditor through a per-run decrypt cache)
 │   │   ├── deployment.go              # deployment row (compose ps probe through PsProbe)
 │   │   ├── bootstrap.go               # first-startup row (registry through StepsProbe)
@@ -135,7 +146,17 @@ domus/
 │   └── ui/
 │       ├── renderer.go                # Renderer interface + plain & styled impls
 │       ├── styles.go                  # Shared lipgloss styles
-│       └── renderer_test.go
+│       ├── checklist.go               # CheckRow vocabulary drawn by both renderers
+│       ├── spinner.go                 # self-overwriting wait animation
+│       └── views/                     # domain-aware presentation (the only ui that imports domain/app types)
+│           ├── deploy.go              # deploy outcome, health verdict, container & bootstrap tables, access URLs
+│           ├── onboard.go             # checklist: onboard.Report → CheckRow mapping
+│           ├── backup.go              # restore/destroy plan tables
+│           ├── env.go                 # env list/get tables, status header, secrets audit rows
+│           ├── upgrade.go             # sync summary, conflict receipts
+│           ├── risk.go                # protected-environment details block (policy lives in internal/app)
+│           ├── provision.go           # playbook plan header
+│           └── help.go                # styled help sections from plain cobra usage text
 │
 ├── .sops/                             # SOPS age keys (NEVER COMMIT)
 │   ├── dev/keys.txt
@@ -358,10 +379,14 @@ Everything else (the `deploy/` tree per environment) comes from `project.yaml` v
 
 ## Directory Purposes
 
-### `/cmd/domus` + `/internal/cli`
+### `/cmd/domus` + `/internal/cli` + `/internal/app` + `/internal/ui`
 
 The `domus` operations CLI (Cobra + Viper + Lipgloss). All product-operations
-commands run through it, in styled (default) or plain (`--plain`) mode:
+commands run through it, in styled (default) or plain (`--plain`) mode.
+The split inside the binary: `internal/cli` is cobra wiring and the
+terminal front end, `internal/app` holds the workflows (headless), and
+`internal/ui` + `internal/ui/views` hold all terminal presentation — see
+`docs/ONBOARDING.md` for the layering laws:
 
 ```bash
 domus deploy setup -e dev       # Setup new environment (creates dirs + age keys)

@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,11 +28,10 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	paths := project.At(t.TempDir())
 	loader := stubLoader{proj: &config.Project{Shared: project.DefaultBase()}}
 
-	res, err := runProjectWizard(ctx, paths, loader, Options{Accessible: true})
+	res, err := runProjectWizard(ctx, paths, loader, forms.Options{Accessible: true})
 	require.ErrorIs(t, err, forms.ErrAborted)
 	assert.Nil(t, res)
-	_, statErr := os.Stat(filepath.Join(t.TempDir(), "nothing"))
-	assert.True(t, os.IsNotExist(statErr))
+	assert.NoFileExists(t, paths.ProjectFile, "a cancelled wizard never writes project.yaml")
 }
 
 // TestAccessibleSlugAnswerKeepsCurrent pins the project-specific layer on

@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/go:1.26
+FROM mcr.microsoft.com/devcontainers/go:1.27
 
 # Pin all versions for reproducibility
 ARG MAGE_VERSION=1.17.2

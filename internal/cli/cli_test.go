@@ -3,18 +3,23 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dazedword/domus/internal/backup"
-	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/state"
 	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// testRemoteDir mirrors the remote_dir used by the cli test fixtures
+// (fakeProject below); assertions build their expectations from it.
+const testRemoteDir = "/opt/testproject"
 
 func fakeProject(t *testing.T) string {
 	t.Helper()
@@ -78,9 +83,8 @@ func TestDeploySetupAcceptsDOMUSEnv(t *testing.T) {
 	t.Setenv("DOMUS_ENV", "dev")
 
 	_, err := run(t, "", "deploy", "setup", "--dir", root)
-	if err != nil {
-		assert.NotContains(t, err.Error(), "--env is required")
-	}
+	require.False(t, err != nil && strings.Contains(err.Error(), "--env is required"),
+		"DOMUS_ENV must satisfy the explicit-env gate (err=%v)", err)
 }
 
 func TestBrokenDefaultUserConfigFailsCommands(t *testing.T) {
@@ -135,6 +139,38 @@ func TestPlainFlagYieldsANSIFreeOutput(t *testing.T) {
 	assert.NotContains(t, out, "\x1b[")
 }
 
+func TestWizardOptionsPlainRendererSelectsAccessible(t *testing.T) {
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
+	root.render = ui.NewPlain(io.Discard, nil)
+
+	opts := root.wizardOptions()
+	assert.True(t, opts.Accessible)
+	assert.Equal(t, forms.Palette{}, opts.Palette, "accessible mode must carry no colors")
+}
+
+func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
+	root.cfg.Set("theme", "light")
+	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("light", false))
+
+	opts := root.wizardOptions()
+	assert.False(t, opts.Accessible)
+	assert.Equal(t, forms.Palette{
+		Header: "#0B6E99", Info: "#0E7C9E", Success: "#1E8A45",
+		Warn: "#8A6D00", Error: "#C21E2E", Dim: "#526080",
+	}, opts.Palette)
+}
+
+func TestWizardOptionsAutoLeavesPaletteToForms(t *testing.T) {
+	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
+	root.cfg.Set("theme", "auto")
+	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("dark", true))
+
+	// Empty palette: forms paints from huh's live terminal-background
+	// detection. The v1 COLORFGBG guess must not pre-bake this choice.
+	assert.Equal(t, forms.Options{}, root.wizardOptions())
+}
+
 func TestProvisionDeclinesWithoutTTYInput(t *testing.T) {
 	root := fakeProject(t)
 
@@ -166,7 +202,7 @@ func TestStyledHelpRendersSections(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
 	cmd := root.Command()
 
-	writeHelp(ui.NewStyled(&out, nil), cmd)
+	views.RenderHelp(ui.NewStyled(&out, nil), helpOf(cmd))
 
 	got := out.String()
 	assert.Contains(t, got, "Domus operations")
@@ -180,7 +216,7 @@ func TestPlainHelpMatchesCobraDefault(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
 	cmd := root.Command()
 
-	writeHelp(ui.NewPlain(&out, nil), cmd)
+	views.RenderHelp(ui.NewPlain(&out, nil), helpOf(cmd))
 
 	got := out.String()
 	assert.NotContains(t, got, "\x1b[")
@@ -490,14 +526,6 @@ func TestRestoreVerifyRequiresFrom(t *testing.T) {
 	_, err := run(t, "", "restore", "verify", "--dir", root)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `required flag(s) "from" not set`)
-}
-
-func TestRestoreVerifyConfigTargetsDevRestored(t *testing.T) {
-	cfg, err := verifyConfig("homelab", []string{"4f3a2b91"})
-	require.NoError(t, err)
-	assert.Equal(t, backup.VolumeSuffixRestored, cfg.VolumeSuffix)
-	assert.Equal(t, env.EnvDev, cfg.Destination)
-	assert.Equal(t, "4f3a2b91", cfg.SnapshotID)
 }
 
 func TestUpgradeSyncsAndStampsState(t *testing.T) {

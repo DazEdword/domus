@@ -1,9 +1,4 @@
-// Package forms owns the interactive form machinery shared by the CLI's
-// wizards: `domus init` (project.yaml) and `domus config set` (the user
-// config file). Both render through the same huh groups, the same palette
-// resolved from the CLI renderer, the same Enter-advances key map, and the
-// same accessibility line-prompt mode — one implementation, so neither
-// wizard can drift in look or feel from the other.
+// Package forms owns the interactive forms used in the setup wizards.
 package forms
 
 import (
@@ -17,82 +12,60 @@ import (
 
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/dazedword/domus/internal/ui"
 )
 
-// ErrAborted signals the user declined or cancelled at any prompt;
-// nothing is written.
+// ErrAborted signals the user declined or cancelled; nothing is written.
 var ErrAborted = errors.New("setup aborted")
 
-// Palette carries the CLI renderer's resolved role colors as hex strings
-// (ui.Styles.Colors) so forms share one scheme across lipgloss majors.
-// Empty fields inherit the built-in Dracula-derived defaults.
-type Palette struct {
-	Header  string
-	Info    string
-	Success string
-	Warn    string
-	Error   string
-	Dim     string
-}
+// Palette is ui.Colors: the CLI renderer's resolved role colors as hex
+// strings, shared across the two lipgloss majors. Empty fields follow the
+// dark or light scheme for the terminal background huh detects.
+type Palette = ui.Colors
 
-// Options configures a wizard session's presentation for the calling
-// terminal.
+// Options configures a session's presentation. The caller resolves
+// accessibility (render.Plain into Options.Accessible); this package
+// never reads the environment.
 type Options struct {
 	// Accessible switches every form to huh's line-prompt mode:
-	// one question per read, ANSI-free, screen-reader and
-	// DOMUS_PLAIN friendly.
+	// one question per read, ANSI-free, screen-reader friendly.
 	Accessible bool
-	// Palette holds the resolved theme colors; zero value falls back to
-	// the built-in dark defaults (ignored when Accessible).
-	Palette Palette
+	// Palette holds the theme colors the caller resolved; explicit roles
+	// always paint, empty ones follow the terminal background huh detects
+	// (ignored when Accessible).
+	Palette ui.Colors
 	// Input overrides stdin for accessible line reads (nil: os.Stdin).
-	// Tests drive whole wizards with scripted answers through it; styled
-	// forms never consult it (raw keypresses come from the terminal).
+	// Tests drive whole wizards through it; styled forms never consult it.
 	Input io.Reader
-	// Output overrides where accessible prompts are written (nil: huh's
-	// default, os.Stdout). Styled forms never consult it.
+	// Output overrides where accessible prompts are written (nil:
+	// os.Stdout). Styled forms never consult it.
 	Output io.Writer
 }
 
-// Session threads the cancellation context and presentation options
-// through every form a wizard builds. One Session per wizard run; the
-// accessible line reader is shared across its groups.
+// Session threads a cancellation context and presentation options through
+// every form a wizard builds. One Session per wizard run.
 type Session struct {
-	ctx        context.Context
-	opts       Options
-	accessible bool
+	ctx  context.Context
+	opts Options
 
-	// lines is the shared one-line-at-a-time stdin source for
-	// accessible forms (see lineReader).
+	// lines is the shared line-at-a-time stdin source (see lineReader).
 	lines *lineReader
 }
 
-// New starts a session. Accessibility is requested by the caller
-// (--plain / DOMUS_PLAIN / NO_COLOR resolved into Options.Accessible by
-// the CLI) or by the ACCESSIBLE environment variable — huh's documented
-// mechanism — whichever is set.
+// New starts a session.
 func New(ctx context.Context, opts Options) *Session {
-	return &Session{
-		ctx:        ctx,
-		opts:       opts,
-		accessible: opts.Accessible || os.Getenv("ACCESSIBLE") != "",
-	}
+	return &Session{ctx: ctx, opts: opts}
 }
 
 // Accessible reports whether this session runs line prompts instead of
-// styled forms. Prompt builders use it for the invisible-default rule
-// (see RequiredInput).
-func (s *Session) Accessible() bool { return s.accessible }
+// styled forms.
+func (s *Session) Accessible() bool { return s.opts.Accessible }
 
-// Group renders one wizard section as a single huh form. Terminal IO is
-// left to the library, per huh's own conventions: styled forms drive the
-// Bubble Tea program; accessible forms read one line at a time from the
-// session's input (huh's accessible runner builds a fresh bufio.Scanner
-// for every prompt, so the reads go through lineReader) and write to
-// Options.Output when one is set. Accessible forms are additionally raced
-// against the session context because huh's line reads never observe
-// cancellation from the inside; styled forms get ctx via RunWithContext
-// directly.
+// Group renders one wizard section as a single huh form. Styled forms
+// drive the Bubble Tea program with ctx directly; accessible forms are
+// raced against ctx by await, because huh's line reads never observe
+// cancellation from the inside.
 func (s *Session) Group(title string, fields ...huh.Field) error {
 	if err := s.ctx.Err(); err != nil {
 		return ErrAborted
@@ -102,15 +75,14 @@ func (s *Session) Group(title string, fields ...huh.Field) error {
 		group.Title(title)
 	}
 	form := huh.NewForm(group).WithKeyMap(keyMap()).WithTheme(s.theme())
-	if s.accessible {
+
+	var err error
+
+	if s.opts.Accessible {
 		form.WithAccessible(true).WithInput(s.accessibleInput())
 		if s.opts.Output != nil {
 			form.WithOutput(s.opts.Output)
 		}
-	}
-
-	var err error
-	if s.accessible {
 		err = await(s.ctx, form.Run)
 	} else {
 		err = form.RunWithContext(s.ctx)
@@ -126,14 +98,13 @@ func (s *Session) Input(title string, value *string) *huh.Input {
 	return huh.NewInput().Title(title).Value(value)
 }
 
-// RequiredInput refuses to advance on an empty answer. Accessible mode
-// is the exception: the pre-filled current value is invisible in a line
-// prompt, so an empty reply means "keep what is already stored" — but
-// only when there IS such a value. Styled forms always reject blanks.
+// RequiredInput refuses to advance on an empty answer — except in
+// accessible mode, where the pre-filled default is invisible in a line
+// prompt, so a blank reply keeps any stored value.
 func (s *Session) RequiredInput(title string, value *string) *huh.Input {
 	return s.Input(title, value).Validate(func(v string) error {
 		if strings.TrimSpace(v) == "" {
-			if s.accessible && *value != "" {
+			if s.opts.Accessible && *value != "" {
 				return nil
 			}
 			return errors.New("a value is required")
@@ -142,13 +113,33 @@ func (s *Session) RequiredInput(title string, value *string) *huh.Input {
 	})
 }
 
+// accessibleInput lazily wraps the session's input source.
+func (s *Session) accessibleInput() *lineReader {
+	if s.lines == nil {
+		src := s.opts.Input
+		if src == nil {
+			src = os.Stdin
+		}
+		s.lines = newLineReader(src)
+	}
+	return s.lines
+}
+
+// theme paints the session's palette; accessible runs stay
+// decoration-free. An empty palette (auto) follows the terminal background
+// huh detects live, via paletteTheme's per-role scheme fallback.
+func (s *Session) theme() huh.ThemeFunc {
+	if s.opts.Accessible {
+		return huh.ThemeBase
+	}
+	return paletteTheme(s.opts.Palette)
+}
+
 // lineReader feeds its source to consumers strictly one line per Read.
-// huh's accessible runner builds a fresh bufio.Scanner for every prompt,
-// which would slurp all pending pasted/pipe data into that scanner's
-// internal buffer and drop everything beyond the first line. Handing
-// each scanner at most one complete line keeps every answer for the
-// prompt it was typed for, and one reader shared across the session
-// keeps leftover lines alive between groups.
+// huh's accessible runner builds a fresh bufio.Scanner per prompt, which
+// would buffer all pending pasted data and drop everything after the
+// first line; one reader shared across the session also keeps leftover
+// lines alive between groups.
 type lineReader struct {
 	src     *bufio.Reader
 	pending []byte
@@ -174,22 +165,8 @@ func (l *lineReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// accessibleInput lazily installs the shared line reader over the
-// session's input source.
-func (s *Session) accessibleInput() *lineReader {
-	if s.lines == nil {
-		src := s.opts.Input
-		if src == nil {
-			src = os.Stdin
-		}
-		s.lines = newLineReader(src)
-	}
-	return s.lines
-}
-
-// keyMap makes Enter advance fields (like a classic line wizard) — huh's
-// default binds Enter to "submit form", which traps single-field sections
-// behind a surprising Tab.
+// keyMap binds Enter to "next field" — huh defaults it to "submit form",
+// which traps single-field sections behind a surprising Tab.
 func keyMap() *huh.KeyMap {
 	keys := huh.NewDefaultKeyMap()
 	keys.Input.Next.SetKeys("enter", "tab", "down")
@@ -201,26 +178,19 @@ func keyMap() *huh.KeyMap {
 	return keys
 }
 
-// theme builds the form theme: accessible runs stay decoration-free
-// (strict ANSI output, screen-reader friendly), styled runs paint the
-// palette resolved from the CLI renderer — falling back to the
-// Dracula-derived defaults the wizards shipped with.
-func (s *Session) theme() huh.ThemeFunc {
-	if s.accessible {
-		return func(isDark bool) *huh.Styles { return huh.ThemeBase(isDark) }
-	}
-	p := s.opts.Palette
-	for _, v := range []string{p.Header, p.Info, p.Success, p.Error, p.Dim} {
-		if v != "" {
-			return paletteTheme(p)
-		}
-	}
-	return domusTheme
-}
+// darkScheme and lightScheme are internal/ui's role colors, referenced
+// straight from the styles package so the codebase holds exactly one copy
+// of every hex value. They drive the auto path: which scheme paints a form
+// is decided per render by huh's live terminal-background detection.
+var (
+	darkScheme  = ui.StylesFor("dark", true).Colors()
+	lightScheme = ui.StylesFor("light", false).Colors()
+)
 
-// paletteTheme paints explicit role colors onto the base theme:
-// cyan-family headers, blue-family prompts and indicators, green
-// selections, red errors, muted blue descriptions.
+// paletteTheme paints explicit role colors onto the base theme; roles the
+// palette leaves empty inherit the dark or light scheme according to isDark
+// — huh's actual OSC 11 terminal answer, not an environment guess. An empty
+// Palette therefore renders pure auto: exactly the detected scheme.
 func paletteTheme(p Palette) huh.ThemeFunc {
 	picks := func(primary, fallback string) color.Color {
 		if primary != "" {
@@ -229,12 +199,16 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 		return lipgloss.Color(fallback)
 	}
 	return func(isDark bool) *huh.Styles {
+		scheme := lightScheme
+		if isDark {
+			scheme = darkScheme
+		}
 		t := huh.ThemeBase(isDark)
-		header := picks(p.Header, defaultPalette.Header)
-		info := picks(p.Info, defaultPalette.Info)
-		success := picks(p.Success, defaultPalette.Success)
-		errColor := picks(p.Error, defaultPalette.Error)
-		dim := picks(p.Dim, defaultPalette.Dim)
+		header := picks(p.Header, scheme.Header)
+		info := picks(p.Info, scheme.Info)
+		success := picks(p.Success, scheme.Success)
+		errColor := picks(p.Error, scheme.Error)
+		dim := picks(p.Dim, scheme.Dim)
 
 		t.Group.Title = t.Focused.Title.Foreground(header).Bold(true)
 		t.Group.Description = t.Focused.Description.Foreground(dim)
@@ -254,28 +228,8 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 	}
 }
 
-// defaultPalette mirrors internal/ui's dark scheme — the fallback when
-// the caller has no resolved theme (mage tooling, direct tests).
-var defaultPalette = Palette{
-	Header:  "#5CDBFF",
-	Info:    "#8BE9FD",
-	Success: "#50FA7B",
-	Warn:    "#F1FA8C",
-	Error:   "#FF5555",
-	Dim:     "#6272A4",
-}
-
-// domusTheme follows the CLI's Dracula-derived renderer palette: cyan
-// headers, blue explanatory text, green success/selection, yellow warnings,
-// red errors, and muted blue descriptions.
-var domusTheme = huh.ThemeFunc(func(isDark bool) *huh.Styles {
-	return paletteTheme(defaultPalette)(isDark)
-})
-
-// await runs fn but returns ErrAborted as soon as ctx is cancelled —
-// huh's accessible line reads block inside the library and never observe
-// the context themselves. The abandoned goroutine dies with the process
-// after Run returns; no shared state is touched afterwards.
+// await runs fn, returning ErrAborted as soon as ctx is cancelled. The
+// abandoned goroutine dies with the process; it touches no shared state.
 func await(ctx context.Context, fn func() error) error {
 	if err := ctx.Err(); err != nil {
 		return ErrAborted

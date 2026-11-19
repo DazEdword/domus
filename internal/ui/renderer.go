@@ -13,26 +13,22 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
 	"github.com/dazedword/domus/internal/console"
-	"github.com/spf13/viper"
 	"golang.org/x/term"
 )
 
-// ErrInterrupted reports that a prompt was aborted by Ctrl+C (the process
-// interrupt context was cancelled). Without it a blocked stdin read would
-// hang the CLI forever: the signal is captured by signal.NotifyContext, so
-// the default "kill the process" action never fires.
+// ErrInterrupted reports a prompt aborted by Ctrl+C. Without it a blocked
+// stdin read hangs forever: signal.NotifyContext captures the signal, so
+// the default kill never fires.
 var ErrInterrupted = errors.New("interrupted")
 
-// Interruptible is implemented by renderers whose prompt reads honor context
-// cancellation. The CLI wires the process interrupt (Ctrl+C / SIGTERM)
-// through WithContext so interactive commands exit on the first press.
+// Interruptible is implemented by renderers whose prompts honor context
+// cancellation; the CLI wires Ctrl+C through WithContext.
 type Interruptible interface {
 	WithContext(ctx context.Context)
 }
 
-// The terminal renderers satisfy the services' presentation-agnostic
-// progress contract, so the CLI can hand its active Renderer straight to
-// internal services without an adapter.
+// The terminal renderers satisfy the services' console.Progress contract
+// structurally, so the CLI hands its Renderer straight to services.
 var (
 	_ console.Progress = (*styled)(nil)
 	_ console.Progress = (*plain)(nil)
@@ -59,47 +55,53 @@ type Renderer interface {
 	Note(text string)
 	Blank()
 	Table(t Table)
-	// Checklist renders derived status rows: marker, label, detail and an
-	// indented completing-command hint per open row (see internal/onboard
-	// for the verdict semantics; the mapping lives in the CLI).
+	// Checklist renders derived status rows (the onboard.Report mapping
+	// lives in internal/ui/views).
 	Checklist(rows []CheckRow)
 	// ConfirmText requires the user to type expected verbatim (e.g. "destroy").
 	ConfirmText(prompt, expected string) (bool, error)
 	// ConfirmYesNo accepts y/yes (case-insensitive); anything else declines.
 	ConfirmYesNo(prompt string) (bool, error)
-	// Plain reports whether this renderer emits ANSI-free output.
+	// Plain reports whether output is ANSI-free.
 	Plain() bool
-	// Out exposes the underlying writer for streaming subprocess output.
+	// Out exposes the writer for streaming subprocess output.
 	Out() io.Writer
-	// In exposes the underlying reader for interactive subprocesses.
+	// In exposes the reader for interactive subprocesses.
 	In() io.Reader
 }
 
-// writeLine and write perform best-effort output writes; renderers never
-// fail on IO errors because subprocesses stream to the same writers.
+// Best-effort output writes: renderers never fail on IO because
+// subprocesses stream to the same writers.
 func writeLine(w io.Writer, s string) { _, _ = fmt.Fprintln(w, s) }
 
 func write(w io.Writer, s string) { _, _ = fmt.Fprint(w, s) }
 
-// New builds a Renderer honoring the plain-mode settings in cfg: the plain
-// key (flag/env/config), the NO_COLOR environment variable, or a non-TTY
-// output writer all force plain mode. The theme key ("light"/"dark"/"auto")
-// overrides terminal background detection for styled output.
-func New(cfg *viper.Viper, out io.Writer, in io.Reader) Renderer {
-	if IsPlain(cfg, out) {
-		return NewPlain(out, in)
-	}
-	theme := ""
-	if cfg != nil {
-		theme = cfg.GetString("theme")
-	}
-	return NewStyledWithStyles(out, in, StylesFor(theme))
+// Settings carries caller-resolved presentation config; ui never reads
+// flags, env or config files.
+type Settings struct {
+	// Plain forces ANSI-free output (the CLI maps --plain / DOMUS_PLAIN /
+	// the user config key onto it).
+	Plain bool
+	// Theme is "light", "dark" or "auto"; anything else (including "")
+	// means auto: paint from terminal background detection.
+	Theme string
 }
 
-// IsInteractive reports whether BOTH streams are attached to a terminal.
-// It gates interactive-only UIs: the init wizard (huh forms) needs a real
-// input file for raw keypresses, so without one `domus init` refuses to
-// run and points at hand-editing project.yaml instead.
+// New builds a Renderer from s; ForcePlain's signals apply on top.
+func New(s Settings, out io.Writer, in io.Reader) Renderer {
+	if s.Plain || ForcePlain(out) {
+		return NewPlain(out, in)
+	}
+	// Only auto pays for a live terminal-background query.
+	darkBG := false
+	if !ExplicitTheme(s.Theme) {
+		darkBG = DetectDarkBackground(in, out)
+	}
+	return NewStyledWithStyles(out, in, StylesFor(s.Theme, darkBG))
+}
+
+// IsInteractive reports whether both streams are terminals; it gates
+// raw-mode UIs like the huh wizards.
 func IsInteractive(in io.Reader, out io.Writer) bool {
 	inf, ok := in.(*os.File)
 	if !ok {
@@ -112,20 +114,16 @@ func IsInteractive(in io.Reader, out io.Writer) bool {
 	return term.IsTerminal(int(inf.Fd())) && term.IsTerminal(int(outf.Fd()))
 }
 
-// IsTerminalReader reports whether in is attached to a terminal. The
-// wizard's accessibility mode prompts line-by-line and never paints raw
-// forms, so a terminal stdin (plus --plain) is enough to run it even
-// when stdout is redirected; a pipe cannot answer questions.
+// IsTerminalReader reports whether in is a terminal — enough for the
+// line-prompt accessibility mode even with stdout redirected.
 func IsTerminalReader(in io.Reader) bool {
 	f, ok := in.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
-// IsPlain reports whether output should be plain for the given config/writer.
-func IsPlain(cfg *viper.Viper, out io.Writer) bool {
-	if cfg != nil && cfg.GetBool("plain") {
-		return true
-	}
+// ForcePlain reports whether the environment leaves no choice but plain:
+// NO_COLOR set, or out is not a terminal. The CLI ORs it into Settings.
+func ForcePlain(out io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" {
 		return true
 	}
@@ -143,20 +141,17 @@ type styled struct {
 	styles Styles
 }
 
-// NewStyled returns a lipgloss-rendered Renderer using terminal background
-// auto-detection for the palette.
+// NewStyled returns a lipgloss Renderer with auto palette detection.
 func NewStyled(out io.Writer, in io.Reader) Renderer {
 	return NewStyledWithStyles(out, in, DetectStyles())
 }
 
-// NewStyledWithStyles returns a lipgloss-rendered Renderer with explicit
-// styles, as resolved from the CLI theme config.
+// NewStyledWithStyles returns a lipgloss Renderer with explicit styles.
 func NewStyledWithStyles(out io.Writer, in io.Reader, s Styles) Renderer {
 	return &styled{out: out, in: in, br: lineReader(in), styles: s}
 }
 
-// WithContext wires an interrupt context into the renderer's prompt reads,
-// so Ctrl+C surfaces ErrInterrupted instead of hanging on blocked stdin.
+// WithContext wires the interrupt context into prompt reads.
 func (r *styled) WithContext(ctx context.Context) { r.ctx = ctx }
 func (r *plain) WithContext(ctx context.Context)  { r.ctx = ctx }
 
@@ -258,8 +253,8 @@ func (r *plain) ConfirmYesNo(prompt string) (bool, error) {
 	return readConfirm(r.br, r.ctx, "y", "yes")
 }
 
-// lineReader wraps in for prompt reads; nil passes through as nil, which
-// prompts treat as "no interactive input" (they return their default).
+// lineReader wraps in for prompt reads; nil means "no interactive input"
+// and prompts keep their default.
 func lineReader(in io.Reader) *bufio.Reader {
 	if in == nil {
 		return nil
@@ -280,11 +275,8 @@ func readLine(br *bufio.Reader) (string, bool) {
 	return strings.TrimSpace(line), true
 }
 
-// awaitLine is readLine with interrupt awareness: when a context is wired
-// (see Interruptible) Ctrl+C aborts the blocked read with ErrInterrupted
-// instead of hanging the prompt forever. Without a context the synchronous
-// path is kept, preserving "EOF means default" for scripts and tests. The
-// buffered channel lets the spawned reader finish even after we give up.
+// awaitLine is readLine with interrupt awareness; without a context the
+// synchronous path keeps "EOF means default" for scripts and tests.
 func awaitLine(br *bufio.Reader, ctx context.Context) (string, bool, error) {
 	if br == nil {
 		return "", false, nil
@@ -313,9 +305,7 @@ func awaitLine(br *bufio.Reader, ctx context.Context) (string, bool, error) {
 	}
 }
 
-// readConfirm reads one line and matches it against expected
-// (case-insensitive). EOF or missing input means "not confirmed" so CI and
-// piped runs never hang or approve implicitly.
+// readConfirm matches one line against expected; EOF never confirms.
 func readConfirm(br *bufio.Reader, ctx context.Context, expected ...string) (bool, error) {
 	line, ok, err := awaitLine(br, ctx)
 	if err != nil {

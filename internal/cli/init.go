@@ -3,13 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/spf13/cobra"
 )
 
@@ -34,40 +32,27 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 			"existing file idempotently.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The CLI user config is the very first artifact of onboarding:
-			// create it (idempotently) before anything else, so the user's
-			// settings home is ready for later config-dependent runs. A
-			// failure here is a warning, not a blocker — the wizard's
-			// project.yaml matters more.
-			if path, err := root.userConfigPath(); err != nil {
-				root.render.Warn("Could not determine the CLI config path: " + err.Error())
-			} else if created, err := root.userCfg.EnsureAt(path); err != nil {
-				root.render.Warn("Could not create the CLI config: " + err.Error())
-			} else if created {
-				root.render.Note("Created CLI config: " + path)
-			}
+			ensureUserConfig(root)
 
 			paths, err := root.initPaths()
 			if err != nil {
 				return err
 			}
 
-			// init needs a human at the keyboard; without one, point at the
-			// hand-edit path instead of half-running a form UI.
+			// init needs a human; without one, print the hand-edit path.
 			opts := root.wizardOptions()
 			if !root.wizardAvailable(opts) {
 				root.render.Warn("init needs an interactive terminal — nothing was written.")
 				root.render.Note("Without one, create project.yaml by hand (see the README example or a")
 				root.render.Note("previous project), then work the checklist it unlocks:")
 				root.render.Blank()
-				renderChecklist(root.render, root.stageResolver(paths, true).Check(cmd.Context()))
+				renderDerivedChecklist(cmd.Context(), root, paths)
 				return nil
 			}
 
 			_, err = runInitWizard(cmd.Context(), root, paths)
 			if errors.Is(err, forms.ErrAborted) {
-				// Declining the write or hitting Ctrl+C both mean "nothing
-				// happened" — the setup is soft-aborted, never an ERROR.
+				// Decline or Ctrl+C: nothing written — soft abort, not an error.
 				root.render.Warn("Setup aborted — nothing written.")
 				return nil
 			}
@@ -75,12 +60,11 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 				return err
 			}
 
-			// The receipt is the derived checklist — every stage's truth in
-			// one view, hints pointing at the same commands the walk runs.
-			// fast=true: an init must never SSH-dial to answer "what next".
+			// The receipt is the derived checklist; fast=true: init must
+			// never SSH-dial to answer "what next".
 			root.render.Blank()
 			root.render.Note("Onboarding stages, derived from this project's files:")
-			renderChecklist(root.render, root.stageResolver(paths, true).Check(cmd.Context()))
+			renderDerivedChecklist(cmd.Context(), root, paths)
 			root.render.Blank()
 			root.render.Note("Continue the walk:  domus onboard")
 			root.render.Note("Track this project in git — 'domus upgrade' refreshes managed")
@@ -93,11 +77,33 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 	return cmd
 }
 
-// runInitWizard is the interactive core of `domus init`: drive the form,
-// write project.yaml, and seed the safety .gitignore. Both the init
-// command and the onboarding sequencer run it — one wizard, two entry
-// points, so "embedded in the walk" can never behave differently from
-// "run standalone".
+// ensureUserConfig creates the CLI config file idempotently before init's
+// real work; failure warns but never blocks.
+func ensureUserConfig(root *RootCommand) {
+	path, err := root.userConfigPath()
+	if err != nil {
+		root.render.Warn("Could not determine the CLI config path: " + err.Error())
+		return
+	}
+	created, err := root.userCfg.EnsureAt(path)
+	if err != nil {
+		root.render.Warn("Could not create the CLI config: " + err.Error())
+		return
+	}
+	if created {
+		root.render.Note("Created CLI config: " + path)
+	}
+}
+
+// renderDerivedChecklist draws the fast-derived checklist — shared by
+// init's no-TTY guidance path and the post-wizard receipt: the same
+// question ("what is true now?") answered and rendered the same way.
+func renderDerivedChecklist(ctx context.Context, root *RootCommand, paths project.Paths) {
+	views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(ctx))
+}
+
+// runInitWizard drives the form, writes project.yaml, seeds the safety
+// .gitignore. The init command and the walk share it.
 func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizardResult, error) {
 	res, err := runProjectWizard(ctx, paths, root.config, root.wizardOptions())
 	if err != nil {
@@ -107,11 +113,9 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 	root.render.Blank()
 	root.render.Success("Wrote " + res.Path)
 
-	// The very first artifact a self-hosted project needs is a
-	// working tree it can hand to git: seed the ignore rules BEFORE
-	// advising 'git init', so age identities can never end up
-	// committed by someone following that advice naively.
-	if created, err := seedProjectGitIgnore(paths.ProjectRoot); err != nil {
+	// Seed ignores BEFORE advising 'git init', so following it can
+	// never commit age keys.
+	if created, err := project.SeedGitIgnore(paths.ProjectRoot); err != nil {
 		root.render.Warn("Could not seed .gitignore: " + err.Error())
 	} else if created {
 		root.render.Note("Created .gitignore (age keys and plaintext secrets stay out of git)")
@@ -119,46 +123,8 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 	return res, nil
 }
 
-// wizardAvailable reports whether a wizard can actually run for this
-// invocation: styled forms require raw keypresses on a full TTY, accessible
-// forms at least a terminal stdin to read answers from. The interactive
-// commands (init, config set) gate on it and otherwise point at their
-// scripted paths instead of half-running the UI.
-func (c *RootCommand) wizardAvailable(opts forms.Options) bool {
-	if ui.IsInteractive(c.in, c.out) {
-		return true
-	}
-	return opts.Accessible && ui.IsTerminalReader(c.in)
-}
-
-// wizardOptions translates the CLI's presentation settings for the
-// wizard: the plain renderer (--plain flag, DOMUS_PLAIN, NO_COLOR, or
-// piped stdout — all resolved by ui.New) opts into huh's accessibility
-// mode, and styled runs inherit the renderer's resolved palette so forms
-// and line output share one color scheme.
-func (c *RootCommand) wizardOptions() forms.Options {
-	plain := c.render == nil || c.render.Plain()
-	if plain {
-		return forms.Options{Accessible: true}
-	}
-	colors := ui.StylesFor(c.cfg.GetString("theme")).Colors()
-	return forms.Options{Palette: forms.Palette{
-		Header:  colors.Header,
-		Info:    colors.Info,
-		Success: colors.Success,
-		Warn:    colors.Warn,
-		Error:   colors.Error,
-		Dim:     colors.Dim,
-	}}
-}
-
-// initPaths resolves the target root for init itself. Unlike every other
-// command, init runs BEFORE a project marker exists, so a not-found result
-// falls back to the current directory: the wizard then seeds the new
-// project.yaml from the built-in defaults (see project.DefaultBase). Any
-// other discovery failure (permissions, unreadable cwd) surfaces rather
-// than being masked as "fresh start". Pass --dir to choose the target root
-// explicitly.
+// initPaths resolves init's target root: ErrNotFound falls back to cwd
+// (the wizard seeds from defaults); other discovery errors surface.
 func (c *RootCommand) initPaths() (project.Paths, error) {
 	paths, err := c.projectPaths()
 	if err == nil {
@@ -172,44 +138,4 @@ func (c *RootCommand) initPaths() (project.Paths, error) {
 		return project.Paths{}, err
 	}
 	return project.At(cwd), nil
-}
-
-// projectGitIgnore is the seed .gitignore for a new project: the rules that
-// keep a naive "track everything" from leaking age identities or plaintext
-// secrets. Encrypted secrets (deploy/env/secrets.*.enc.yaml) and the
-// scaffold baseline (.domus/state.json) are deliberately NOT ignored —
-// they are the things worth committing.
-const projectGitIgnore = `# Domus — age identities and plaintext secrets must never be
-# committed. Encrypted deploy/env/secrets.*.enc.yaml and
-# .domus/state.json ARE meant to be tracked; they are not ignored here.
-.sops/
-/secrets/
-*.key
-id_rsa*
-
-# Local editor / OS noise
-.env.local
-*.swp
-.DS_Store
-__pycache__/
-*.pyc
-
-# Local overrides for generated env files (generated ones are committed)
-.env.*.local
-`
-
-// seedProjectGitIgnore writes the safety .gitignore when the project has
-// none. An existing file is the user's (or the repo's own) and never
-// touched; (created=false) is returned in that case.
-func seedProjectGitIgnore(projectRoot string) (bool, error) {
-	path := filepath.Join(projectRoot, ".gitignore")
-	if _, err := os.Stat(path); err == nil {
-		return false, nil
-	} else if !os.IsNotExist(err) {
-		return false, err
-	}
-	if err := os.WriteFile(path, []byte(projectGitIgnore), 0o644); err != nil {
-		return false, fmt.Errorf("failed to write %s: %w", path, err)
-	}
-	return true, nil
 }

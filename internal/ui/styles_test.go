@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestResolvePalette(t *testing.T) {
@@ -36,11 +40,38 @@ func TestPalettesDiffer(t *testing.T) {
 }
 
 func TestStylesFor(t *testing.T) {
-	light := StylesFor("light")
+	light := StylesFor("light", true)
 	assert.Equal(t, lightPalette.success, light.Success.GetForeground())
 	assert.Equal(t, lightPalette.err, light.pal.statusColor("exited"))
 
-	dark := StylesFor("dark")
+	dark := StylesFor("dark", false)
 	assert.Equal(t, darkPalette.success, dark.Success.GetForeground())
 	assert.Equal(t, darkPalette.err, dark.pal.statusColor("exited"))
+}
+
+func TestStylesForAutoUsesGivenAnswer(t *testing.T) {
+	assert.Equal(t, darkPalette, StylesFor("auto", true).pal)
+	assert.Equal(t, lightPalette, StylesFor("auto", false).pal)
+	assert.Equal(t, lightPalette, StylesFor("", false).pal, "legacy empty theme is auto too")
+	assert.Equal(t, darkPalette, StylesFor("neon", true).pal, "unknown values are auto too")
+}
+
+func TestDetectDarkBackgroundWithoutTerminal(t *testing.T) {
+	// Piped/redirected streams mean there is no terminal to ask: no raw
+	// mode, no query, no panic on non-file writers — and the uniform
+	// dark default, so the result is deterministic.
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { r.Close(); w.Close() })
+
+	assert.True(t, DetectDarkBackground(r, w))
+	assert.True(t, DetectDarkBackground(strings.NewReader(""), io.Discard))
+}
+
+func TestExplicitTheme(t *testing.T) {
+	assert.True(t, ExplicitTheme("dark"))
+	assert.True(t, ExplicitTheme("LIGHT"), "case-insensitive, like resolvePalette")
+	assert.False(t, ExplicitTheme("auto"))
+	assert.False(t, ExplicitTheme(""))
+	assert.False(t, ExplicitTheme("neon"), "unknown values are auto, not explicit")
 }

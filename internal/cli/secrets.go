@@ -1,41 +1,19 @@
 package cli
 
 import (
-	"context"
-	"fmt"
-
-	"github.com/dazedword/domus/internal/env"
-	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/secrets"
-	"github.com/dazedword/domus/internal/ui"
+	"github.com/dazedword/domus/internal/app"
 	"github.com/spf13/cobra"
 )
-
-// performSecretsEdit gates and opens the SOPS editor — the shared body of
-// `secrets edit` and of the walk's editor action, so the plaintext-exposure
-// gate exists in exactly one place. completed=false reports a declined
-// gate (approve has already said "Cancelled"): the command ends softly,
-// the walk reads it as a human "no".
-func performSecretsEdit(ctx context.Context, root *RootCommand, paths project.Paths, envName string, force bool) (completed bool, err error) {
-	// gh-style ordering: the gate runs first; precondition failures
-	// (missing encrypted file or age key) surface as typed errors
-	// from the service.
-	ok, err := root.approve(secretsEditRisk(envName), force)
-	if err != nil || !ok {
-		return false, err
-	}
-	return true, secrets.NewService(paths, root.progress(), root.streams()).Edit(ctx, envName)
-}
 
 func newSecretsCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("secrets", "Manage environment secrets (SOPS + age)")
 
-	newService := func() (*secrets.Service, error) {
+	session := func() (*app.Session, error) {
 		paths, err := root.requireProject()
 		if err != nil {
 			return nil, err
 		}
-		return secrets.NewService(paths, root.progress(), root.streams()), nil
+		return root.session(paths), nil
 	}
 
 	var editForce bool
@@ -43,11 +21,11 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 		Use:   "edit",
 		Short: "Edit encrypted secrets in place via SOPS ($EDITOR)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			paths, err := root.requireProject()
+			sess, err := session()
 			if err != nil {
 				return err
 			}
-			_, err = performSecretsEdit(cmd.Context(), root, paths, root.envName(), editForce)
+			_, err = app.SecretsEdit(cmd.Context(), sess, root.envName(), editForce)
 			return err
 		},
 	}
@@ -57,11 +35,11 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 		Use:   "encrypt",
 		Short: "Bootstrap a new environment's encrypted secrets file (create-only)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := newService()
+			sess, err := session()
 			if err != nil {
 				return err
 			}
-			return svc.Encrypt(cmd.Context(), root.envName())
+			return sess.SecretsService().Encrypt(cmd.Context(), root.envName())
 		},
 	}
 
@@ -70,16 +48,11 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 		Use:   "decrypt",
 		Short: "Decrypt and display secrets using SOPS",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := newService()
+			sess, err := session()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-			ok, err := root.approve(secretsDecryptRisk(envName), decryptForce)
-			if err != nil || !ok {
-				return err
-			}
-			return svc.Decrypt(cmd.Context(), envName)
+			return app.SecretsDecrypt(cmd.Context(), sess, root.envName(), decryptForce)
 		},
 	}
 	addForceFlag(decrypt, &decryptForce, "skip the protected-environment confirmation")
@@ -100,53 +73,14 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 			"secrets row derives from.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			paths, err := root.requireProject()
+			sess, err := session()
 			if err != nil {
 				return err
 			}
-			envName := root.envName()
-
-			proj, err := root.config.Load(paths.ProjectFile)
-			if err != nil {
-				return err
-			}
-			depl, ok := proj.Environments[envName]
-			if !ok {
-				return fmt.Errorf("invalid environment: %s", envName)
-			}
-
-			// The audit lives in internal/env: this command, the onboarding
-			// checklist row and the walk's edit loop are views of one
-			// computation, so none of them can drift from the others.
-			rep, err := env.NewAuditor(paths).Audit(cmd.Context(), &depl, envName)
-			if err != nil {
-				return err
-			}
-
-			rows := make([]ui.CheckRow, 0, len(rep.Findings))
-			for _, f := range rep.Findings {
-				row := ui.CheckRow{Status: ui.CheckDone, Label: f.Key, Detail: "set"}
-				if !f.Set {
-					row.Status = ui.CheckMissing
-					row.Detail = "unset"
-					if f.Purpose != "" {
-						row.Detail = f.Purpose
-					}
-				}
-				rows = append(rows, row)
-			}
-			root.render.Blank()
-			root.render.Header(fmt.Sprintf("Secrets: %s — %d/%d required set", envName, rep.Required-len(rep.Open), rep.Required))
-			root.render.Checklist(rows)
-
-			if checkStrict && !rep.Complete() {
-				return fmt.Errorf("%d required secret(s) unset for %s", len(rep.Open), envName)
-			}
-			return nil
+			// Read-only: no gate applies because no value is displayed.
+			return app.SecretsCheck(cmd.Context(), sess, root.envName(), checkStrict)
 		},
 	}
-	// Read-only by design: unlike decrypt, check never displays values,
-	// so no protected-environment gate applies.
 	check.Flags().BoolVar(&checkStrict, "strict", false, "exit non-zero when any required secret is unset")
 
 	cmd.AddCommand(edit, encrypt, decrypt, check)

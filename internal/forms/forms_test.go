@@ -123,20 +123,20 @@ func TestStyledRequiredInputConsumesBlankAnswer(t *testing.T) {
 	assert.Equal(t, "b2:keep", hostB, "EOF falls back to the pre-filled value")
 }
 
-// TestDefaultPaletteMirrorsRendererDarkScheme guards the fallback path
-// (mage tooling, direct tests) against drift from internal/ui's dark
-// palette — the scheme the wizards shipped with.
-func TestDefaultPaletteMirrorsRendererDarkScheme(t *testing.T) {
-	// Keep in sync with internal/ui/styles.go darkPalette (Dracula-derived).
-	assert.Equal(t, "#5CDBFF", defaultPalette.Header)
-	assert.Equal(t, "#8BE9FD", defaultPalette.Info)
-	assert.Equal(t, "#50FA7B", defaultPalette.Success)
-	assert.Equal(t, "#F1FA8C", defaultPalette.Warn)
-	assert.Equal(t, "#FF5555", defaultPalette.Error)
-	assert.Equal(t, "#6272A4", defaultPalette.Dim)
+// TestAutoPaletteFollowsTerminalDetection pins the auto contract: with no
+// explicit palette, the theme paints internal/ui's dark scheme on a dark
+// terminal and its light scheme on a light one — huh's live OSC 11 answer
+// (the isDark argument) decides, not a COLORFGBG guess.
+func TestAutoPaletteFollowsTerminalDetection(t *testing.T) {
+	theme := paletteTheme(Palette{})
 
-	st := domusTheme.Theme(false)
-	assertStyleColor(t, st.Focused.ErrorMessage, "#FF5555", "fallback error color")
+	dark := theme.Theme(true)
+	assertStyleColor(t, dark.Group.Title, string(darkScheme.Header), "dark-terminal header")
+	assertStyleColor(t, dark.Focused.ErrorMessage, string(darkScheme.Error), "dark-terminal error")
+
+	light := theme.Theme(false)
+	assertStyleColor(t, light.Group.Title, string(lightScheme.Header), "light-terminal header")
+	assertStyleColor(t, light.Focused.ErrorMessage, string(lightScheme.Error), "light-terminal error")
 }
 
 // TestLineReaderKeepsEveryPastedLine pins the accessible-stdin fix: a

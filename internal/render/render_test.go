@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/state"
@@ -469,7 +470,9 @@ func TestComposeOverrides(t *testing.T) {
 			path: "deploy/docker/docker-compose.dev.yml",
 			want: []string{"mailpit:", "restart: no", "17170:17170", "auth.dev.test:host-gateway"},
 			notWant: []string{
-				"deploy.resources", "caddy-desec", "POSTGRES_USER=",
+				// No compose.resources in the fixture: no service gets a
+				// deploy block (caps render only for listed services).
+				"    deploy:", "caddy-desec", "POSTGRES_USER=",
 			},
 		},
 		{
@@ -529,6 +532,42 @@ func TestComposeOverrides(t *testing.T) {
 	for _, n := range leakedDevDefaults {
 		assert.NotContains(t, gotBase, n, "base compose must not embed dev-flavored defaults")
 	}
+}
+
+func TestDevResourceCapsAndMachineLearning(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+
+	var proj config.Project
+	require.NoError(t, yaml.Unmarshal(fixture, &proj))
+
+	dev, ok := proj.Environments["dev"]
+	require.True(t, ok)
+	dev.Compose.Resources = map[string]*config.ServiceResource{
+		"immich-server": {Memory: "1G", CPUs: "1.0"},
+	}
+	off := false
+	dev.ImmichMachineLearning = &off
+	proj.Environments["dev"] = dev
+
+	raw, err := yaml.Marshal(&proj)
+	require.NoError(t, err)
+
+	files, err := serviceWithConfig(t, raw).RenderEnv("dev")
+	require.NoError(t, err)
+
+	compose := string(files["deploy/docker/docker-compose.dev.yml"])
+	assert.Contains(t, compose,
+		"    deploy:\n      resources:\n        limits:\n          memory: 1G\n          cpus: \"1.0\"")
+	assert.NotContains(t, compose, "memory: 128M", "services absent from resources must not be capped")
+
+	cfg := string(files["deploy/configs/immich/immich.json"])
+	assert.Contains(t, cfg, "\"machineLearning\": {\n    \"enabled\": false\n  }")
+
+	// Unset (nil) keeps the pre-existing behavior: no block, ML on.
+	files, err = repoTemplatesService(t).RenderEnv("dev")
+	require.NoError(t, err)
+	assert.NotContains(t, string(files["deploy/configs/immich/immich.json"]), "machineLearning")
 }
 
 // TestCaddyfilePerEnvironment locks the structural differences between the

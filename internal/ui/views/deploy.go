@@ -1,34 +1,34 @@
-package cli
+package views
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
-	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/ui"
 )
 
-// RenderDeployOutcome presents the outcome of a deploy.Up call: the typed
-// container table (local and remote alike — the tail is structured now),
-// the completion step, the health verdict with its escape hatches, and
-// the access summary. Terminal hosts (the CLI and magefiles) share this
+// The views package translates typed domain results into ui.Renderer
+// calls — the only presentation code that imports domain types. Rendering
+// is read-only and prompt-free: gates live in internal/app.
+
+// RenderDeployOutcome presents a deploy.Up: container table, completion
+// step, health verdict, access summary. Shared by the CLI and magefiles
 // so the deploy service itself never renders.
 func RenderDeployOutcome(r ui.Renderer, res *deploy.UpResult) {
-	renderContainers(r, res.Containers)
+	RenderContainers(r, res.Containers)
 	r.Step("Deployment Complete")
-	renderHealth(r, res.Health, res.Deployment.Name)
-	renderAccessInfo(r, res.Deployment)
+	RenderHealth(r, res.Health, res.Deployment.Name)
+	RenderAccessInfo(r, res.Deployment)
 }
 
-// renderHealth presents the compose classifier's verdict. When it is not
-// green, the escape hatches advertise themselves: per-service logs, and
-// `domus deploy ps --raw` — docker's own words, bypassing domus's
-// parsing entirely — precisely at the moment their absence would hurt.
-func renderHealth(r ui.Renderer, rep compose.HealthReport, envName string) {
+// RenderHealth presents the health verdict; when it is not green the
+// escape hatches (ps --raw, per-service logs) advertise themselves.
+func RenderHealth(r ui.Renderer, rep compose.HealthReport, envName string) {
 	switch rep.Status {
 	case compose.HealthRunning:
 		noun := "containers"
@@ -62,22 +62,9 @@ func renderHealth(r ui.Renderer, rep compose.HealthReport, envName string) {
 	}
 }
 
-// progress exposes the active renderer as the services' console.Progress sink.
-// ui.Renderer satisfies Progress structurally, so no adapter is needed; the
-// renderer decorates the semantic events with styling.
-func (c *RootCommand) progress() console.Progress {
-	return c.render
-}
-
-// streams wires service subprocess IO to the CLI's own streams: commands
-// inherit the terminal's stdin and share stdout with renderer output.
-func (c *RootCommand) streams() console.Streams {
-	return console.Streams{Stdin: c.in, Stdout: c.out, Stderr: c.out}
-}
-
-// renderContainers prints the container status table reported by a deploy
+// RenderContainers prints the container status table reported by a deploy
 // or health check.
-func renderContainers(r ui.Renderer, containers []compose.ContainerSummary) {
+func RenderContainers(r ui.Renderer, containers []compose.ContainerSummary) {
 	rows := make([][]string, 0, len(containers))
 	for _, ct := range containers {
 		rows = append(rows, []string{ct.Name, ct.Service, ct.Status, ct.Ports})
@@ -89,12 +76,10 @@ func renderContainers(r ui.Renderer, containers []compose.ContainerSummary) {
 	})
 }
 
-// renderAccessInfo prints an environment's access URLs from its project.yaml
-// deployment — the same source the reverse-proxy routes are generated from,
-// so displayed URLs always match what is actually served. Environments with
-// no subdomains (and therefore no routes) get config guidance instead of
-// guessed URLs.
-func renderAccessInfo(r ui.Renderer, cfg *config.Deployment) {
+// RenderAccessInfo prints the access URLs from project.yaml — the same
+// source the proxy routes render from, so they always match what is
+// served. No URLs configured gets guidance, never guessed domains.
+func RenderAccessInfo(r ui.Renderer, cfg *config.Deployment) {
 	r.Blank()
 
 	displayName := cfg.DisplayName
@@ -129,4 +114,23 @@ func renderAccessInfo(r ui.Renderer, cfg *config.Deployment) {
 	if cfg.AccessNote != "" {
 		r.Note("Note: " + cfg.AccessNote)
 	}
+}
+
+// RenderBootstrapTable prints the first-startup step registry: STATE,
+// STEP, GUIDANCE. total/automatable describe the registry, rows the
+// ones being shown.
+func RenderBootstrapTable(r ui.Renderer, envName string, rows []app.BootstrapRow, total, automatable int) {
+	r.Blank()
+	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps (%d automatable in this build)",
+		envName, total, automatable))
+
+	cells := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		cells = append(cells, []string{row.State, row.Step, row.Guidance})
+	}
+	r.Table(ui.Table{
+		Headers:   []string{"STATE", "STEP", "GUIDANCE"},
+		Rows:      cells,
+		StatusCol: 0,
+	})
 }
