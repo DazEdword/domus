@@ -42,6 +42,14 @@ func (u terminalUI) ConfirmText(prompt, expected string) (bool, error) {
 	return u.render.ConfirmText(prompt, expected)
 }
 
+func (u terminalUI) SelectOne(title string, options []string) (string, error) {
+	return u.render.SelectOne(title, options)
+}
+
+func (u terminalUI) PromptSecret(title string) (string, error) {
+	return u.render.PromptSecret(title)
+}
+
 func (u terminalUI) ShowChecklist(rep onboard.Report) { views.RenderChecklist(u.render, rep) }
 
 func (u terminalUI) ShowStatusHeader(proj *config.Project, active string) {

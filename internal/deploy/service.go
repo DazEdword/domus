@@ -24,6 +24,7 @@ type ComposeAPI interface {
 	Restart(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error
 	Down(ctx context.Context, envName string, envVars map[string]string, withVolumes bool, extraFiles ...string) error
 	Ps(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) ([]compose.ContainerSummary, error)
+	Exec(ctx context.Context, envName string, service string, cmd []string, envVars map[string]string, extraFiles ...string) (string, error)
 	OtelUp(ctx context.Context, envName string, envVars map[string]string) error
 	OtelDown(ctx context.Context, envName string, envVars map[string]string, withVolumes bool) error
 }
@@ -580,6 +581,63 @@ func (s *Service) Restart(ctx context.Context, envName string) error {
 		return err
 	}
 	return cm.Restart(ctx, envName, secrets)
+}
+
+// ContainerExec runs one command inside a service container of the
+// environment's stack and returns its stdout. Local environments exec
+// through the compose manager; remote environments exec where the stack
+// actually runs — over SSH, exactly like Shell does interactively. The
+// command sees the container's own environment (secrets included), so
+// callers pass only the argv, never secret material.
+func (s *Service) ContainerExec(ctx context.Context, envName, service string, cmd []string) (string, error) {
+	cfg, err := s.ConfigFor(envName)
+	if err != nil {
+		return "", err
+	}
+	secrets, err := s.loadEnvVars(ctx, envName)
+	if err != nil {
+		return "", err
+	}
+
+	if s.useRemote(cfg) {
+		args := append(s.remoteComposeArgs(cfg), "exec", "-T", service)
+		args = append(args, cmd...)
+		// 2>&1: the remote shell's stderr otherwise vanishes into the
+		// ssh client, and steps classify failures (restic's wording,
+		// lldap's exit codes) from the merged stream — the same text the
+		// local compose exec yields.
+		script := command.RemoteCommand(secrets, "docker", args...) + " 2>&1"
+		out, err := s.Remote.Output(ctx, s.target(cfg), script)
+		if err != nil {
+			return out, fmt.Errorf("exec on %s failed: %w (%s)", cfg.RemoteHost, err, out)
+		}
+		return out, nil
+	}
+
+	cm, err := s.Compose("")
+	if err != nil {
+		return "", err
+	}
+	return cm.Exec(ctx, envName, service, cmd, secrets)
+}
+
+// RestartService restarts exactly one compose service (brief downtime
+// for that service only), local or over SSH like every other verb.
+func (s *Service) RestartService(ctx context.Context, envName, service string) error {
+	cfg, err := s.ConfigFor(envName)
+	if err != nil {
+		return err
+	}
+
+	if s.useRemote(cfg) {
+		return s.remoteCompose(ctx, cfg, nil, "restart", service)
+	}
+
+	args := append(s.localComposeArgs(envName), "restart", service)
+	if err := s.Exec.RunStream(ctx, s.streamOpts(nil), "docker", args...); err != nil {
+		return fmt.Errorf("restarting %s failed: %w", service, err)
+	}
+	return nil
 }
 
 // Validate checks the docker-compose configuration for the environment.

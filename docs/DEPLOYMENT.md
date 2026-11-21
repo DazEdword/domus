@@ -226,7 +226,15 @@ resolve to the VPS.
    domus env generate -e <env> && domus deploy up -e <env>
    ```
 
-5. **Initialize the Restic repository — once per environment:**
+5. **Initialize the Restic repository — once per environment** (part of the
+   onboarding runner; `domus backup run` will point you here if the repo
+   doesn't answer yet):
+
+   ```bash
+   domus deploy bootstrap --step backup-init -e <env>
+   ```
+
+   By hand, the equivalent is:
 
    ```bash
    domus deploy shell restic-scheduler -e <env>
@@ -236,7 +244,8 @@ resolve to the VPS.
    (The running container already carries the SOPS-injected `RESTIC_*` variables from
    the deploy, so no manual exports are needed. On the server itself, an equivalent
    plain `docker compose ... exec restic-scheduler restic init` with the env file and
-   overlay works too.)
+   overlay works too. `restic init` refuses to clobber an existing repository, so the
+   step is safe to re-run.)
 
 **Important:**
 
@@ -249,6 +258,23 @@ resolve to the VPS.
 - Losing the `restic_password` means **permanent data loss** for all backups.
 
 ## 7. Post-Deploy Initialization (any environment)
+
+The mechanical half of this section is automated by the onboarding runner:
+
+```bash
+domus deploy bootstrap -e <env>      # shows the step table, offers the open steps
+domus onboard                        # or walk it as the final onboarding stage
+```
+
+`domus deploy bootstrap` seeds LLDAP from the rendered configs, restarts
+Seafile after its first-run init, creates the Immich admin (the manifest's
+admin-group user; the local password is asked once, never stored), and
+initializes the restic repository when the environment enables backups.
+Every step is create-if-not-exists — re-running converges and never
+rewrites existing state. The runner belongs to onboarding: `deploy up`
+never invokes it, and on a settled stack the probes read done and nothing
+runs. The sections below are what the runner automates plus the human
+first-runs it cannot own (passkeys, workspaces, proofs).
 
 ### LLDAP (user directory)
 
@@ -266,7 +292,8 @@ domus secrets decrypt -e <env> -y | grep LLDAP_ADMIN_PASSWORD
 ```
 
 **Seed initial users** from the declarative JSON configs rendered from `project.yaml`
-(`deploy/configs/lldap/bootstrap/<env>/`):
+(`deploy/configs/lldap/bootstrap/<env>/`) — `domus deploy bootstrap` runs the seed for
+you; by hand:
 
 ```bash
 domus deploy shell lldap -e <env>
@@ -279,14 +306,16 @@ To add users later, either:
   hosting env's `lldap.users` from your "expected users" answers, so the JSON route is
   the fully declarative one)
 - **JSON configs**: add a user under `lldap.users` in `project.yaml`, run
-  `domus env generate -e <env>`, deploy, and re-run the bootstrap script
+  `domus env generate -e <env>`, deploy, and re-run the seed (`domus deploy bootstrap
+  --step lldap-admin -e <env>`)
 
 **Important:**
 
+- The `admin` and `family` groups are a contract: they are rendered into
+  `group-configs/` even when `lldap.groups` omits them, and the seed creates them.
 - User passwords are stored in LLDAP's SQLite database, not in config files
 - Adding/modifying users via the LLDAP UI will **not** affect existing users' passwords
 - Users can reset their own passwords via email once SMTP is configured
-- The `users_database.yml` files are deprecated and excluded from rsync
 
 ### Authelia
 
@@ -297,22 +326,24 @@ factor, and HTTPS still fronts everything.
 
 ### Seafile
 
-Seafile generates `seahub_settings.py` during first startup. The project-managed
-OAuth fragment in `deploy/configs/seafile/seahub_oauth.py` must be appended after
-that initialization, once per fresh Seafile volume:
+Seafile generates `seahub_settings.py` during first startup, overwriting the
+project-managed OAuth fragment the entrypoint planted. `domus deploy bootstrap`
+detects exactly that state and performs the one owed restart (`seafile-restart`
+step); by hand it is:
 
 ```bash
 docker restart seafile
 ```
 
-The first restart is required because Seafile's initial bootstrap can overwrite
-the settings file. Restart Seafile again after editing `seahub_oauth.py` or
-deliberately deleting the Seafile volume. The admin account was created from
-`admin_email` in `project.yaml` — change its password immediately.
+Restart Seafile again after editing `seahub_oauth.py` or deliberately deleting
+the Seafile volume. The admin account was created from `admin_email` in
+`project.yaml` — change its password immediately.
 
 ### Per-app first runs
 
-- **Immich** — the first user to sign in through Authelia becomes the admin
+- **Immich** — `domus deploy bootstrap` signs up the manifest's admin-group user
+  as the first admin through the setup-gated API (password asked once, never
+  stored); by hand, the first user to sign in through Authelia becomes the admin
 - **AFFiNE** — create the first admin via the web UI, then paste the OIDC Client ID/Secret
   once (App Settings → OIDC) because AFFiNE can't read it from env; the secret is
   `AFFINE_OIDC_SECRET` from the encrypted file
@@ -507,7 +538,8 @@ docker compose restart caddy
 - Verify the user exists and its password/group: LLDAP UI over the SSH tunnel
   (`ssh -L 17170:localhost:17170 cloud-admin@<remote_host>`), port 17170
 - Check logs: `domus deploy logs authelia -e <env>` and `domus deploy logs lldap -e <env>`
-- Re-seed users: `domus deploy shell lldap -e <env>` → `/app/bootstrap.sh`
+- Re-seed users: `domus deploy bootstrap --step lldap-admin -e <env>` (or the
+  manual route: `domus deploy shell lldap -e <env>` → `/app/bootstrap.sh`)
 - Locked out of TOTP? Reset the user's second factor from the Authelia portal's
   "reset password" flow (SMTP required) or repair the directory in LLDAP
 

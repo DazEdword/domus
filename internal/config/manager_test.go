@@ -456,3 +456,105 @@ func TestSharedTimezoneDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestLLDAPContractGroupsMergedAtLoad(t *testing.T) {
+	// The prod shape: no directory declared at all — the contract groups
+	// still arrive live, so a hand-managed directory keeps admin/family.
+	path := writeTestConfig(t, `environments:
+  prod:
+    name: prod
+    lldap:
+      groups: []
+      users: []
+`)
+	cfg, err := (&Manager{}).GetConfig("prod", path)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"admin", "family"}, cfg.LLDAP.Groups)
+
+	// Declared order wins; duplicates of the contract groups fold in.
+	path = writeTestConfig(t, `environments:
+  dev:
+    name: dev
+    lldap:
+      groups: [circles, family]
+      users:
+        - { id: mom, email: m@d.e, groups: [circles] }
+`)
+	cfg, err = (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"circles", "family", "admin"}, cfg.LLDAP.Groups)
+}
+
+func TestLLDAPValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{"undeclared group reference", `environments:
+  dev:
+    name: dev
+    lldap:
+      groups: []
+      users:
+        - { id: a, email: a@b.c, groups: [admins] }
+`, `references undeclared group "admins"`},
+		{"duplicate user id", `environments:
+  dev:
+    name: dev
+    lldap:
+      groups: [admin]
+      users:
+        - { id: a, email: a@b.c }
+        - { id: a, email: d@e.f }
+`, `declared twice`},
+		{"user without id", `environments:
+  dev:
+    name: dev
+    lldap:
+      groups: []
+      users:
+        - { email: a@b.c }
+`, `empty id`},
+		{"family-only manifest is legal (admin lives in the UI)", `environments:
+  dev:
+    name: dev
+    lldap:
+      groups: []
+      users:
+        - { id: kid, email: k@d.e, groups: [family] }
+`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTestConfig(t, tc.yaml)
+			_, err := (&Manager{}).GetConfig("dev", path)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+func TestAdminCandidates(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+environments:
+  dev:
+    name: dev
+    lldap:
+      groups: [family]
+      users:
+        - { id: kid, email: k@d.e, groups: [family] }
+        - { id: root, email: r@d.e, groups: [admin, family] }
+`)
+	cfg, err := (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	cands := cfg.AdminCandidates()
+	require.Len(t, cands, 1)
+	assert.Equal(t, "root", cands[0].ID)
+}

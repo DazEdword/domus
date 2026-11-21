@@ -79,7 +79,8 @@ func (Demo) Bootstrap() error {
 }
 
 // Up brings the demo stack to the state the CI e2e job assumes: deployed,
-// LLDAP users seeded, Seafile restarted, services ready. The edge network
+// first-startup steps run (LLDAP seed, Seafile restart, Immich admin),
+// services ready. The edge network
 // and /etc/hosts are deliberate once-per-host steps (docs/DEPLOYMENT.md);
 // `domus deploy up` already complains loudly if the network is missing.
 // Usage: mage demo:up
@@ -94,24 +95,23 @@ func (Demo) Up() error {
 	if err := sh.RunV(filepath.Join(repoRoot(), "domus"), "deploy", "up", "-e", "dev", "--dir", inst); err != nil {
 		return err
 	}
-	if err := bringUpDevInstance(); err != nil {
+	if err := bringUpDevInstance(inst); err != nil {
 		return err
 	}
 	return waitForServices()
 }
 
-// bringUpDevInstance runs the post-deploy provisioning every fresh dev
-// stack needs before anything can log in: LLDAP applies the bootstrap
-// configs mounted from the instance, then Seafile restarts to finish its
-// first-run init.
-func bringUpDevInstance() error {
-	println(headerStyle.Render("▸ Bootstrapping LLDAP users and groups"))
-	if err := sh.RunV("docker", "exec", "lldap", "/app/bootstrap.sh"); err != nil {
-		return fmt.Errorf("demo: lldap bootstrap failed (is the stack up?): %w", err)
-	}
-	println(headerStyle.Render("▸ Restarting Seafile after first-run init"))
-	if err := sh.RunV("docker", "restart", "seafile"); err != nil {
-		return fmt.Errorf("demo: seafile restart failed: %w", err)
+// bringUpDevInstance runs the product's first-startup runner — the same
+// onboarding steps a human is offered (`domus deploy bootstrap`): LLDAP
+// applies the bootstrap configs mounted from the instance, Seafile
+// restarts to finish its first-run init, Immich gets its admin. Every
+// step is create-if-not-exists, so re-running converges, which is what
+// a rebuilt dev stack with persisted volumes needs.
+func bringUpDevInstance(inst string) error {
+	println(headerStyle.Render("▸ Running first-startup steps (lldap seed, seafile restart, immich admin)"))
+	domus := filepath.Join(repoRoot(), "domus")
+	if err := sh.RunV(domus, "deploy", "bootstrap", "-e", "dev", "--dir", inst, "--yes", "--plain"); err != nil {
+		return fmt.Errorf("demo: first-startup bootstrap failed (is the stack up?): %w", err)
 	}
 	return nil
 }

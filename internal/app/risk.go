@@ -71,6 +71,15 @@ func RestartRisk(envName string, cfg *config.Deployment) Risk {
 	return newProtectedRisk(envName, cfg, "deploy restart", "all services restarted (brief downtime)")
 }
 
+// BootstrapRisk gates the first-startup runner: it seeds directories,
+// creates repositories and admin accounts, and may restart one service
+// — all against a live stack, so protected environments confirm it the
+// same way they confirm up/down/restart.
+func BootstrapRisk(envName string, cfg *config.Deployment) Risk {
+	return newProtectedRisk(envName, cfg, "deploy bootstrap",
+		"first-startup steps run against the live stack: directory seed, backup repository init, admin signup, one service restart")
+}
+
 // DestroyRisk gates EVERY environment and requires typing "destroy".
 func DestroyRisk(envName string, cfg *config.Deployment) Risk {
 	r := newProtectedRisk(envName, cfg, "deploy destroy",

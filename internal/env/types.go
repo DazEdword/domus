@@ -169,6 +169,24 @@ func (r ResticConfig) ToEnv() map[string]string {
 	}
 }
 
+// ResticUninitialized reports whether restic's own words describe a
+// repository that has never been initialized — as opposed to one that is
+// unreachable or has wrong credentials. Markers verified against
+// restic 0.18.1 ("repository does not exist: unable to open config
+// file"). The first-startup backup step and `backup run` read failures
+// through this single matcher so both name the same remedy for the same
+// evidence.
+func ResticUninitialized(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range []string{"restic init", "configuration not found",
+		"config does not exist", "unable to open config file", "unable to find secret file"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 type Secrets struct {
 	PostgresPassword      string `json:"POSTGRES_PASSWORD"`
 	AutheliaDBPassword    string `json:"AUTHELIA_DB_PASSWORD"`

@@ -15,7 +15,11 @@ import { FC_ADMIN } from "../fixtures/users";
  * The admin is FC_ADMIN rather than the OAuth test user: admins additionally
  * get the "new version available" dialog, whose overlay blocks clicks in the
  * browser-driven behavior specs. If an admin already exists the endpoint
- * rejects us, which we can safely ignore.
+ * rejects us, which we can safely ignore — and on the normal path it always
+ * does: `mage demo:up` runs `domus deploy bootstrap`, whose photos-admin
+ * step signs FC_ADMIN up through this same API (the manifest user in the
+ * admin group, per docs/DEPLOYMENT.md §7). This helper keeps standalone
+ * project runs self-sufficient on stacks that skipped that step.
  */
 export async function ensureImmichAdmin(request: APIRequestContext): Promise<void> {
   const res = await request.post(`${SERVICE_URLS.immich}/api/auth/admin-sign-up`, {

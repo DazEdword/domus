@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dazedword/domus/internal/app"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
@@ -82,4 +83,16 @@ func TestStageRunnerEditSecretsGatesProtected(t *testing.T) {
 
 	assert.ErrorIs(t, err, app.ErrDeclined)
 	assert.Contains(t, buf.String(), "Protected environment")
+}
+
+// The walk's capability map is the sequencer's only truth: Bootstrap is
+// offered iff its action is registered, and --skip-deploy never drops it.
+func TestWalkActionsRegisterBootstrap(t *testing.T) {
+	full := stageRunner{}.actions(false)
+	require.Contains(t, full, onboard.Bootstrap)
+	require.Contains(t, full, onboard.Deployment)
+
+	noDeploy := stageRunner{}.actions(true)
+	require.NotContains(t, noDeploy, onboard.Deployment)
+	require.Contains(t, noDeploy, onboard.Bootstrap)
 }

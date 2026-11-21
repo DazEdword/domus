@@ -29,8 +29,8 @@ Rules that keep the surfaces from diverging:
    plaintext-exposure prompts always ask; editors open only for humans.
 4. **Capabilities come from one map.** `app.StageActions`
    (`map[onboard.ID]StageAction`): offered iff registered. `--skip-deploy`
-   just leaves the entry out. Unregistered stages (`config`, `bootstrap`)
-   are still *reported*, never pretended to run.
+   just leaves the entry out. Unregistered stages (`config`) are still
+   *reported*, never pretended to run.
 
 ## Layering
 
@@ -90,9 +90,14 @@ the `StepsProbe`/`PsProbe` seams wired by `app.NewResolver` (a
 convention, not a law — the resolver builds a render service directly
 where honest).
 
-The **bootstrap** stage is a guidance table (`internal/deploy/bootstrap.go`,
-`domus deploy bootstrap`); automation lands per step by implementing
-`Done`+`Run` and flipping `Auto`.
+The **bootstrap** stage is the first-startup step registry
+(`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Mechanically
+convergeable steps carry `Done`+`Run` and are automatable (LLDAP seed,
+Immich admin signup, restic init, Seafile first-run restart); the rest
+ship as guidance rows. The runner is onboarding-scoped: it is offered by
+the walk and by its own verb, never hooked into `deploy up`, and every
+Run is create-if-not-exists so re-running on a settled stack converges
+nothing.
 
 ## Adding a stage
 

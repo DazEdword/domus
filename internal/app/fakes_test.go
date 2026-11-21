@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -51,6 +52,10 @@ func (nopUI) Header(string)  {}
 
 func (nopUI) ConfirmYesNo(string) (bool, error)        { return false, nil }
 func (nopUI) ConfirmText(string, string) (bool, error) { return false, nil }
+func (nopUI) SelectOne(string, []string) (string, error) {
+	return "", nil
+}
+func (nopUI) PromptSecret(string) (string, error) { return "", nil }
 
 func (nopUI) ShowChecklist(onboard.Report)                   {}
 func (nopUI) ShowStatusHeader(*config.Project, string)       {}
@@ -108,6 +113,29 @@ func (u *recordingUI) ConfirmYesNo(string) (bool, error) {
 
 func (u *recordingUI) ConfirmText(_, expected string) (bool, error) {
 	return strings.EqualFold(strings.TrimSpace(u.pop()), expected), nil
+}
+
+// SelectOne consumes one reply: an option name or number picks it, an
+// empty reply declines like EOF.
+func (u *recordingUI) SelectOne(_ string, options []string) (string, error) {
+	r := strings.TrimSpace(u.pop())
+	if r == "" || len(options) == 0 {
+		return "", nil
+	}
+	for _, opt := range options {
+		if strings.EqualFold(r, opt) {
+			return opt, nil
+		}
+	}
+	if n, err := strconv.Atoi(r); err == nil && n >= 1 && n <= len(options) {
+		return options[n-1], nil
+	}
+	return "", nil
+}
+
+// PromptSecret consumes one reply verbatim ("" = no answer).
+func (u *recordingUI) PromptSecret(string) (string, error) {
+	return u.pop(), nil
 }
 
 func (u *recordingUI) ShowRisk(r Risk) {

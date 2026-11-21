@@ -20,12 +20,13 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "onboard",
-		Short: "Walk the project's remaining onboarding stages, one confirmation each",
+		Short: "Run the project's onboarding that ensures a working stack.",
 		Long: "The guided path from empty directory to running stack. onboard shows\n" +
 			"the derived checklist, then offers each open stage — wizard for\n" +
 			"project.yaml when it is missing, env generate, deploy setup, the\n" +
-			"secrets check→edit→re-audit loop, and deploy up — one confirmation\n" +
-			"each. Nothing here is recorded: progress is derived from files and\n" +
+			"secrets check→edit→re-audit loop, deploy up, and the first-startup\n" +
+			"bootstrap steps.\n" +
+			"Nothing here is recorded: progress is derived from files and\n" +
 			"probes on every pass, so interruption, resume, and 'start over'\n" +
 			"are all just walking again. Each stage asks once, in its own\n" +
 			"words: y runs it, n or enter leaves the row open and walks on,\n" +
@@ -129,14 +130,16 @@ type stageRunner struct {
 }
 
 // actions registers this walk's capabilities. --skip-deploy leaves the
-// entry out; Bootstrap stays unregistered until its first automatable
-// step ships a runner.
+// deployment entry out; the Bootstrap action runs the automatable
+// first-startup steps (Run: true — this walk already posed the offer,
+// and the protected-environment gate still fires inside).
 func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 	r := app.StageActions{
 		onboard.Project:    a.Wizard,
 		onboard.Generation: a.Generate,
 		onboard.Keys:       a.Scaffold,
 		onboard.Secrets:    a.EditSecrets,
+		onboard.Bootstrap:  a.Bootstrap,
 	}
 	if !skipDeploy {
 		r[onboard.Deployment] = a.Deploy
@@ -185,4 +188,8 @@ func (a stageRunner) Deploy(ctx context.Context, envName string) error {
 		return app.ErrDeclined
 	}
 	return nil
+}
+
+func (a stageRunner) Bootstrap(ctx context.Context, envName string) error {
+	return app.Bootstrap(ctx, a.sess, envName, app.BootstrapOptions{Run: true})
 }

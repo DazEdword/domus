@@ -27,7 +27,9 @@ sudo apt-get install -y \
 ## Prerequisites
 
 - Dev instance scaffolded: `mage demo:bootstrap` — the CI e2e job runs this exact command, so local and CI share one bootstrap path
-- Dev environment up and seeded: `mage demo:up` — deploys, bootstraps LLDAP users/groups, restarts Seafile, waits for readiness (`mage test:e2e` performs the same bring-up when the stack is down)
+- Dev environment up and seeded: `mage demo:up` — deploys, runs the product's first-startup
+  runner (`domus deploy bootstrap --yes`: LLDAP seed, Seafile first-run restart, Immich admin),
+  waits for readiness (`mage test:e2e` performs the same bring-up when the stack is down)
 - Local DNS must resolve `.dev.home` domains (via `/etc/hosts` or router config):
 
   ```text

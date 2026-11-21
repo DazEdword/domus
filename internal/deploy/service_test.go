@@ -63,8 +63,9 @@ type remoteCall struct {
 }
 
 type fakeRemote struct {
-	calls []remoteCall
-	err   error
+	calls  []remoteCall
+	err    error
+	output string // canned stdout for Output (captured execs)
 }
 
 func (f *fakeRemote) Run(_ context.Context, t command.RemoteTarget, script string) error {
@@ -74,7 +75,7 @@ func (f *fakeRemote) Run(_ context.Context, t command.RemoteTarget, script strin
 
 func (f *fakeRemote) Output(_ context.Context, t command.RemoteTarget, script string) (string, error) {
 	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
-	return "", f.err
+	return f.output, f.err
 }
 
 func (f *fakeRemote) RunStream(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
@@ -113,6 +114,16 @@ type fakeCompose struct {
 	// entry repeats) — the polling tests' scripted health timeline.
 	psResults [][]compose.ContainerSummary
 	psCalls   int
+
+	// execCalls records container execs (the bootstrap probes' seam).
+	execCalls []fakeExecCall
+	execOut   string
+	execErr   error
+}
+
+type fakeExecCall struct {
+	Service string
+	Cmd     []string
 }
 
 func (f *fakeCompose) Up(_ context.Context, envName string, _ map[string]string, _ ...string) error {
@@ -145,6 +156,11 @@ func (f *fakeCompose) Ps(_ context.Context, _ string, _ map[string]string, _ ...
 		return f.psResults[i], nil
 	}
 	return f.containers, nil
+}
+
+func (f *fakeCompose) Exec(_ context.Context, _ string, service string, cmd []string, _ map[string]string, _ ...string) (string, error) {
+	f.execCalls = append(f.execCalls, fakeExecCall{Service: service, Cmd: cmd})
+	return f.execOut, f.execErr
 }
 
 func (f *fakeCompose) OtelUp(_ context.Context, _ string, _ map[string]string) error {
@@ -655,4 +671,60 @@ func TestRemoteFailureRedactsScriptAndWrapsCause(t *testing.T) {
 
 	assert.ErrorIs(t, err, boom, "cause must survive via %w")
 	assert.NotContains(t, err.Error(), "compose", "the remote script must not leak into the error")
+}
+
+func TestContainerExecLocalThroughCompose(t *testing.T) {
+	svc, _, _, fc, _ := newTestService(t, localDeployYAML)
+	fc.execOut = "yes"
+
+	out, err := svc.ContainerExec(context.Background(), "dev", "seafile", []string{"sh", "-c", "grep ..."})
+	require.NoError(t, err)
+	assert.Equal(t, "yes", out)
+
+	require.Len(t, fc.execCalls, 1)
+	assert.Equal(t, "seafile", fc.execCalls[0].Service)
+	assert.Equal(t, []string{"sh", "-c", "grep ..."}, fc.execCalls[0].Cmd)
+}
+
+func TestContainerExecRemoteRunsOverSSH(t *testing.T) {
+	svc, _, remote, fc, _ := newTestService(t, remoteDeployYAML)
+	remote.output = `{"data":{}}`
+
+	out, err := svc.ContainerExec(context.Background(), "prod", "lldap", []string{"sh", "-c", "curl ..."})
+	require.NoError(t, err)
+	assert.Equal(t, `{"data":{}}`, out)
+
+	// The exec runs where the stack runs — over SSH, not against a
+	// locally parsed remote project (the Shell precedent).
+	assert.Empty(t, fc.execCalls)
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.Equal(t, prodTarget, sshs[0].Target)
+	assert.Contains(t, sshs[0].Script, "'exec' '-T' 'lldap'")
+}
+
+func TestContainerExecRemoteFailureNamesTheHost(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+	remote.err = assert.AnError
+
+	_, err := svc.ContainerExec(context.Background(), "prod", "lldap", []string{"true"})
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Contains(t, err.Error(), "2001:db8::1")
+}
+
+func TestRestartServiceLocalAndRemote(t *testing.T) {
+	svc, exec, _, fc, _ := newTestService(t, localDeployYAML)
+	require.NoError(t, svc.RestartService(context.Background(), "dev", "seafile"))
+
+	calls := exec.find("docker")
+	require.Len(t, calls, 1)
+	args := strings.Join(calls[0].Args, " ")
+	assert.Contains(t, args, "restart seafile")
+	assert.Zero(t, fc.restartCall, "one service, never the whole stack")
+
+	svcR, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+	require.NoError(t, svcR.RestartService(context.Background(), "prod", "seafile"))
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.Contains(t, sshs[0].Script, "'restart' 'seafile'")
 }

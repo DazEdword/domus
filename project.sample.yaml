@@ -281,8 +281,11 @@ environments:
       smtp_sender: AFFiNE <hello@example.net>
       smtp_ignore_tls: false
     lldap:
-      groups: []
-      users: []
+      groups: [admin, family]
+      users:
+        - { id: parent1, email: parent1@example.net, display_name: Parent One, groups: [admin, family] }
+        - { id: parent2, email: parent2@example.net, display_name: Parent Two, groups: [family] }
+        - { id: child, email: child@example.net, display_name: Child, groups: [family] }
     # Self-managed apps on the edge — shape documented in the dev block above.
     external_services: {}
     compose:
