@@ -39,11 +39,13 @@ services:
       - OTEL_METRICS_EXPORTER=otlp
       - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
       - DESEC_TOKEN=${DESEC_TOKEN}
-{{ with index $r "caddy" }}    deploy:
+{{- with index $r "caddy" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   authelia:
     restart: unless-stopped
@@ -63,11 +65,13 @@ services:
     depends_on:
       lldap:
         condition: service_healthy
-{{ with index $r "authelia" }}    deploy:
+{{- with index $r "authelia" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   lldap:
     restart: unless-stopped
@@ -95,19 +99,23 @@ services:
       - ../configs/lldap/bootstrap/{{ .Env }}/user-configs:/bootstrap/user-configs:ro
       - ../configs/lldap/bootstrap/{{ .Env }}/group-configs:/bootstrap/group-configs:ro
       - ../configs/lldap/bootstrap/{{ .Env }}/avatars:/bootstrap/avatars:ro
-{{ with index $r "lldap" }}    deploy:
+{{- with index $r "lldap" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   radicale:
     restart: unless-stopped
-{{ with index $r "radicale" }}    deploy:
+{{- with index $r "radicale" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   postgres:
     restart: unless-stopped
@@ -128,11 +136,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-{{ with index $r "postgres" }}    deploy:
+{{- with index $r "postgres" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   postgres-init:
     restart: "no"
@@ -145,11 +155,13 @@ services:
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
     command: sh -c 'valkey-server --appendonly yes --maxmemory {{ .Cfg.Compose.ValkeyMemory }} --maxmemory-policy allkeys-lru --requirepass "$${REDIS_PASSWORD}"'
-{{ with index $r "valkey" }}    deploy:
+{{- with index $r "valkey" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   immich-server:
     restart: unless-stopped
@@ -185,21 +197,25 @@ services:
         condition: service_healthy
       valkey:
         condition: service_started
-{{ with index $r "immich-server" }}    deploy:
+{{- with index $r "immich-server" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   immich-machine-learning:
     restart: unless-stopped
     environment:
       - LOG_LEVEL=warn
-{{ with index $r "immich-machine-learning" }}    deploy:
+{{- with index $r "immich-machine-learning" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   seafile:
     restart: unless-stopped
@@ -221,11 +237,13 @@ services:
       - CACHE_PASSWORD=${REDIS_PASSWORD}
       - JWT_PRIVATE_KEY=${SEAFILE_JWT_KEY}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
-{{ with index $r "seafile" }}    deploy:
+{{- with index $r "seafile" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   seafile-db:
     restart: unless-stopped
@@ -233,11 +251,13 @@ services:
       - "127.0.0.1:3306:3306"
     environment:
       - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
-{{ with index $r "seafile-db" }}    deploy:
+{{- with index $r "seafile-db" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   affine-migration:
     restart: no
@@ -255,11 +275,13 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
-{{ with index $r "affine-migration" }}    deploy:
+{{- with index $r "affine-migration" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   affine:
     restart: unless-stopped
@@ -284,11 +306,13 @@ services:
         condition: service_healthy
       affine-migration:
         condition: service_completed_successfully
-{{ with index $r "affine" }}    deploy:
+{{- with index $r "affine" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   firefly-app:
     restart: unless-stopped
@@ -299,35 +323,43 @@ services:
       - MAIL_FROM=${FIREFLY_MAIL_FROM}
       - MAIL_ENCRYPTION=${FIREFLY_MAIL_ENCRYPTION}
 
-{{ with index $r "firefly-app" }}    deploy:
+{{- with index $r "firefly-app" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   firefly-cron:
     restart: unless-stopped
-{{ with index $r "firefly-cron" }}    deploy:
+{{- with index $r "firefly-cron" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   kitchenowl-back:
     restart: unless-stopped
-{{ with index $r "kitchenowl-back" }}    deploy:
+{{- with index $r "kitchenowl-back" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   kitchenowl-web:
     restart: unless-stopped
-{{ with index $r "kitchenowl-web" }}    deploy:
+{{- with index $r "kitchenowl-web" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   restic-scheduler:
     hostname: {{ .Shared.Branding.ProjectSlug }}-{{ .Env }}
@@ -359,15 +391,18 @@ services:
       timeout: 10s
       retries: 1
       start_period: 30s
-{{ with index $r "restic-scheduler" }}    deploy:
+{{- with index $r "restic-scheduler" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
-{{ if .Cfg.ExternalServices }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
+{{- if .Cfg.ExternalServices }}
+
 # Externally-created network (manual by design): external stacks join it
 # from their own compose projects; the name derives from the project slug.
 networks:
   {{ $edge }}:
     external: true
-{{ end }}
+{{- end }}
