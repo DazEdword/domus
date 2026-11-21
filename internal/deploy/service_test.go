@@ -674,12 +674,16 @@ func TestRemoteFailureRedactsScriptAndWrapsCause(t *testing.T) {
 }
 
 func TestContainerExecLocalThroughCompose(t *testing.T) {
-	svc, _, _, fc, _ := newTestService(t, localDeployYAML)
+	svc, _, _, fc, rec := newTestService(t, localDeployYAML)
 	fc.execOut = "yes"
 
 	out, err := svc.ContainerExec(context.Background(), "dev", "seafile", []string{"sh", "-c", "grep ..."})
 	require.NoError(t, err)
 	assert.Equal(t, "yes", out)
+
+	// Exec runs per probe: its var load must stay silent, or the walk's
+	// derivation prints "validated" over and over.
+	assert.Empty(t, rec.Lines, "exec must not print progress")
 
 	require.Len(t, fc.execCalls, 1)
 	assert.Equal(t, "seafile", fc.execCalls[0].Service)

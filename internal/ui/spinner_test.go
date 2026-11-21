@@ -58,30 +58,28 @@ func frameIndex(f string) int {
 
 func TestSpinAdvancesFramesAndClears(t *testing.T) {
 	var out syncBuf
-	stop := Spin(&out, "Deriving onboarding state…")
+	Spin(&out, "Checking project status…", func() {
+		require.Eventually(t, func() bool {
+			return len(observedFrames(out.String())) >= 3
+		}, time.Second, 10*time.Millisecond, "the bubbles model advances on our ticks")
+	})
 
-	var frames []string
-	require.Eventually(t, func() bool {
-		frames = observedFrames(out.String())
-		return len(frames) >= 3
-	}, time.Second, 10*time.Millisecond, "the bubbles model advances on our ticks")
-
+	frames := observedFrames(out.String())
 	for i := 1; i < len(frames); i++ {
 		want := (frameIndex(frames[i-1]) + 1) % len(spinner.MiniDot.Frames)
 		assert.Equal(t, want, frameIndex(frames[i]), "frames must march forward through the cycle, never backwards")
 	}
 
-	stop()
 	got := out.String()
-	assert.Contains(t, got, "Deriving onboarding state")
-	assert.True(t, strings.HasSuffix(got, "\r\033[2K"), "stop leaves no residue")
-
-	stop() // safe to call twice
+	assert.Contains(t, got, "Checking project status")
+	assert.True(t, strings.HasSuffix(got, "\r\033[2K"), "the line is cleared before Spin returns")
 }
 
-func TestSpinWithoutStreamOrText(t *testing.T) {
-	Spin(nil, "text")()
+func TestSpinRunsFnWithoutStreamOrText(t *testing.T) {
+	ran := 0
+	Spin(nil, "text", func() { ran++ })
 	var out syncBuf
-	Spin(&out, "")()
+	Spin(&out, "", func() { ran++ })
+	assert.Equal(t, 2, ran, "without a spinner there is only the work")
 	assert.Empty(t, out.String())
 }

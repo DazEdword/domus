@@ -131,10 +131,12 @@ func (s terminalWalk) Ask(q app.Offer) (bool, error) {
 	return run, nil
 }
 
-// Wait animates the spinner; plain output never animates.
-func (s terminalWalk) Wait(text string) func() {
+// Work animates the spinner around a blocking derivation; plain output
+// never animates.
+func (s terminalWalk) Work(text string, fn func()) {
 	if s.render.Plain() {
-		return func() {}
+		fn()
+		return
 	}
-	return ui.Spin(s.render.Out(), text)
+	ui.Spin(s.render.Out(), text, fn)
 }

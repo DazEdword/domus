@@ -159,13 +159,26 @@ func (s *Service) ConfigFor(envName string) (*config.Deployment, error) {
 	return cfg, nil
 }
 
+// loadEnvVars validates and loads the environment's vars, announcing
+// progress — the prologue of user-facing verbs.
 func (s *Service) loadEnvVars(ctx context.Context, envName string) (map[string]string, error) {
-	envCfg, err := s.Env.Load(ctx, env.EnvName(envName))
+	vars, err := s.envVars(ctx, envName)
 	if err != nil {
 		return nil, err
 	}
 	s.prog().Success("Environment validated: " + envName)
 	s.prog().Success("Environment variables loaded")
+	return vars, nil
+}
+
+// envVars is the quiet half, for helpers that load vars repeatedly
+// (exec per step): progress output belongs to verbs, not to every
+// internal load — which runs while the walk's spinner owns the line.
+func (s *Service) envVars(ctx context.Context, envName string) (map[string]string, error) {
+	envCfg, err := s.Env.Load(ctx, env.EnvName(envName))
+	if err != nil {
+		return nil, err
+	}
 	return envCfg.ToEnvVars(), nil
 }
 
@@ -588,13 +601,14 @@ func (s *Service) Restart(ctx context.Context, envName string) error {
 // through the compose manager; remote environments exec where the stack
 // actually runs — over SSH, exactly like Shell does interactively. The
 // command sees the container's own environment (secrets included), so
-// callers pass only the argv, never secret material.
+// callers pass only the argv, never secret material. Vars load quietly:
+// this runs once per probe, and the walk's derivation must stay silent.
 func (s *Service) ContainerExec(ctx context.Context, envName, service string, cmd []string) (string, error) {
 	cfg, err := s.ConfigFor(envName)
 	if err != nil {
 		return "", err
 	}
-	secrets, err := s.loadEnvVars(ctx, envName)
+	secrets, err := s.envVars(ctx, envName)
 	if err != nil {
 		return "", err
 	}

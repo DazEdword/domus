@@ -34,9 +34,8 @@ type WalkUI interface {
 	Ask(q Offer) (bool, error)
 	// Note writes a single line of walk commentary.
 	Note(text string)
-	// Wait animates while a blocking derivation runs and returns its
-	// stop function. The fake is a no-op.
-	Wait(text string) func()
+	// Work runs fn — a blocking derivation — under an animated spinner.
+	Work(text string, fn func())
 }
 
 // Offer is one ask: the question, what saying yes does, and the derived
@@ -154,14 +153,14 @@ func (w *walk) run(ctx context.Context, opts WalkOptions) error {
 	return err
 }
 
-// check derives the report behind the spinner, unless it is still fresh.
+// check derives the report under the spinner, unless it is still fresh.
 func (w *walk) check(ctx context.Context) onboard.Report {
 	if !w.stale && w.last != nil {
 		return w.last
 	}
-	stop := w.ui.Wait("Deriving onboarding state…")
-	defer stop()
-	w.last = w.resolver.Check(ctx)
+	w.ui.Work("Checking project status…", func() {
+		w.last = w.resolver.Check(ctx)
+	})
 	w.stale = false
 	w.derived++
 	return w.last
