@@ -241,8 +241,9 @@ func devInstancePaths() (Paths, error) {
 
 // deployDev brings a fresh dev instance to a testable state — the same
 // bring-up the CI e2e job performs: `domus deploy up` (via the same service
-// the CLI uses), then LLDAP bootstrap + Seafile restart, then the e2e
-// harness's readiness gate. Mage has no Viper, so honor the same
+// the CLI uses), then the product's first-startup runner (LLDAP seed,
+// Seafile restart, Immich admin), then the e2e harness's readiness gate.
+// Mage has no Viper, so honor the same
 // DOMUS_LOCAL override the CLI exposes as --local (dev has no remote host,
 // so this is a no-op today but keeps the two entrypoints behaviorally
 // identical).
@@ -259,7 +260,7 @@ func deployDev(paths Paths) error {
 		return err
 	}
 	views.RenderDeployOutcome(render, res)
-	if err := bringUpDevInstance(); err != nil {
+	if err := bringUpDevInstance(paths.ProjectRoot); err != nil {
 		return err
 	}
 	return waitForServices()

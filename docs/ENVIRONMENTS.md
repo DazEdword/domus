@@ -372,10 +372,10 @@ domus deploy up -e prod
 
 # 2. Seed production users — users live in LLDAP, not Authelia config.
 #    Declare them under lldap.users in project.yaml, regenerate, deploy,
-#    and run the bootstrap script (or create them in the LLDAP web UI).
+#    and run the seed (or create them in the LLDAP web UI).
 domus env generate -e prod
 domus deploy up -e prod
-domus deploy shell lldap -e prod   # then: /app/bootstrap.sh
+domus deploy bootstrap -e prod   # offers lldap-admin, seafile-restart, photos-admin, backup-init
 
 # 3. Test all services in production
 curl -I https://auth.yourdomain.com

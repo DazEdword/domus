@@ -50,6 +50,32 @@ func TestCheckBootstrapStates(t *testing.T) {
 		assert.Contains(t, row.Detail, "1 of 2 first-startup steps open")
 	})
 
+	t.Run("automatable openness outranks guidance", func(t *testing.T) {
+		r := newBootstrapResolver(t, stepProbe([]FirstStartStep{
+			{ID: "lldap-admin", Automated: true},
+			{ID: "auth-portal"},
+			{ID: "smtp-proof"},
+		}, nil))
+		row := r.checkBootstrap(context.Background(), def, "dev")
+		assert.Equal(t, Missing, row.Status)
+		assert.Equal(t, "domus deploy bootstrap -e dev", row.Hint)
+		assert.Contains(t, row.Detail, "1 of 3 first-startup steps open (lldap-admin)")
+		assert.Contains(t, row.Detail, "2 await a human")
+	})
+
+	t.Run("unverifiable automated steps never claim failure", func(t *testing.T) {
+		r := newBootstrapResolver(t, stepProbe([]FirstStartStep{
+			{ID: "lldap-admin", Automated: true, Unknown: true, Reason: "admin login rejected"},
+			{ID: "lldap-admin", Automated: true, Unknown: true, Reason: ""},
+		}, nil))
+		row := r.checkBootstrap(context.Background(), def, "dev")
+		assert.Equal(t, Unverified, row.Status)
+		assert.Empty(t, row.Hint)
+		assert.Contains(t, row.Detail, "2 step(s) not verifiable right now")
+		assert.Contains(t, row.Detail, "lldap-admin (admin login rejected)")
+		assert.Contains(t, row.Detail, "no verdict", "an empty reason still reads honestly")
+	})
+
 	// The Phase 0 pin: guidance-only steps cap the row at unverified —
 	// the tool has no probe, so it asserts nothing.
 	t.Run("guidance caps at unverified", func(t *testing.T) {

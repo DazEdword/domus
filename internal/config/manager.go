@@ -246,8 +246,7 @@ type LLDAPUser struct {
 	Avatar      string   `yaml:"avatar,omitempty"`
 }
 
-// LLDAPConfig describes the per-environment LLDAP bootstrap (empty lists
-// bootstrap nobody, e.g. prod where users are created manually).
+// LLDAPConfig describes the per-environment LLDAP bootstrap.
 type LLDAPConfig struct {
 	Groups []string    `yaml:"groups"`
 	Users  []LLDAPUser `yaml:"users"`
@@ -424,6 +423,7 @@ func (d *Deployment) resolve() {
 		}
 		d.AccessURLs[accessLabel(name)] = "https://" + svc.Subdomain + "." + d.Domain
 	}
+	d.resolveLLDAP()
 }
 
 // validateExternalServices enforces the external-service contract at load:
@@ -468,6 +468,63 @@ func (d *Deployment) validateExternalServices() error {
 	return nil
 }
 
+var LLDAPContractGroups = []string{"admin", "family"}
+
+// resolveLLDAP merges the contract groups into the declared list
+// (declared order first, missing contract groups appended). It rewrites
+// the in-memory deployment only — project.yaml keeps the author's words.
+func (d *Deployment) resolveLLDAP() {
+	present := make(map[string]bool, len(d.LLDAP.Groups))
+	for _, g := range d.LLDAP.Groups {
+		present[g] = true
+	}
+	for _, g := range LLDAPContractGroups {
+		if !present[g] {
+			d.LLDAP.Groups = append(d.LLDAP.Groups, g)
+			present[g] = true
+		}
+	}
+}
+
+// validateLLDAP enforces the directory requirements at load
+func (d *Deployment) validateLLDAP() error {
+	declared := make(map[string]bool, len(d.LLDAP.Groups))
+	for _, g := range d.LLDAP.Groups {
+		declared[g] = true
+	}
+	seen := map[string]bool{}
+	for _, u := range d.LLDAP.Users {
+		if u.ID == "" {
+			return fmt.Errorf("lldap user with empty id (email %q)", u.Email)
+		}
+		if seen[u.ID] {
+			return fmt.Errorf("lldap user %q declared twice", u.ID)
+		}
+		seen[u.ID] = true
+		for _, g := range u.Groups {
+			if !declared[g] {
+				return fmt.Errorf("lldap user %q references undeclared group %q", u.ID, g)
+			}
+		}
+	}
+	return nil
+}
+
+// AdminCandidates returns the manifest users that own the admin group —
+// the accounts the first-startup steps may hand instance ownership to.
+func (d *Deployment) AdminCandidates() []LLDAPUser {
+	var out []LLDAPUser
+	for _, u := range d.LLDAP.Users {
+		for _, g := range u.Groups {
+			if g == "admin" {
+				out = append(out, u)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // SortedEnvironmentNames returns environment names in stable order.
 func (p *Project) SortedEnvironmentNames() []string {
 	names := make([]string, 0, len(p.Environments))
@@ -498,6 +555,9 @@ func (m *Manager) loadConfigs(path string) (*Project, error) {
 		env.subdomains = cfg.Shared.Subdomains
 		env.resolve()
 		if err := env.validateExternalServices(); err != nil {
+			return nil, fmt.Errorf("environment %q: %w", name, err)
+		}
+		if err := env.validateLLDAP(); err != nil {
 			return nil, fmt.Errorf("environment %q: %w", name, err)
 		}
 		cfg.Environments[name] = env

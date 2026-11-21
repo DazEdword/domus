@@ -30,6 +30,8 @@ type UI interface {
 	ConfirmYesNo(prompt string) (bool, error)
 	// ConfirmText requires expected verbatim (e.g. "destroy").
 	ConfirmText(prompt, expected string) (bool, error)
+	SelectOne(title string, options []string) (string, error)
+	PromptSecret(title string) (string, error)
 
 	ShowChecklist(rep onboard.Report)
 	ShowStatusHeader(proj *config.Project, active string)

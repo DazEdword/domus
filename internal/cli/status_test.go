@@ -34,7 +34,7 @@ func TestStatusPlainChecklist(t *testing.T) {
 	assert.Contains(t, out, "keys prod")
 	assert.Contains(t, out, "waiting on generation")
 	assert.Contains(t, out, "unverified")
-	assert.Contains(t, out, "not yet automatable")
+	assert.Contains(t, out, "probe unavailable")
 	// Hints never advertise commands this build lacks, and unwired or
 	// unverified rows advertise none at all: the bootstrap pointer is
 	// detail text, not a hint arrow.

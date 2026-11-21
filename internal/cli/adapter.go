@@ -42,6 +42,14 @@ func (u terminalUI) ConfirmText(prompt, expected string) (bool, error) {
 	return u.render.ConfirmText(prompt, expected)
 }
 
+func (u terminalUI) SelectOne(title string, options []string) (string, error) {
+	return u.render.SelectOne(title, options)
+}
+
+func (u terminalUI) PromptSecret(title string) (string, error) {
+	return u.render.PromptSecret(title)
+}
+
 func (u terminalUI) ShowChecklist(rep onboard.Report) { views.RenderChecklist(u.render, rep) }
 
 func (u terminalUI) ShowStatusHeader(proj *config.Project, active string) {
@@ -123,10 +131,12 @@ func (s terminalWalk) Ask(q app.Offer) (bool, error) {
 	return run, nil
 }
 
-// Wait animates the spinner; plain output never animates.
-func (s terminalWalk) Wait(text string) func() {
+// Work animates the spinner around a blocking derivation; plain output
+// never animates.
+func (s terminalWalk) Work(text string, fn func()) {
 	if s.render.Plain() {
-		return func() {}
+		fn()
+		return
 	}
-	return ui.Spin(s.render.Out(), text)
+	ui.Spin(s.render.Out(), text, fn)
 }

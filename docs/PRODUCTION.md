@@ -56,7 +56,7 @@ Then regenerate, deploy, and seed:
 ```bash
 domus env generate -e prod
 domus deploy up -e prod
-domus deploy shell lldap -e prod     # then: /app/bootstrap.sh
+domus deploy bootstrap --step lldap-admin -e prod
 ```
 
 `domus init` already seeds this list from your "expected users" answers; the LLDAP
@@ -85,7 +85,6 @@ web UI remains the quick path for one-offs.
 - LLDAP is only accessible via SSH tunnel — no public subdomain
 - User passwords are stored in LLDAP's SQLite database, not in config files
 - Adding/modifying users via LLDAP UI will **not** affect existing users' passwords
-- The `users_database.yml` files are deprecated and excluded from rsync
 
 ## Seafile Admin
 

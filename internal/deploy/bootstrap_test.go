@@ -2,8 +2,14 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/dazedword/domus/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,9 +23,18 @@ var knownStepServices = map[string]bool{
 	"backup": true, "mail": true, "observability": true,
 }
 
+// automatedIDs pins which steps carry probes in this build. Flipping a
+// step Auto means landing here with real Done/Run tests beside it.
+var automatedIDs = map[string]bool{
+	"lldap-admin":     true,
+	"seafile-restart": true,
+	"photos-admin":    true,
+	"backup-init":     true,
+}
+
 func TestStepRegistryInvariants(t *testing.T) {
-	steps := Steps()
-	require.NotEmpty(t, steps, "the Phase 0 guidance registry IS the deliverable")
+	steps := Steps(nil)
+	require.NotEmpty(t, steps)
 
 	seen := map[string]bool{}
 	for _, s := range steps {
@@ -27,31 +42,51 @@ func TestStepRegistryInvariants(t *testing.T) {
 		seen[s.ID] = true
 		assert.True(t, knownStepServices[s.Service], "step %q keys off unknown service %q — the catalog is one vocabulary", s.ID, s.Service)
 		assert.NotEmpty(t, s.Title, s.ID)
-		assert.NotEmpty(t, s.Guidance, "every Phase 0 step must carry real guidance: %s", s.ID)
+		assert.NotEmpty(t, s.Guidance, "every step must carry real guidance (the human fallback): %s", s.ID)
 
 		// The Auto/Done/Run triangle is the contract automation lands
 		// through: never a half-implemented step.
 		if !s.Auto {
 			assert.Nil(t, s.Done, "guidance-only step %q must not carry a probe", s.ID)
 			assert.Nil(t, s.Run, "guidance-only step %q must not carry a runner", s.ID)
+			assert.False(t, automatedIDs[s.ID], "step %q is automated but not pinned as such", s.ID)
 		} else {
 			require.NotNil(t, s.Done, s.ID)
 			require.NotNil(t, s.Run, s.ID)
+			assert.True(t, automatedIDs[s.ID], "step %q flipped Auto without a test in this file", s.ID)
 		}
 	}
 }
 
-func TestPhase0IsAllGuidance(t *testing.T) {
-	// The pinned Phase 0 state: nothing automatable, so the checklist
-	// caps at unverified and no offer loop can fire. When automation
-	// lands this test is the one that intentionally breaks — loudly.
-	for _, s := range Steps() {
-		assert.False(t, s.Auto, "Phase 0 pin broken: %s flipped Auto without wiring its runner", s.ID)
-	}
+func TestStepsBackupGating(t *testing.T) {
+	// nil cfg (degraded table): the backup rows stay visible, unverified.
+	assert.NotNil(t, findStep(t, Steps(nil), "backup-init"))
+	assert.NotNil(t, findStep(t, Steps(nil), "restore-proof"))
+
+	disabled := &config.Deployment{}
+	disabled.Restic.Enabled = false
+	assert.Nil(t, findStep(t, Steps(disabled), "backup-init"), "restic disabled is no step, not an open one")
+	assert.Nil(t, findStep(t, Steps(disabled), "restore-proof"))
+
+	enabled := &config.Deployment{}
+	enabled.Restic.Enabled = true
+	assert.NotNil(t, findStep(t, Steps(enabled), "backup-init"))
+	assert.NotNil(t, findStep(t, Steps(enabled), "restore-proof"))
 }
 
-func TestStepStatusPhase0(t *testing.T) {
-	status, err := Steps()[0].Status(context.Background(), StepDeps{EnvName: "dev"})
+func findStep(t *testing.T, steps []Step, id string) *Step {
+	t.Helper()
+	for i, s := range steps {
+		if s.ID == id {
+			return &steps[i]
+		}
+	}
+	return nil
+}
+
+func TestStepStatusGuidance(t *testing.T) {
+	guidance := Step{ID: "x", Title: "t"}
+	status, err := guidance.Status(context.Background(), StepDeps{EnvName: "dev"})
 	require.NoError(t, err)
 	assert.Equal(t, StepGuidance, status)
 	assert.Equal(t, "guidance", status.String())
@@ -80,7 +115,324 @@ func TestStepStatusProbePaths(t *testing.T) {
 	t.Run("probe failure is unknown, not open", func(t *testing.T) {
 		s := Step{ID: "x", Auto: true,
 			Done: func(context.Context, StepDeps) (bool, error) { return false, assert.AnError }}
-		_, err := s.Status(context.Background(), deps)
+		status, err := s.Status(context.Background(), deps)
 		assert.ErrorIs(t, err, assert.AnError)
+		assert.Equal(t, StepUnknown, status)
+		assert.Equal(t, "unverified", status.String())
 	})
+}
+
+// ---------------------------------------------------------------------------
+// lldap-admin
+// ---------------------------------------------------------------------------
+
+// dirJSON renders the GraphQL listing the seed probe parses (lldap
+// v0.6.x flat shape, groups keyed by displayName — verified live against
+// lldap/lldap:v0.6.3).
+func dirJSON(t *testing.T, users, groups []string) string {
+	t.Helper()
+	type u struct {
+		ID string `json:"id"`
+	}
+	type g struct {
+		DisplayName string `json:"displayName"`
+	}
+	var resp struct {
+		Data struct {
+			Users  []u `json:"users"`
+			Groups []g `json:"groups"`
+		} `json:"data"`
+	}
+	for _, x := range users {
+		resp.Data.Users = append(resp.Data.Users, u{x})
+	}
+	for _, x := range groups {
+		resp.Data.Groups = append(resp.Data.Groups, g{x})
+	}
+	raw, err := json.Marshal(resp)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func lldapCfg(users, groups []string) *config.Deployment {
+	cfg := &config.Deployment{}
+	cfg.LLDAP.Groups = groups
+	for _, u := range users {
+		cfg.LLDAP.Users = append(cfg.LLDAP.Users, config.LLDAPUser{ID: u})
+	}
+	return cfg
+}
+
+func TestLLDAPSeedProbe(t *testing.T) {
+	cases := []struct {
+		name    string
+		users   []string
+		groups  []string
+		out     string
+		execErr error
+		want    bool
+		wantErr string
+	}{
+		{name: "everything declared is live",
+			users: []string{"fc-admin", "parent1"}, groups: []string{"admin", "family"},
+			out:  dirJSON(t, []string{"fc-admin", "parent1", "stray"}, []string{"admin", "family", "extra"}),
+			want: true},
+		{name: "a declared user is missing",
+			users: []string{"fc-admin", "parent1"}, groups: []string{"admin", "family"},
+			out:  dirJSON(t, []string{"fc-admin"}, []string{"admin", "family"}),
+			want: false},
+		{name: "a contract group is missing",
+			users: []string{"fc-admin"}, groups: []string{"admin", "family"},
+			out:  dirJSON(t, []string{"fc-admin"}, []string{"admin"}),
+			want: false},
+		{name: "rotated admin password is unverifiable, not open",
+			users: []string{"fc-admin"}, groups: []string{"admin", "family"},
+			execErr: errors.New("exec failed: exit status 3"),
+			wantErr: "rotated"},
+		{name: "unreachable stack is unverifiable",
+			users: []string{"fc-admin"}, groups: []string{"admin"},
+			execErr: errors.New("connection reset by peer"),
+			wantErr: "probe failed"},
+		{name: "unreadable listing",
+			users: []string{"fc-admin"}, groups: []string{"admin"},
+			out: "not json", wantErr: "unreadable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := StepDeps{
+				Cfg:  lldapCfg(tc.users, tc.groups),
+				Exec: func(context.Context, string, []string) (string, error) { return tc.out, tc.execErr },
+			}
+			got, err := stepLLDAPSeed().Done(context.Background(), deps)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestLLDAPSeedRun(t *testing.T) {
+	var svc string
+	var argv []string
+	deps := StepDeps{Exec: func(_ context.Context, s string, c []string) (string, error) {
+		svc, argv = s, c
+		return "Group \"admin\" already exists\nUser \"fc-admin\" already exists\n", nil
+	}}
+	require.NoError(t, stepLLDAPSeed().Run(context.Background(), deps))
+	assert.Equal(t, "lldap", svc)
+	assert.Equal(t, []string{"/app/bootstrap.sh"}, argv)
+
+	failing := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
+		return "", errors.New("exit status 1")
+	}}
+	assert.Error(t, stepLLDAPSeed().Run(context.Background(), failing))
+}
+
+// ---------------------------------------------------------------------------
+// photos-admin (Immich)
+// ---------------------------------------------------------------------------
+
+// immichDeps points the Photos access URL at a handler and wires the
+// self-signed-tolerant client shape the app layer builds in production.
+func immichDeps(t *testing.T, handler http.HandlerFunc) StepDeps {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return StepDeps{
+		EnvName:    "dev",
+		AccessURLs: map[string]string{"Photos": srv.URL},
+		HTTP:       srv.Client(),
+	}
+}
+
+func TestImmichProbe(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		body    string
+		want    bool
+		wantErr bool
+	}{
+		{"guard rejects: admin exists (v3)", http.StatusBadRequest, `{"message":"Admin setup is not available"}`, true, false},
+		{"guard rejects: admin exists (v2)", http.StatusBadRequest, `{"message":"This server already has an admin"}`, true, false},
+		{"guard passed: validation complains, setup open", http.StatusBadRequest, `{"message":["email must be an email"]}`, false, false},
+		{"server down-ish answer is no verdict", http.StatusInternalServerError, "boom", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := immichDeps(t, func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, immichSignUpPath, r.URL.Path)
+				require.Equal(t, http.MethodPost, r.Method)
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			})
+			got, err := immichHasAdmin(context.Background(), deps)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestImmichRun(t *testing.T) {
+	t.Run("signup accepted", func(t *testing.T) {
+		var body map[string]string
+		deps := immichDeps(t, func(w http.ResponseWriter, r *http.Request) {
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			w.WriteHeader(http.StatusCreated)
+		})
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Password: "secretpw", Name: "Admin"}
+		require.NoError(t, stepPhotosAdmin().Run(context.Background(), deps))
+		assert.Equal(t, "admin@dev.home", body["email"])
+		assert.Equal(t, "secretpw", body["password"])
+		assert.Equal(t, "Admin", body["name"])
+	})
+
+	t.Run("converged elsewhere is success", func(t *testing.T) {
+		deps := immichDeps(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"message":"Admin setup is not available"}`)
+		})
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Password: "pw"}
+		require.NoError(t, stepPhotosAdmin().Run(context.Background(), deps))
+	})
+
+	t.Run("no candidate is a refusal, never a guess", func(t *testing.T) {
+		deps := immichDeps(t, func(http.ResponseWriter, *http.Request) { t.Fatal("must not dial") })
+		err := stepPhotosAdmin().Run(context.Background(), deps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no admin candidate")
+	})
+
+	t.Run("a real rejection surfaces verbatim", func(t *testing.T) {
+		deps := immichDeps(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprint(w, `{"message":"password too short"}`)
+		})
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Password: "x"}
+		err := stepPhotosAdmin().Run(context.Background(), deps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "password too short")
+	})
+
+	t.Run("missing Photos URL is unverified, never open", func(t *testing.T) {
+		deps := StepDeps{EnvName: "dev", HTTP: http.DefaultClient}
+		_, err := immichHasAdmin(context.Background(), deps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no Photos access URL")
+	})
+}
+
+func TestImmichNameFallsBackToEmail(t *testing.T) {
+	body := immichSignUpBody(&ImmichAdmin{Email: "admin@dev.home", Password: "pw"})
+	assert.Contains(t, body, `"name":"admin@dev.home"`)
+	named := immichSignUpBody(&ImmichAdmin{Email: "a@b.c", Name: "Admin", Password: "pw"})
+	assert.Contains(t, named, `"name":"Admin"`)
+}
+
+// ---------------------------------------------------------------------------
+// backup-init (restic)
+// ---------------------------------------------------------------------------
+
+func TestResticProbe(t *testing.T) {
+	cases := []struct {
+		name    string
+		out     string
+		execErr error
+		want    bool
+		wantErr string
+	}{
+		{name: "repo answers with a config", out: "version 4\nid abc\n", want: true},
+		{name: "restic names the remedy", execErr: errors.New("exit status 1: did you forget to run 'restic init'?")},
+		{name: "config does not exist", execErr: errors.New("Create(read): config does not exist")},
+		{name: "transport failure is no verdict", execErr: errors.New("connection reset by peer"), wantErr: "probe failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
+				assert.Equal(t, "restic-scheduler", service)
+				assert.Equal(t, []string{"restic", "cat", "config"}, cmd)
+				return tc.out, tc.execErr
+			}}
+			got, err := stepBackupInit().Done(context.Background(), deps)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestResticInitRun(t *testing.T) {
+	var called []string
+	deps := StepDeps{Exec: func(_ context.Context, _ string, cmd []string) (string, error) {
+		called = cmd
+		return "create exclusive /data/keys/abc: file already exists", nil
+	}}
+	require.NoError(t, stepBackupInit().Run(context.Background(), deps))
+	assert.Equal(t, []string{"restic", "init"}, called)
+
+	// "already initialized" arriving as an error (restic's own wording,
+	// exit non-zero) is the converged state, not a failure.
+	converged := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
+		return "", errors.New("exit status 1: repository already initialized")
+	}}
+	require.NoError(t, stepBackupInit().Run(context.Background(), converged))
+
+	bad := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
+		return "", errors.New("authorization failure")
+	}}
+	assert.Error(t, stepBackupInit().Run(context.Background(), bad))
+}
+
+// ---------------------------------------------------------------------------
+// seafile-restart
+// ---------------------------------------------------------------------------
+
+func TestSeafileRestart(t *testing.T) {
+	yes := StepDeps{Exec: func(_ context.Context, service string, _ []string) (string, error) {
+		assert.Equal(t, "seafile", service)
+		return "yes\n", nil
+	}}
+	done, err := stepSeafileRestart().Done(context.Background(), yes)
+	require.NoError(t, err)
+	assert.True(t, done, "the OAuth fragment is live: the restart has been done")
+
+	no := StepDeps{Exec: func(context.Context, string, []string) (string, error) { return "no", nil }}
+	done, err = stepSeafileRestart().Done(context.Background(), no)
+	require.NoError(t, err)
+	assert.False(t, done, "first-boot overwrote the fragment: the restart is owed")
+
+	garbage := StepDeps{Exec: func(context.Context, string, []string) (string, error) { return "maybe?", nil }}
+	_, err = stepSeafileRestart().Done(context.Background(), garbage)
+	assert.Error(t, err, "an unreadable answer is no verdict")
+
+	var restarted string
+	run := StepDeps{RestartService: func(_ context.Context, service string) error {
+		restarted = service
+		return nil
+	}}
+	require.NoError(t, stepSeafileRestart().Run(context.Background(), run))
+	assert.Equal(t, "seafile", restarted)
+
+	failing := StepDeps{RestartService: func(context.Context, string) error { return assert.AnError }}
+	assert.ErrorIs(t, stepSeafileRestart().Run(context.Background(), failing), assert.AnError)
+}
+
+func TestAdminCandidatesFromManifest(t *testing.T) {
+	cfg := lldapCfg([]string{"fc-admin"}, []string{"admin", "family"})
+	cfg.LLDAP.Users[0].Groups = []string{"admin"}
+	cands := cfg.AdminCandidates()
+	require.Len(t, cands, 1)
+	assert.Equal(t, "fc-admin", cands[0].ID)
 }

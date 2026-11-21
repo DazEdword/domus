@@ -38,11 +38,13 @@ services:
       {{ $edge }}:
 {{ end }}    volumes:
       - ../configs/caddy/Caddyfile.{{ .Env }}:/etc/caddy/Caddyfile:ro
-{{ with index $r "caddy" }}    deploy:
+{{- with index $r "caddy" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   authelia:
     restart: no
@@ -64,11 +66,13 @@ services:
     depends_on:
       lldap:
         condition: service_healthy
-{{ with index $r "authelia" }}    deploy:
+{{- with index $r "authelia" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   mailpit:
     image: {{ .Shared.Images.Mailpit }}
@@ -80,11 +84,13 @@ services:
     environment:
       - MP_SMTP_AUTH_ACCEPT_ANY=1
       - MP_SMTP_AUTH_ALLOW_INSECURE=1
-{{ with index $r "mailpit" }}    deploy:
+{{- with index $r "mailpit" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   lldap:
     restart: no
@@ -111,42 +117,50 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-{{ with index $r "lldap" }}    deploy:
+{{- with index $r "lldap" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   radicale:
     restart: no
     ports:
       - "5232:5232"
-{{ with index $r "radicale" }}    deploy:
+{{- with index $r "radicale" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   postgres:
     restart: no
     ports:
       - "5432:5432"
-{{ with index $r "postgres" }}    deploy:
+{{- with index $r "postgres" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   valkey:
     restart: no
     command: sh -c 'valkey-server --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru --requirepass "$${REDIS_PASSWORD}"'
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
-{{ with index $r "valkey" }}    deploy:
+{{- with index $r "valkey" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   immich-server:
     restart: no
@@ -166,29 +180,35 @@ services:
       - LOG_LEVEL=log
       - NODE_TLS_REJECT_UNAUTHORIZED=0
       - immich_oidc_secret=${IMMICH_OIDC_SECRET}
-{{ with index $r "immich-server" }}    deploy:
+{{- with index $r "immich-server" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   immich-machine-learning:
     restart: no
-{{ with index $r "immich-machine-learning" }}    deploy:
+{{- with index $r "immich-machine-learning" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   seafile-db:
     restart: no
     ports:
       - "3306:3306"
-{{ with index $r "seafile-db" }}    deploy:
+{{- with index $r "seafile-db" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   seafile:
     restart: no
@@ -213,11 +233,13 @@ services:
       - CACHE_PASSWORD=${REDIS_PASSWORD}
       - JWT_PRIVATE_KEY=${SEAFILE_JWT_KEY}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
-{{ with index $r "seafile" }}    deploy:
+{{- with index $r "seafile" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   firefly-app:
     restart: no
@@ -231,11 +253,13 @@ services:
       - APP_DEBUG=true
       - APP_LOG_LEVEL=debug
       - FIREFLY_III_LAYOUT=v1
-{{ with index $r "firefly-app" }}    deploy:
+{{- with index $r "firefly-app" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   kitchenowl-back:
     restart: no
@@ -246,29 +270,35 @@ services:
       - caddy_data:/caddy_data:ro
     environment:
       - REQUESTS_CA_BUNDLE=/caddy_data/caddy/pki/authorities/local/root.crt
-{{ with index $r "kitchenowl-back" }}    deploy:
+{{- with index $r "kitchenowl-back" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   kitchenowl-web:
     restart: no
     ports:
       - "8090:80"
-{{ with index $r "kitchenowl-web" }}    deploy:
+{{- with index $r "kitchenowl-web" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   firefly-cron:
     restart: no
-{{ with index $r "firefly-cron" }}    deploy:
+{{- with index $r "firefly-cron" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   affine-migration:
     restart: no
@@ -286,11 +316,13 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
-{{ with index $r "affine-migration" }}    deploy:
+{{- with index $r "affine-migration" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   affine:
     restart: no
@@ -310,11 +342,13 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
-{{ with index $r "affine" }}    deploy:
+{{- with index $r "affine" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
 
   restic-scheduler:
     restart: no
@@ -326,15 +360,18 @@ services:
       ]
     healthcheck:
       disable: true
-{{ with index $r "restic-scheduler" }}    deploy:
+{{- with index $r "restic-scheduler" }}
+    deploy:
       resources:
         limits:
           memory: {{ .Memory }}
-          cpus: "{{ .CPUs }}"{{ end }}
-{{ if .Cfg.ExternalServices }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
+{{- if .Cfg.ExternalServices }}
+
 # Externally-created network (manual by design): external stacks join it
 # from their own compose projects; the name derives from the project slug.
 networks:
   {{ $edge }}:
     external: true
-{{ end }}
+{{- end }}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -62,6 +63,10 @@ type Renderer interface {
 	ConfirmText(prompt, expected string) (bool, error)
 	// ConfirmYesNo accepts y/yes (case-insensitive); anything else declines.
 	ConfirmYesNo(prompt string) (bool, error)
+	// SelectOne asks for exactly one of options by number
+	SelectOne(title string, options []string) (string, error)
+	// PromptSecret reads one hidden line (a password)
+	PromptSecret(title string) (string, error)
 	// Plain reports whether output is ANSI-free.
 	Plain() bool
 	// Out exposes the writer for streaming subprocess output.
@@ -211,6 +216,15 @@ func (r *styled) ConfirmYesNo(prompt string) (bool, error) {
 	return readConfirm(r.br, r.ctx, "y", "yes")
 }
 
+func (r *styled) SelectOne(title string, options []string) (string, error) {
+	writeLine(r.out, r.styles.Header.Render(title))
+	return selectOne(r.out, r.br, r.ctx, options)
+}
+
+func (r *styled) PromptSecret(title string) (string, error) {
+	return readSecret(r.out, r.in, r.br, r.ctx, title)
+}
+
 type plain struct {
 	out io.Writer
 	in  io.Reader
@@ -251,6 +265,71 @@ func (r *plain) ConfirmText(prompt, expected string) (bool, error) {
 func (r *plain) ConfirmYesNo(prompt string) (bool, error) {
 	write(r.out, prompt)
 	return readConfirm(r.br, r.ctx, "y", "yes")
+}
+
+func (r *plain) SelectOne(title string, options []string) (string, error) {
+	writeLine(r.out, title)
+	return selectOne(r.out, r.br, r.ctx, options)
+}
+
+func (r *plain) PromptSecret(title string) (string, error) {
+	return readSecret(r.out, r.in, r.br, r.ctx, title)
+}
+
+// selectOne lists options numbered and reads one choice. Enter takes the
+// first; a name matches case-insensitively; anything else (including EOF)
+// answers "" so the caller declines rather than guessing.
+func selectOne(w io.Writer, br *bufio.Reader, ctx context.Context, options []string) (string, error) {
+	if len(options) == 0 {
+		return "", nil
+	}
+	for i, opt := range options {
+		writeLine(w, fmt.Sprintf("  %d) %s", i+1, opt))
+	}
+	write(w, fmt.Sprintf("Choose [1-%d] (Enter for 1): ", len(options)))
+	line, ok, err := awaitLine(br, ctx)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", nil
+	}
+	if line == "" {
+		return options[0], nil
+	}
+	for _, opt := range options {
+		if strings.EqualFold(line, opt) {
+			return opt, nil
+		}
+	}
+	n, cerr := strconv.Atoi(line)
+	if cerr != nil || n < 1 || n > len(options) {
+		return "", nil
+	}
+	return options[n-1], nil
+}
+
+// readSecret prompts for one hidden line. On a terminal stdin it uses
+// term.ReadPassword; anywhere else (pipes, tests) it degrades to a normal
+// line read — the plain-mode contract already trusts the caller's stream.
+func readSecret(w io.Writer, in io.Reader, br *bufio.Reader, ctx context.Context, title string) (string, error) {
+	write(w, title+" (hidden): ")
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				writeLine(w, "")
+				return "", ErrInterrupted
+			}
+		}
+		pw, err := term.ReadPassword(int(f.Fd()))
+		writeLine(w, "")
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(pw)), nil
+	}
+	line, _, err := awaitLine(br, ctx)
+	return line, err
 }
 
 // lineReader wraps in for prompt reads; nil means "no interactive input"

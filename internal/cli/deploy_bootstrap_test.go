@@ -7,22 +7,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDeployBootstrapCheckRendersGuidance(t *testing.T) {
+// The fixture project has no generated env/vault, so every run here is
+// the degraded table: honest "unverified" states, never a fake verdict.
+
+func TestDeployBootstrapCheckRendersDegradedTable(t *testing.T) {
 	root := fakeProject(t)
 
 	out, err := run(t, "", "deploy", "bootstrap", "--check", "--dir", root, "--plain")
-	require.NoError(t, err, "--check must exit 0 while steps are guidance-only")
+	require.NoError(t, err, "--check must exit 0 even with no verdicts to show")
 
-	assert.Contains(t, out, "Bootstrap: dev — 13 first-startup steps (0 automatable in this build)")
-	assert.Contains(t, out, "guidance")
+	assert.Contains(t, out, "Bootstrap: dev — 14 first-startup steps (4 automatable in this build)")
+	assert.Contains(t, out, "Step status unavailable")
 	assert.Contains(t, out, "auth/lldap-admin")
-	assert.Contains(t, out, "domus backup run -e <env>")
+	assert.Contains(t, out, "backup/backup-init")
+	assert.Contains(t, out, "unverified")
 }
 
 func TestDeployBootstrapNarrowsToOneStep(t *testing.T) {
 	root := fakeProject(t)
 
-	out, err := run(t, "", "deploy", "bootstrap", "--step", "smtp-proof", "--dir", root, "--plain")
+	out, err := run(t, "", "deploy", "bootstrap", "--step", "smtp-proof", "--check", "--dir", root, "--plain")
 	require.NoError(t, err)
 	assert.Contains(t, out, "mail/smtp-proof")
 	assert.NotContains(t, out, "auth/lldap-admin")
@@ -32,12 +36,13 @@ func TestDeployBootstrapNarrowsToOneStep(t *testing.T) {
 	assert.Contains(t, err.Error(), "unknown bootstrap step")
 }
 
-func TestDeployBootstrapInteractivePhase0Note(t *testing.T) {
+func TestDeployBootstrapWithoutVaultRefusesToRun(t *testing.T) {
 	root := fakeProject(t)
 
-	// Piped input = no editor/TTY; Phase 0 must say the table IS the
-	// checklist rather than fake an offer.
+	// Running needs the deployment and the vault; the table still prints
+	// and the error names what to repair.
 	out, err := run(t, "", "deploy", "bootstrap", "--dir", root, "--plain")
-	require.NoError(t, err)
-	assert.Contains(t, out, "No steps are automatable yet")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "need the deployment and vault")
+	assert.Contains(t, out, "Step status unavailable")
 }

@@ -622,17 +622,16 @@ generated, never hand-written:
 - { id: newuser, email: user@example.com, display_name: New User, groups: [family] }
 ```
 
-Then regenerate, deploy, and re-run the bootstrap script:
+Then regenerate, deploy, and re-run the seed:
 
 ```bash
 domus env generate -e homelab
 domus deploy up -e homelab
-domus deploy shell lldap -e homelab    # then: /app/bootstrap.sh
+domus deploy bootstrap --step lldap-admin -e homelab
 ```
 
 **Important:**
 
-- The `users_database.yml` files are deprecated and excluded from rsync
 - User passwords are stored in LLDAP's database, not in config files
 - Adding users via LLDAP UI will **not** affect existing users' passwords
 
@@ -940,7 +939,8 @@ domus deploy logs restic-scheduler -e <env>
 # List all backups
 domus backup list -e <env>
 
-# Trigger a backup now
+# Trigger a backup now (the repository must exist first: one-time
+# `domus deploy bootstrap --step backup-init -e <env>`, offered by the onboarding wizard)
 domus backup run -e <env>
 
 # Verify backup integrity
@@ -1135,7 +1135,8 @@ docker compose restart caddy
 - Check Authelia logs: `docker compose logs authelia`
 - Check LLDAP logs: `docker compose logs lldap`
 - Reset 2FA if needed
-- Re-seed users: `docker compose exec lldap /app/bootstrap.sh`
+- Re-seed users: `domus deploy bootstrap --step lldap-admin -e <env>`
+  (by hand: `docker compose exec lldap /app/bootstrap.sh`)
 
 **Services Won't Start**
 

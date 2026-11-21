@@ -114,8 +114,9 @@ jobs:
           docker network inspect domusclouddemo-edge >/dev/null 2>&1 || docker network create domusclouddemo-edge
 
       - name: Bring up the dev stack
-        # The same one-command bring-up locals use: deploy + LLDAP bootstrap
-        # + Seafile first-run restart + readiness gate (magefiles/demo.go).
+        # The same one-command bring-up locals use: deploy + the product's
+        # first-startup runner (LLDAP seed, Seafile first-run restart, Immich
+        # admin) + readiness gate (magefiles/demo.go).
         run: mage demo:up
 
       - name: Run E2E tests

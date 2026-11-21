@@ -36,7 +36,7 @@ func (u *fakeWalkUI) Show(rep onboard.Report) { u.shows++; u.last = rep }
 
 func (u *fakeWalkUI) Note(text string) { u.notes = append(u.notes, text) }
 
-func (u *fakeWalkUI) Wait(string) func() { u.waits++; return func() {} }
+func (u *fakeWalkUI) Work(_ string, fn func()) { u.waits++; fn() }
 
 func (u *fakeWalkUI) Ask(q Offer) (bool, error) {
 	u.prompts = append(u.prompts, q.Title)
@@ -482,7 +482,7 @@ func TestWalkStopDoesNotRedial(t *testing.T) {
 
 	assert.Empty(t, f.runner.calls, "stopping runs nothing")
 	assert.Equal(t, 1, f.ps.calls, "one derivation: the opening map; the receipt reuses it")
-	assert.Equal(t, 1, f.ui.waits, "…and the spinner waited exactly once")
+	assert.Equal(t, 1, f.ui.waits, "…and the spinner ran exactly once")
 	assert.Equal(t, 1, f.ui.shows, "one map: it is still the truth, so the walk does not print it twice")
 	st, ok := rowStatus(f.ui.last, onboard.Deployment, "dev")
 	require.True(t, ok)

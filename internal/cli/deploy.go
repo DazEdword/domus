@@ -209,18 +209,22 @@ func newDeploySetupCommand(root *RootCommand) *cobra.Command {
 func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 	var bootstrapStep string
 	var bootstrapCheck bool
+	var bootstrapYes bool
+	var bootstrapForce bool
 	bootstrap := &cobra.Command{
 		Use:   "bootstrap",
 		Short: "First-startup app initialization for a running stack (setup is before; bootstrap is after)",
-		Long: "A healthy `deploy up` leaves the stack started but not usable: directory admins\n" +
-			"must set passwords, object stores need their first account, workspaces and\n" +
-			"backup repositories must be created, and the mail promise is unproven. This\n" +
-			"registry lists those steps in order, with exact entry points and vault keys.\n" +
-			"Phase 0 ships them as guidance — none are automatable yet, and that honest\n" +
-			"state is what the onboarding checklist shows; as automation lands, steps flip\n" +
-			"to open/done here and in domus status without anything else changing.\n" +
-			"--check prints the same table for scripts; guidance-only steps never fail it\n" +
-			"(no verdict exists to fail on). --step narrows to one step.",
+		Long: "A healthy `deploy up` leaves the stack started but not usable: the directory must be\n" +
+			"seeded, the backup repository created, the photos admin signed up, and the mail promise\n" +
+			"unproven. This registry lists those steps in order and automates the mechanical ones —\n" +
+			"every Run is create-if-not-exists, so re-running converges and never rewrites state.\n" +
+			"The stage is onboarding-scoped: `deploy up` never invokes it, and on a settled stack\n" +
+			"probes read done and a run converges nothing. Guidance steps (SSO portals, restore\n" +
+			"proofs) stay human rows until their probes exist.\n" +
+			"--check prints the same table for scripts; guidance-only rows never fail it\n" +
+			"(no verdict exists to fail on). --step narrows to one step. --yes runs the open\n" +
+			"automatable steps without the offer; protected environments still gate --yes.\n" +
+			"Passwords are asked once and never stored.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.requireProject()
@@ -229,11 +233,14 @@ func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 			}
 			return app.Bootstrap(cmd.Context(), root.session(paths), root.envName(), app.BootstrapOptions{
 				Step: bootstrapStep, Check: bootstrapCheck,
+				Run: bootstrapYes, Force: bootstrapForce,
 			})
 		},
 	}
 	bootstrap.Flags().StringVar(&bootstrapStep, "step", "", "limit the table to one step id")
 	bootstrap.Flags().BoolVar(&bootstrapCheck, "check", false, "print the table only — no offers (CI-safe; guidance never fails)")
+	bootstrap.Flags().BoolVar(&bootstrapYes, "yes", false, "run every open automatable step without the offer (gates stay interactive)")
+	addForceFlag(bootstrap, &bootstrapForce, "skip the protected-environment confirmation")
 	return bootstrap
 }
 
