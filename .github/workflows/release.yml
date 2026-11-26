@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write   # required for keyless cosign
 
 jobs:
   release:
@@ -47,6 +48,11 @@ jobs:
 
       - name: Fetch tag for goreleaser
         run: git fetch --tags --force
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.6
 
       - name: Run GoReleaser
         if: steps.check.outputs.exists == 'false'

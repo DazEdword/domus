@@ -32,7 +32,8 @@ func (CLI) Build() error {
 // Usage: mage cli:dist
 func (CLI) Dist() error {
 	println(headerStyle.Render("▸ Building goreleaser snapshot..."))
-	if err := sh.RunV("goreleaser", "release", "--snapshot", "--clean"); err != nil {
+	// Snapshots carry no tag and no OIDC identity, so keyless cosign won't work (hence skipping signing)
+	if err := sh.RunV("goreleaser", "release", "--snapshot", "--clean", "--skip=sign"); err != nil {
 		return fmt.Errorf("goreleaser snapshot failed: %w", err)
 	}
 

@@ -25,11 +25,16 @@ import (
 // errEnvRequired is returned when a command needs an explicit --env value.
 var errEnvRequired = errors.New("--env is required for this command")
 
-// VersionInfo is injected via ldflags at build time.
+// VersionInfo describes the running build. GoReleaser injects it through
+// ldflags; cmd/domus falls back to the binary's build info for `go install`
+// and source builds so every release stays distinguishable.
 type VersionInfo struct {
 	Version string
 	Commit  string
 	Date    string
+	// BuiltBy names the pipeline that produced the binary: "goreleaser" for
+	// published releases, "source" for anything built by hand.
+	BuiltBy string
 }
 
 // RootCommand owns the root domus command, its Viper config, the user
