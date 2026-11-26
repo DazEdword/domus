@@ -321,12 +321,42 @@ build from source:
 go install github.com/dazedword/domus/cmd/domus@latest
 ```
 
+The module path is all lowercase (`dazedword`) even though the repository is
+`DazEdword`. Go module paths are case-sensitive, so copy the command above
+rather than retyping the name from the address bar.
+
 The CLI locates the project by searching upward from the current directory for
 `project.yaml` (the source of truth); override per invocation with `--dir` or
 `DOMUS_DIR`. Release binaries embed the project payload — the templates and
 static deploy files every project is generated from — so a self-hosted
 checkout is just `project.yaml` plus the `deploy/` tree the CLI renders
 (`domus upgrade` keeps it in step with the binary).
+
+### Verifying a release
+
+Each release signs its checksum file with keyless
+[Sigstore](https://www.sigstore.dev/), so you can prove the archives came from
+this repository's release workflow before installing one. Download both files for
+the tag you want, then:
+
+```bash
+curl -sLO https://github.com/DazEdword/domus/releases/download/v0.52.0/domus_0.52.0_checksums.txt
+curl -sLO https://github.com/DazEdword/domus/releases/download/v0.52.0/domus_0.52.0_checksums.txt.sigstore.json
+
+cosign verify-blob \
+  --bundle domus_0.52.0_checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/DazEdword/domus/.github/workflows/release.yml@refs/tags/v0.52.0 \
+  domus_0.52.0_checksums.txt
+
+sha256sum --check --ignore-missing domus_0.52.0_checksums.txt
+```
+
+`verify-blob` proves who published the checksum file; `sha256sum --check` then
+proves your downloads match it. On macOS, `shasum -a 256 -c` substitutes for the
+`sha256sum` command. A `go install` build needs neither step: Go verifies every
+module against the public checksum database, and a published module version can
+never be republished with different code.
 
 Output is styled with lipgloss by default. Use `--plain` (or `DOMUS_PLAIN=1`,
 `NO_COLOR`, or piping output) for ANSI-free, script-friendly text.
