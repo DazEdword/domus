@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -379,4 +380,65 @@ func rowFor(t *testing.T, rep Report, tool string) Row {
 	}
 	t.Fatalf("no row for %q in %+v", tool, rep.Rows)
 	return Row{}
+}
+
+// A failed `mise ls` rides the mise row as one honest sentence — never a
+// duplicate row, never a bare stderr wall. The untrusted case names the
+// completing command; anything else flattens through brief().
+func TestCheckStoreProblem(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		lsErr      error
+		wantDetail string
+	}{
+		{
+			"fresh project untrusted",
+			errors.New("command failed: exit status 1: mise /p/mise.toml is not trusted — run `mise trust`"),
+			"is not trusted by mise",
+		},
+		{
+			"store otherwise broken",
+			errors.New("command failed: exit status 1: mise daemon\nunreachable"),
+			"install state unreadable: command failed",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ex := &fakeExec{
+				outputs: map[string]string{
+					"mise --version":    "2026.11.14",
+					"sops --version":    "sops 3.13.0",
+					"age --version":     "v1.3.2",
+					"ansible --version": "ansible [core 2.19.3]",
+					"git --version":     "git version 2.45.0",
+					"rsync --version":   "rsync  version 3.3.0",
+				},
+				errors: map[string]error{
+					"mise ls --installed --json -C /p": tc.lsErr,
+				},
+			}
+			s := testService("/p", host{
+				path: map[string]string{
+					"mise": "/b/mise", "sops": "/b/sops", "age": "/b/age",
+					"ansible": "/b/ansible", "git": "/b/git", "rsync": "/b/rsync",
+				},
+				env:  map[string]string{"MISE_SHELL": "zsh"},
+				file: map[string][]byte{"/p/mise.toml": projectManifest()},
+			}, ex)
+
+			rep := s.Check(ctx)
+			mise := rowFor(t, rep, "mise")
+			assert.Equal(t, Notice, mise.Status)
+			assert.Contains(t, mise.Detail, tc.wantDetail)
+			assert.Equal(t, "domus control install", mise.Hint)
+			assert.False(t, rep.HasErrors(), "native coverage still answers: %+v", rep.Rows)
+			for _, r := range rep.Rows {
+				if r.Tool != "mise" {
+					assert.NotContains(t, r.Detail, tc.wantDetail,
+						"the store problem belongs to the mise row alone")
+				}
+			}
+		})
+	}
 }

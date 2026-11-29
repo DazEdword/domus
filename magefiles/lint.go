@@ -201,6 +201,10 @@ func (Lint) Deadcode() error {
 		"MockKeyGenerator", "MockSecretGenerator", "MockFileManager",
 		"RenderEnv",
 		"NewStyled", "DetectStyles",
+		// The embedded-manifest guarantee: production reads it through
+		// Canonical (whose failure is a report row); tests use the
+		// panicking form to make asset drift a hard failure.
+		"MustCanonical",
 	}
 
 	var unexpected []string

@@ -63,65 +63,64 @@ func (s *Service) detectPkgManager() (PkgManager, bool) {
 	return PkgManager{}, false
 }
 
+// installArgs is the one scaffold every package-manager install is built
+// from: sudo (when the manager needs privilege) plus the manager's
+// non-interactive install verb, awaiting package names. Both the printed
+// hint (installCommand) and the executed plan (pkgInstallArgs) come from
+// here, so a new manager is added in exactly one place.
+func installArgs(pm PkgManager) []string {
+	args := []string{}
+	if pm.Sudo {
+		args = append(args, "sudo")
+	}
+	switch pm.ID {
+	case "apt":
+		return append(args, "apt-get", "install", "-y")
+	case "apk":
+		return append(args, "apk", "add")
+	case "pacman":
+		return append(args, "pacman", "-S", "--noconfirm")
+	default: // dnf/yum/zypper/brew all take `install -y <pkg>`
+		return append(args, pm.Binary, "install", "-y")
+	}
+}
+
 // installCommand is the copy-pasteable line that installs the named
-// packages. sudo is prefixed only when the detected manager needs it.
+// package. sudo is prefixed only when the detected manager needs it.
 func installCommand(pm PkgManager, tool SystemTool) (string, bool) {
 	pkg, ok := tool.pkgs[pm.ID]
 	if !ok {
 		return "", false
 	}
-	args := []string{}
-	if pm.Sudo {
-		args = append(args, "sudo")
-	}
-	switch pm.ID {
-	case "apt":
-		args = append(args, "apt-get", "install", "-y", pkg)
-	case "apk":
-		args = append(args, "apk", "add", pkg)
-	case "pacman":
-		args = append(args, "pacman", "-S", "--noconfirm", pkg)
-	default: // dnf/yum/zypper/brew all take `install <pkg>`
-		args = append(args, pm.Binary, "install", "-y", pkg)
-	}
-	return strings.Join(args, " "), true
+	return strings.Join(append(installArgs(pm), pkg), " "), true
 }
 
-// pkgInstallPlan groups the missing system tools under one install line,
+// pkgInstallArgs groups the missing system tools into one install argv,
 // sorted for stable output, or returns ok=false when any tool has no
 // known package for this manager (the user must resolve it themselves).
-func pkgInstallPlan(pm PkgManager, tools []SystemTool) (string, bool) {
+func pkgInstallArgs(pm PkgManager, tools []SystemTool) ([]string, bool) {
 	var pkgs []string
 	for _, t := range tools {
 		pkg, ok := t.pkgs[pm.ID]
 		if !ok {
-			return "", false
+			return nil, false
 		}
 		pkgs = append(pkgs, pkg)
 	}
 	if len(pkgs) == 0 {
-		return "", false
+		return nil, false
 	}
 	sort.Strings(pkgs)
-	args := []string{}
-	if pm.Sudo {
-		args = append(args, "sudo")
-	}
-	switch pm.ID {
-	case "apt":
-		args = append(args, "apt-get", "install", "-y")
-	case "apk":
-		args = append(args, "apk", "add")
-	case "pacman":
-		args = append(args, "pacman", "-S", "--noconfirm")
-	default:
-		args = append(args, pm.Binary, "install", "-y")
-	}
-	return strings.Join(append(args, pkgs...), " "), true
+	return append(installArgs(pm), pkgs...), true
 }
 
-// runInstall executes a plan line ("sudo apt-get install -y git rsync")
-// through the shell so sudo attaches to the real terminal.
-func (s *Service) runInstall(ctx context.Context, line string) error {
-	return s.Exec.RunStream(ctx, s.streamOpts(), "sh", "-c", line)
+// runInstall executes a plan argv ("sudo", "apt-get", "install", "-y",
+// "git") through the streaming seam: Stdin/Stdout stay on the terminal,
+// so sudo prompts and package progress belong to the user's tty. No shell
+// is involved — argv stays structured from detection to exec.
+func (s *Service) runInstall(ctx context.Context, argv []string) error {
+	if len(argv) == 0 {
+		return nil
+	}
+	return s.Exec.RunStream(ctx, s.streamOpts(), argv[0], argv[1:]...)
 }

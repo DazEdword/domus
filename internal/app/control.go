@@ -27,9 +27,7 @@ func ControlCheck(ctx context.Context, s *Session) error {
 // bootstrap guidance — domus never pipes an installer into a shell.
 func ControlInstall(ctx context.Context, s *Session, force bool) error {
 	svc := s.ControlService()
-	var steps []string
 	err := svc.Install(ctx, control.InstallOptions{Force: force}, func(line string) {
-		steps = append(steps, line)
 		s.UI.Success(line)
 	})
 	rep := svc.Check(ctx)

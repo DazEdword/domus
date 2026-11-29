@@ -31,12 +31,6 @@ func readyHost(root string) host {
 	}
 }
 
-// emptyStore hosts the full PATH but an empty mise store.
-func emptyStore(root string) host {
-	h := readyHost(root)
-	return h
-}
-
 // collect returns a progress sink and the getter tests assert on: the
 // service's human lines arrive via the callback, while Stdout carries only
 // streamed subprocess IO.
@@ -77,7 +71,7 @@ func TestInstallRunsMiseInstallForMissingTools(t *testing.T) {
 			ex.outputs["mise ls --installed --json -C /p"] = allPinsInstalled()
 		}
 	}
-	s := testService(root, emptyStore(root), ex)
+	s := testService(root, readyHost(root), ex)
 
 	require.NoError(t, s.Install(context.Background(), InstallOptions{}, progress))
 	assert.True(t, ex.calledWith("mise", "install", "-C", "/p"))
@@ -125,7 +119,7 @@ func TestInstallConfirmsSystemPackages(t *testing.T) {
 		confirmed = prompt
 		// Saying yes materializes the tool for the closing verification.
 		ex.streamHook = func(name string, args ...string) {
-			if name == "sh" {
+			if name == "sudo" {
 				h.path["rsync"] = "/usr/bin/rsync"
 				ex.outputs["rsync --version"] = "rsync  version 3.3.0"
 			}
@@ -135,7 +129,9 @@ func TestInstallConfirmsSystemPackages(t *testing.T) {
 
 	require.NoError(t, s.Install(context.Background(), InstallOptions{}, progress))
 	assert.Contains(t, confirmed, "sudo apt-get install -y rsync")
-	assert.True(t, ex.calledWith("sh", "-c"), "the confirmed command actually ran")
+	assert.True(t, ex.calledWith("sudo", "apt-get", "install", "-y", "rsync"),
+		"the confirmed argv runs directly — no shell is involved")
+	assert.False(t, ex.calledWith("sh", "-c"), "no command string round-trips through a shell")
 	assert.Contains(t, got(), "installed rsync")
 }
 
@@ -155,7 +151,7 @@ func TestInstallDeclinedLeavesCommandPrinted(t *testing.T) {
 	err := s.Install(context.Background(), InstallOptions{}, progress)
 	require.Error(t, err, "rsync still missing keeps the run honest")
 	assert.Contains(t, got(), "run yourself: sudo apt-get install -y rsync")
-	assert.False(t, ex.calledWith("sh", "-c"))
+	assert.False(t, ex.calledWith("sudo", "apt-get"), "nothing runs when the human declines")
 }
 
 func TestUninstallListsAndRemovesOwnedVersions(t *testing.T) {

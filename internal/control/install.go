@@ -56,7 +56,7 @@ func (s *Service) Install(ctx context.Context, opts InstallOptions, progress fun
 		// A stale trust-state failure resolves itself right after the
 		// trust above; one retry distinguishes "was just untrusted" from
 		// a mise that truly cannot answer.
-		if strings.Contains(err.Error(), "not trusted") {
+		if isUntrustedStore(err) {
 			installed, err = s.miseInstalled(ctx)
 		}
 		if err != nil {
@@ -103,17 +103,21 @@ func (s *Service) Install(ctx context.Context, opts InstallOptions, progress fun
 	}
 	if len(missingSys) > 0 {
 		pm, pmOK := s.detectPkgManager()
-		line, planOK := "", false
+		var argv []string
+		line := ""
 		if pmOK {
-			line, planOK = pkgInstallPlan(pm, missingSys)
+			if a, ok := pkgInstallArgs(pm, missingSys); ok {
+				argv = a
+				line = strings.Join(a, " ")
+			}
 		}
 		note := fmt.Sprintf("system tools missing: %s", joinToolNames(missingSys))
 		switch {
-		case !planOK:
+		case line == "":
 			return fmt.Errorf("%s — no known %s package names; install them by hand", note, pm.ID)
 		case s.confirm("Install with your package manager? " + line + " [y/N] "):
 			progress("running: " + line)
-			if err := s.runInstall(ctx, line); err != nil {
+			if err := s.runInstall(ctx, argv); err != nil {
 				return fmt.Errorf("package install failed: %w", err)
 			}
 			for _, t := range missingSys {
@@ -175,7 +179,7 @@ func (s *Service) Uninstall(ctx context.Context, progress func(line string)) err
 	prompt := "Uninstall " + strings.Join(specs, ", ") +
 		"? Shared mise installs used by other configs would leave the machine too. [y/N] "
 	if !s.confirm(prompt) {
-		return fmt.Errorf("uninstall declined")
+		return errors.New("uninstall declined")
 	}
 	progress("mise uninstall " + strings.Join(specs, " "))
 	if err := s.uninstallMise(ctx, specs); err != nil {

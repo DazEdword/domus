@@ -3,7 +3,6 @@ package control
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -104,11 +103,4 @@ func TestDefaultExec(t *testing.T) {
 	assert.Equal(t, "ansible", defaultExec("pipx:ansible-core"))
 	assert.Equal(t, "sops", defaultExec("github:getsops/sops"))
 	assert.Equal(t, "node", defaultExec("node"))
-}
-
-func TestRowSummaryWiring(t *testing.T) {
-	// The views package depends on this ordering: rows keep their request
-	// and found strings even when blocked.
-	r := Row{Tool: "sops", Status: Blocked, Requested: "3.13.3", Detail: "waiting on mise"}
-	assert.True(t, strings.HasPrefix(r.Detail, "waiting"))
 }

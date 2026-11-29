@@ -23,10 +23,10 @@ func newControlCheckCommand(root *RootCommand) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
 		Short: "Verify control node tooling.",
-		Long: "Verify control node tooling.\n" +
-			"Some tools need to be installed manually.\n" +
-			"Managed tools will favor their mise-managed binaries if present,\n" +
-			"and otherwise will fall back to system versions.\n",
+		Long: "Verify control node tooling against the project's generated mise.toml.\n" +
+			"Managed tools resolve mise first, then the system PATH; a native\n" +
+			"copy is reported as a shadow.\n" +
+			"Warnings exit 0; missing tools or a missing mise.toml exit 1.\n",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.requireProject()
 			if err != nil {

@@ -15,7 +15,7 @@ const miseInstallHint = "install mise: https://mise.jdx.dev/installing-mise.html
 func (s *Service) Check(ctx context.Context) Report {
 	var rep Report
 
-	miseVer, miseUsable, miseFound := s.probeMise(ctx)
+	p := s.probeMise(ctx)
 	project, merr := s.LoadProjectManifest()
 	projectOK := merr == nil
 
@@ -23,11 +23,10 @@ func (s *Service) Check(ctx context.Context) Report {
 	// storeProblem, when set, is why mise's own install state could not be
 	// read — carried into the mise row instead of a duplicate second row,
 	// with mise's raw multi-line stderr flattened to one honest sentence.
-	storeProblem := ""
-	if miseUsable {
+	if p.usable {
 		installed, err := s.miseInstalled(ctx)
 		if err != nil {
-			storeProblem = storeProblemText(err)
+			p.storeProblem = storeProblemText(err)
 			installed = nil
 		}
 		for _, t := range project.Tools {
@@ -43,12 +42,10 @@ func (s *Service) Check(ctx context.Context) Report {
 	}
 
 	// mise row first, its severity earned by the tool rows under it.
-	rep.Rows = append(rep.Rows,
-		s.miseRow(miseVer, miseUsable, miseFound, tools, projectOK, storeProblem),
-	)
-	rep.Rows = append(rep.Rows, s.manifestRow(projectOK, miseUsable))
+	rep.Rows = append(rep.Rows, s.miseRow(p, tools, projectOK))
+	rep.Rows = append(rep.Rows, s.manifestRow(projectOK, p.usable))
 	rep.Rows = append(rep.Rows, tools...)
-	if miseUsable && projectOK {
+	if p.usable && projectOK {
 		// Drift is judged against a manifest that exists: an absent file
 		// already reads Missing with the generating command as its hint —
 		// piling "every pin is not requested" notes on top would be noise.
@@ -59,22 +56,33 @@ func (s *Service) Check(ctx context.Context) Report {
 	return rep
 }
 
-// probeMise answers (version, usable, found) without committing to a row
-// verdict: found is "mise is on PATH", usable is "it is current enough to
-// own the pinned toolchain". The row's severity comes from miseRow, once
-// the tool verdicts exist.
-func (s *Service) probeMise(ctx context.Context) (string, bool, bool) {
+// miseProbe is what Check learned about mise before judging any tool:
+// whether it exists, whether it is current enough to own the pinned
+// toolchain, its version, and (filled by Check once the store is read)
+// why the install state could not be read.
+type miseProbe struct {
+	ver          string
+	found        bool
+	usable       bool
+	storeProblem string
+}
+
+// probeMise answers the mise facts without committing to a row verdict:
+// found is "mise is on PATH", usable is "it is current enough to own the
+// pinned toolchain". The row's severity comes from miseRow, once the tool
+// verdicts exist.
+func (s *Service) probeMise(ctx context.Context) miseProbe {
 	if _, err := s.LookPath("mise"); err != nil {
-		return "", false, false
+		return miseProbe{}
 	}
+	p := miseProbe{found: true}
 	ver, err := s.miseVersion(ctx)
 	if err != nil {
-		return "", false, true // present, version unreadable
+		return p // present, version unreadable
 	}
-	if !atLeast(ver, miseFloor) {
-		return ver, false, true // present, below the floor
-	}
-	return ver, true, true
+	p.ver = ver
+	p.usable = atLeast(ver, miseFloor)
+	return p
 }
 
 // miseRow turns the probe into the report's first row. Absent mise is the
@@ -83,8 +91,8 @@ func (s *Service) probeMise(ctx context.Context) (string, bool, bool) {
 // manifest itself awaits realization. A machine whose PATH already
 // answers every pinned tool reads a Notice instead — domus projects on a
 // devcontainer with native sops/age are prepared, just not pinned.
-func (s *Service) miseRow(ver string, usable, found bool, tools []Row, manifestOK bool, storeProblem string) Row {
-	if !found {
+func (s *Service) miseRow(p miseProbe, tools []Row, manifestOK bool) Row {
+	if !p.found {
 		needed := !manifestOK
 		for _, t := range tools {
 			if t.Status == Missing {
@@ -105,19 +113,27 @@ func (s *Service) miseRow(ver string, usable, found bool, tools []Row, manifestO
 			Hint:   miseInstallHint,
 		}
 	}
-	if !usable {
-		if ver == "" {
+	if !p.usable {
+		if p.ver == "" {
 			return Row{Tool: "mise", Status: Notice, Requested: "≥" + miseFloor, Source: "system",
 				Detail: "installed but its version is unreadable", Hint: "mise --version"}
 		}
-		return Row{Tool: "mise", Status: Notice, Found: ver, Requested: "≥" + miseFloor, Source: "system",
+		return Row{Tool: "mise", Status: Notice, Found: p.ver, Requested: "≥" + miseFloor, Source: "system",
 			Detail: "older than the pinned backends require — installs may misresolve", Hint: "mise self-update"}
 	}
-	if storeProblem != "" {
-		return Row{Tool: "mise", Status: Notice, Found: ver, Requested: "≥" + miseFloor, Source: "system",
-			Detail: storeProblem, Hint: "domus control install"}
+	if p.storeProblem != "" {
+		return Row{Tool: "mise", Status: Notice, Found: p.ver, Requested: "≥" + miseFloor, Source: "system",
+			Detail: p.storeProblem, Hint: "domus control install"}
 	}
-	return Row{Tool: "mise", Status: Ready, Found: ver, Requested: "≥" + miseFloor, Source: "system"}
+	return Row{Tool: "mise", Status: Ready, Found: p.ver, Requested: "≥" + miseFloor, Source: "system"}
+}
+
+// isUntrustedStore reports the fresh-project failure mode: mise refuses a
+// config nobody trusted yet, and only an interactive run can say so.
+// Every caller keys its recovery on this one predicate, so a change in
+// mise's wording is fixed once.
+func isUntrustedStore(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "not trusted")
 }
 
 // storeProblemText turns a failed `mise ls` into one honest sentence:
@@ -125,7 +141,7 @@ func (s *Service) miseRow(ver string, usable, found bool, tools []Row, manifestO
 // interactive mise prompts about it) names the completing command instead
 // of pasting mise's multi-line stderr wall into a report row.
 func storeProblemText(err error) string {
-	if strings.Contains(err.Error(), "not trusted") {
+	if isUntrustedStore(err) {
 		return "this project's " + ManifestName + " is not trusted by mise yet — the toolchain cannot be read or realized"
 	}
 	return "install state unreadable: " + brief(err)
