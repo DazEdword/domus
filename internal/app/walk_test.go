@@ -11,6 +11,7 @@ import (
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/onboard"
@@ -78,12 +79,13 @@ func (r *fakeRunner) actions() StageActions {
 		return func(_ context.Context, e string) error { return r.record(key, e) }
 	}
 	return StageActions{
-		onboard.Project:    rec("wizard"),
-		onboard.Generation: rec("generate"),
-		onboard.Keys:       rec("scaffold"),
-		onboard.Secrets:    rec("edit"),
-		onboard.Deployment: rec("deploy"),
-		onboard.Bootstrap:  rec("bootstrap"),
+		onboard.Project:      rec("wizard"),
+		onboard.Generation:   rec("generate"),
+		onboard.ControlTools: rec("control"),
+		onboard.Keys:         rec("scaffold"),
+		onboard.Secrets:      rec("edit"),
+		onboard.Deployment:   rec("deploy"),
+		onboard.Bootstrap:    rec("bootstrap"),
 	}
 }
 
@@ -146,8 +148,29 @@ type walkFixture struct {
 	runner *fakeRunner
 	vault  *fakeVault
 	ps     *fakePs
-	walk   *walk
+	// control is the scripted control-node verdict the resolver sees: the
+	// walk's cascade must never depend on the machine's real mise install
+	// (the seam NewResolver wires to internal/control in production).
+	control control.Report
+	walk    *walk
 }
+
+func readyControl() control.Report {
+	return control.Report{Rows: []control.Row{{Tool: "mise", Status: control.Ready, Found: "2026.11.14"}}}
+}
+
+func missingControl() control.Report {
+	return control.Report{Rows: []control.Row{
+		{Tool: "mise", Status: control.Missing, Detail: "not found on PATH — the pinned tools it owns are unmet", Hint: "install mise"},
+	}}
+}
+
+// scriptedControl is the onboard.ControlChecker seam for the app: it
+// reports whatever the fixture currently holds, so no test ever shells
+// out to this host's mise.
+type scriptedControl struct{ rep func() control.Report }
+
+func (c scriptedControl) Check(context.Context) control.Report { return c.rep() }
 
 func newWalkFixture(t *testing.T) *walkFixture {
 	t.Helper()
@@ -166,6 +189,10 @@ func newWalkFixture(t *testing.T) *walkFixture {
 	// The fake probe answers directly — no dials, no fast-skip policy
 	// to test here (that wiring lives in deploymentProbe's own test).
 	res.PsProbe = f.ps.ps
+	// Same isolation for the control node: scripted ready unless a test
+	// swaps f.control, so the toolchain row never shells out to mise.
+	f.control = readyControl()
+	res.Control = scriptedControl{rep: func() control.Report { return f.control }}
 	f.walk = newWalk(f.ui, f.runner.actions(), res)
 	return f
 }
@@ -230,6 +257,15 @@ func rowStatus(rep onboard.Report, id onboard.ID, envName string) (onboard.Statu
 	return 0, false
 }
 
+func rowFor(rep onboard.Report, id onboard.ID, envName string) onboard.Result {
+	for _, res := range rep {
+		if res.Stage == id && res.Env == envName {
+			return res
+		}
+	}
+	return onboard.Result{}
+}
+
 func requireRowDone(t *testing.T, rep onboard.Report, id onboard.ID, envName string) {
 	t.Helper()
 	st, ok := rowStatus(rep, id, envName)
@@ -260,6 +296,60 @@ func TestWalkFullHappyWalk(t *testing.T) {
 		requireRowDone(t, f.ui.last, tc.id, tc.env)
 	}
 	assert.GreaterOrEqual(t, f.ui.shows, 2, "opening map and closing receipt")
+}
+
+// The control node is a walkable gate: with the toolchain absent the vault
+// rows block behind it; saying yes runs the install once, the row renews,
+// and the rows under it reopen.
+func TestWalkControlToolsGateOpensVaultRows(t *testing.T) {
+	f := newWalkFixture(t)
+	f.write(t)
+	f.generate(t)
+	f.advanceAll(t)
+	f.control = missingControl()
+	behind := f.runner.mutate
+	f.runner.mutate = func(stage, e string) {
+		if stage == "control" {
+			f.control = readyControl() // the install realized the pins
+			return
+		}
+		behind(stage, e)
+	}
+	f.vault.cfg = fullVault()
+	f.ui.answers = []bool{true, true, true} // control → vault(dev) → deploy
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{"control", "scaffold", "deploy"}, f.runner.calls,
+		"the toolchain is asked first; nothing behind it was reachable before it")
+	assert.Equal(t, []string{
+		"Prepare this control node?",
+		"Set up the vault for dev?",
+		"Bring up the dev stack?",
+	}, f.ui.prompts, "each row confirms once, in cascade order")
+	requireRowDone(t, f.ui.last, onboard.ControlTools, "")
+	requireRowDone(t, f.ui.last, onboard.Keys, "dev")
+}
+
+// Declining the control node leaves the vault rows honestly blocked in the
+// receipt — the decline skips nothing else, it just can't unblock them.
+func TestWalkControlToolsDeclineBlocksVaultRows(t *testing.T) {
+	f := newWalkFixture(t)
+	f.write(t)
+	f.generate(t)
+	f.control = missingControl()
+	f.ui.answers = []bool{false} // decline the control node; later rows are blocked, never asked
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Empty(t, f.runner.calls, "a declined gate runs nothing")
+	// The walk declines one row at a time: control was said no to, the
+	// walk moved on, and the second offer met "input died" — a soft end.
+	assert.Equal(t, []string{"Prepare this control node?", "Bring up the dev stack?"}, f.ui.prompts)
+	st, ok := rowStatus(f.ui.last, onboard.Keys, "dev")
+	require.True(t, ok)
+	assert.Equal(t, onboard.Blocked, st)
+	assert.Contains(t, rowFor(f.ui.last, onboard.Keys, "dev").Detail, "waiting on control-tools")
 }
 
 func TestWalkSkipOneThenStop(t *testing.T) {

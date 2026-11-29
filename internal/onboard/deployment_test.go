@@ -36,6 +36,9 @@ func newProbeResolver(t *testing.T, probe *stubProbe) *Resolver {
 	// auditFixture: dev is local, homelab carries a remote_host.
 	r := NewResolver(project.At(auditFixture(t)), "")
 	r.LookPath = lookAll
+	// Scripted control verdict: the host's mise install is nobody's business
+	// here — deployment rows are judged on the PsProbe answer alone.
+	r.Control = fakeControl{rep: controlAllReady()}
 	if probe != nil {
 		r.PsProbe = probe.ps
 	}
@@ -105,6 +108,7 @@ func TestCheckWiresDeploymentRow(t *testing.T) {
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: nil} // zero secrets — only deployment matters here
 	r.LookPath = lookNone
+	r.Control = fakeControl{rep: controlAllReady()}
 	r.PsProbe = (&stubProbe{containers: []compose.ContainerSummary{csum("caddy", "Up 1 minute")}}).ps
 
 	rep := r.Check(context.Background())

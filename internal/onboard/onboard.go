@@ -109,6 +109,17 @@ func (rep Report) ForEnv(name string) Report {
 // guessed one.
 type DeploymentProbe func(ctx context.Context, envName string) (compose.HealthReport, error)
 
+// ControlChecker answers the control-node question: one machine, the
+// project's pinned toolchain, the full verdict. It is exactly what
+// internal/control.Service already does — production passes the real
+// thing, tests pass a frozen Report, and neither side adapts.
+type ControlChecker interface {
+	Check(ctx context.Context) control.Report
+}
+
+// The seam is the service's own shape, not a translation layer.
+var _ ControlChecker = (*control.Service)(nil)
+
 // stageDef is one row of the single source of truth: order, scope, the
 // completing command and the dependency edges that drive short-circuiting.
 type stageDef struct {
@@ -204,11 +215,12 @@ type Resolver struct {
 	Loader   env.VaultLoader
 	LookPath func(string) (string, error)
 
-	// ControlProbe computes the control-node toolchain verdict
-	// (internal/control in production; a fake in tests). nil means this
-	// build does not check the toolchain — an unverified row, never a
-	// guessed one.
-	ControlProbe func(context.Context) (control.Report, error)
+	// Control answers the control-node verdict for this machine:
+	// internal/control's Service in production (it satisfies the
+	// interface by construction), a scripted fake in tests. nil means
+	// this build does not check the toolchain — an unverified row,
+	// never a guessed one.
+	Control ControlChecker
 
 	// PsProbe is the deployment listing seam: it returns the typed
 	// health verdict for an environment, dialing the remote daemon when
@@ -245,9 +257,7 @@ func NewResolver(paths project.Paths, userConfigPath string) *Resolver {
 		Render:         render.NewService(paths, console.Nop),
 		Loader:         env.NewLoader(&command.Manager{Dir: paths.ProjectRoot}, paths.ProjectRoot),
 		LookPath:       exec.LookPath,
-		ControlProbe: func(ctx context.Context) (control.Report, error) {
-			return control.NewService(paths.ProjectRoot).Check(ctx), nil
-		},
+		Control:        control.NewService(paths.ProjectRoot),
 	}
 }
 
@@ -318,13 +328,10 @@ func (r *Resolver) checkControlTools(ctx context.Context, rep Report) Result {
 	if up, blocked := missingUpstream(def, "", rep); blocked {
 		return blockedRow(def, "", up)
 	}
-	if r.ControlProbe == nil {
+	if r.Control == nil {
 		return unwiredRow(def, "")
 	}
-	ctl, err := r.ControlProbe(ctx)
-	if err != nil {
-		return Result{Stage: ControlTools, Detail: "toolchain check failed: " + brief(err)}
-	}
+	ctl := r.Control.Check(ctx)
 	if counts := ctl.Counts(); counts[control.Missing]+counts[control.Blocked] > 0 {
 		var names []string
 		for _, row := range ctl.Rows {

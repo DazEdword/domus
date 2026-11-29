@@ -78,11 +78,10 @@ func missingUserCfg(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "domus", "config.yaml")
 }
 
-// fakeControlProbe freezes the control-node verdict a resolver sees, so
-// checklist tests never shell out to the host's mise.
-func fakeControlProbe(rep control.Report, err error) func(context.Context) (control.Report, error) {
-	return func(context.Context) (control.Report, error) { return rep, err }
-}
+// fakeControl is the ControlChecker seam: a frozen verdict, no host.
+type fakeControl struct{ rep control.Report }
+
+func (f fakeControl) Check(context.Context) control.Report { return f.rep }
 
 func controlAllReady() control.Report {
 	return control.Report{Rows: []control.Row{
@@ -203,9 +202,9 @@ func TestCheckSampleGeneratedRowsWaitOnKeys(t *testing.T) {
 
 	userCfg := missingUserCfg(t)
 	r := NewResolver(project.At(root), userCfg)
-	r.ControlProbe = fakeControlProbe(control.Report{Rows: []control.Row{
+	r.Control = fakeControl{rep: control.Report{Rows: []control.Row{
 		{Tool: "mise", Status: control.Ready, Found: "2026.11.14"},
-	}}, nil)
+	}}}
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Done, rowFor(t, rep, Generation, "").Status)
@@ -234,7 +233,7 @@ func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
 	r := NewResolver(project.At(root), userCfg)
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
-	r.ControlProbe = fakeControlProbe(controlAllReady(), nil)
+	r.Control = fakeControl{rep: controlAllReady()}
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Done, rowFor(t, rep, Config, "").Status)
@@ -276,7 +275,7 @@ sops:
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
-	r.ControlProbe = fakeControlProbe(controlAllReady(), nil)
+	r.Control = fakeControl{rep: controlAllReady()}
 	rep := r.Check(context.Background())
 
 	keys := rowFor(t, rep, Keys, "dev")
@@ -309,20 +308,19 @@ func TestCheckControlToolsVerdicts(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		probe  func(context.Context) (control.Report, error)
+		ctl    ControlChecker
 		status Status
 		detail string
 		hint   string
 	}{
-		{"all ready", fakeControlProbe(controlAllReady(), nil), Done, "pinned toolchain ready", ""},
-		{"warnings stay done", fakeControlProbe(warned, nil), Done, "2 warning(s)", ""},
-		{"errors open", fakeControlProbe(missing, nil), Missing, "missing: sops, ansible-core", "domus control install"},
-		{"probe failure unverified", fakeControlProbe(control.Report{}, assert.AnError), Unverified, "toolchain check failed", ""},
+		{"all ready", fakeControl{rep: controlAllReady()}, Done, "pinned toolchain ready", ""},
+		{"warnings stay done", fakeControl{rep: warned}, Done, "2 warning(s)", ""},
+		{"errors open", fakeControl{rep: missing}, Missing, "missing: sops, ansible-core", "domus control install"},
 		{"unwired", nil, Unverified, "not checked by this build", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewResolver(project.At(root), missingUserCfg(t))
-			r.ControlProbe = tc.probe
+			r.Control = tc.ctl
 			row := rowFor(t, r.Check(context.Background()), ControlTools, "")
 			assert.Equal(t, tc.status, row.Status)
 			assert.Contains(t, row.Detail, tc.detail)
@@ -341,9 +339,9 @@ func TestCheckControlToolsBlocksVaultRows(t *testing.T) {
 	generateToDone(t, root)
 
 	r := NewResolver(project.At(root), missingUserCfg(t))
-	r.ControlProbe = fakeControlProbe(control.Report{Rows: []control.Row{
+	r.Control = fakeControl{rep: control.Report{Rows: []control.Row{
 		{Tool: "mise", Status: control.Missing, Detail: "not found on PATH"},
-	}}, nil)
+	}}}
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Missing, rowFor(t, rep, ControlTools, "").Status)

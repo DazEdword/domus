@@ -26,7 +26,7 @@ func fakeProject(t *testing.T) string {
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"),
-		[]byte("environments:\n  dev:\n    name: dev\n  prod:\n    name: prod\n    display_name: production\n    remote_host: \"2001:db8::1\"\n    remote_user: testuser\n    remote_port: \"2222\"\n    remote_dir: "+testRemoteDir+"\n"), 0o600))
+		[]byte("environments:\n  dev:\n    name: dev\n  prod:\n    name: prod\n    display_name: production\n    remote_host: \"127.0.0.1\"\n    remote_user: testuser\n    remote_port: \"1\"\n    remote_dir: "+testRemoteDir+"\n"), 0o600))
 	return root
 }
 
@@ -240,7 +240,7 @@ func TestEnvList(t *testing.T) {
 	assert.Contains(t, out, "dev")
 	assert.Contains(t, out, "prod")
 	assert.Contains(t, out, "production")
-	assert.Contains(t, out, "testuser@2001:db8::1")
+	assert.Contains(t, out, "testuser@127.0.0.1")
 	// dev is the default active environment.
 	assert.Contains(t, out, "*")
 }
@@ -253,8 +253,8 @@ func TestEnvGetShowsDetails(t *testing.T) {
 	assert.Contains(t, out, "Environment: prod")
 	assert.Contains(t, out, "Display name:  production")
 	assert.Contains(t, out, "Protected:     yes")
-	assert.Contains(t, out, "Remote host:   2001:db8::1")
-	assert.Contains(t, out, "Remote port:   2222")
+	assert.Contains(t, out, "Remote host:   127.0.0.1")
+	assert.Contains(t, out, "Remote port:   1")
 }
 
 func TestEnvGetUnknownEnvironment(t *testing.T) {

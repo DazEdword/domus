@@ -22,6 +22,8 @@ func newBootstrapResolver(t *testing.T, probe StepsProbe) *Resolver {
 	t.Helper()
 	r := NewResolver(project.At(auditFixture(t)), "")
 	r.LookPath = lookAll
+	// Scripted control verdict: bootstrap states are about the StepsProbe.
+	r.Control = fakeControl{rep: controlAllReady()}
 	r.StepsProbe = probe
 	return r
 }
@@ -125,6 +127,7 @@ func TestCheckBootstrapWaitsOnItsOwnDeployment(t *testing.T) {
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
+	r.Control = fakeControl{rep: controlAllReady()}
 	// dev: zero verdict (never deployed) → deployment Missing…
 	r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
 		return compose.HealthReport{}, nil
