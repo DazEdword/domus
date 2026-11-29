@@ -3,12 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/state"
 	"github.com/dazedword/domus/internal/ui"
@@ -16,6 +18,43 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// fakeToolchain scripts the control-node host so these tests see a
+// fixture, not the machine: mise reports the canonical pins as installed
+// (JSON built from the embedded manifest, so pin bumps never rot it),
+// every pinned binary answers --version at its pin, and git/rsync sit
+// above their floors. Without it, checklist rows and `control check`
+// verdicts depend on what the runner happens to have installed — CI
+// once differed from dev machines by exactly one mise binary.
+func fakeToolchain(t *testing.T) {
+	t.Helper()
+
+	bin := t.TempDir()
+	m := control.MustCanonical()
+
+	var installed []string
+	for _, tool := range m.Tools {
+		installed = append(installed, fmt.Sprintf(
+			"%q:[{\"version\":%q,\"requested_version\":%q,\"install_path\":\"/fake\",\"installed\":true,\"source\":{\"type\":\"mise.toml\",\"path\":\"/fake/mise.toml\"}}]",
+			tool.Key, tool.Pin, tool.Pin))
+	}
+	scripts := map[string]string{
+		"mise": "#!/bin/sh\ncase \"$1\" in\n" +
+			"  --version) echo '2026.11.14 linux-x64' ;;\n" +
+			"  ls) printf '%s' '{" + strings.Join(installed, ",") + "}' ;;\n" +
+			"esac\nexit 0\n",
+		"git":   "#!/bin/sh\necho 'git version 2.45.2'\n",
+		"rsync": "#!/bin/sh\necho 'rsync  version 3.3.0  protocol version 32'\n",
+	}
+	for _, tool := range m.Tools {
+		scripts[tool.Exec] = "#!/bin/sh\necho '" + tool.Name() + " " + tool.Pin + "'\n"
+	}
+	for name, body := range scripts {
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755))
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MISE_SHELL", "zsh") // 'mise activate' ran: the manifest row reads honest
+}
 
 // testRemoteDir mirrors the remote_dir used by the cli test fixtures
 // (fakeProject below); assertions build their expectations from it.

@@ -59,10 +59,11 @@ func TestControlCheckHelpStatesExitContract(t *testing.T) {
 }
 
 func TestControlCheckInsideProjectMissingManifest(t *testing.T) {
+	fakeToolchain(t)
 	root := fakeProject(t)
 	// Inside a project the verb runs for real; with no mise.toml generated
-	// yet the verdict must name the completing stage. Host tooling (mise,
-	// git) is irrelevant to that row, so this holds anywhere.
+	// yet the verdict must name the completing stage. The toolchain itself
+	// is scripted, so this holds on every machine.
 	out, err := run(t, "", "control", "check", "--dir", root, "--plain")
 	require.Error(t, err, "no manifest is an error verdict")
 	assert.Contains(t, err.Error(), "mise.toml missing")
@@ -71,17 +72,17 @@ func TestControlCheckInsideProjectMissingManifest(t *testing.T) {
 
 // Ensure the fakeProject helper's path is the one the command reads.
 func TestControlCheckInsideProjectUsesManifestAtRoot(t *testing.T) {
+	fakeToolchain(t)
 	root := fakeProject(t)
 	canonical, err := control.CanonicalTOML()
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "mise.toml"), canonical, 0o644))
-	// A project with the generated manifest present clears the manifest
-	// row even when host tools are missing (mise.toml is the file the
-	// verb reads — not $CWD's).
+	// The generated manifest plus the scripted toolchain clear every row:
+	// the verb reads the project root's mise.toml — not $CWD's — and the
+	// verdict is the fixture's, never the runner's.
 	out, err := run(t, "", "control", "check", "--dir", root, "--plain")
-	assert.Contains(t, out, "mise.toml") // the row exists in some verdict
-	if err != nil {
-		assert.NotContains(t, err.Error(), "mise.toml missing",
-			"the manifest error is gone once the generated file exists")
-	}
+	require.NoError(t, err, "a scripted toolchain at the pins answers clean: %s", out)
+	assert.Contains(t, out, "mise.toml")
+	assert.NotContains(t, out, "missing")
+	assert.Contains(t, out, "done")
 }
