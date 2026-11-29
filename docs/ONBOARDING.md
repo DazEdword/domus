@@ -49,6 +49,7 @@ internal/ui/views     domain-aware terminal presentation (typed results →
 internal/forms        huh session machinery          ─┐
 charm.land/huh        form widgets                   ─┘ CLI edge only
 internal/onboard      derived stage model
+internal/control      control-node toolchain domain (mise pins, probes, install plans)
 internal/deploy secrets render backup provision       services
 ─────────────────────────────────────────────────────────────
 internal/project    env    config    compose file command console state assets
@@ -89,6 +90,13 @@ the ports never require what a host cannot do.
 the `StepsProbe`/`PsProbe` seams wired by `app.NewResolver` (a
 convention, not a law — the resolver builds a render service directly
 where honest).
+
+The **control-tools** stage is the machine check: the project's generated
+`mise.toml` pins sops, age, and ansible-core (mise's `github:`/`pipx:`
+backends — the only sanctioned install path), while git and rsync are
+floored against the OS. `internal/control` computes it; `domus control
+check|install|uninstall` and this row are the same computation, and the
+env-scoped rows that shell out to those tools block behind it.
 
 The **bootstrap** stage is the first-startup step registry
 (`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Mechanically

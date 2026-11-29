@@ -17,8 +17,11 @@ this guide covers the hosting environments. Throughout, commands use `-e <env>` 
 ### Common to both environments
 
 - A domain name (ideally on deSEC; any provider works for the VPS model)
-- An ops machine (your laptop / bastion) with the [`domus` CLI](../README.md#installing-the-cli),
-  plus `sops`, `age`, `rsync`, and `ansible-core`
+- An ops machine (your laptop / control node / bastion) with the
+  [`domus` CLI](../README.md#installing-the-cli), [mise](https://mise.jdx.dev),
+  `git`, and `rsync`. One `domus control install` per project realizes the
+  pinned `sops`, `age`, and `ansible-core` from the generated `mise.toml`
+  (see [Preparing the Control Node](../README.md#preparing-the-control-node))
 - SMTP credentials (Gmail, Mailgun, etc.)
 - A Backblaze B2 account for off-site backups
 - Optional self-managed external apps you want to route: a shared external Docker
@@ -56,6 +59,9 @@ mkdir -p ~/my-homecloud && cd ~/my-homecloud
 domus init                       # interactive wizard writes project.yaml (the source of truth)
 domus env generate --all         # render deploy/ (compose files, Caddyfile, Authelia config,
                                  # .env files, Ansible trees, LLDAP bootstrap JSON, inventories)
+                                 # — including mise.toml, the pinned control-node toolchain
+domus control install            # realize it: sops/age/ansible-core via mise, git/rsync via
+                                 # your package manager (see README "Preparing the Control Node")
 domus deploy setup -e <env>      # age key (.sops/<env>/keys.txt) + SOPS-encrypted secrets file
 domus secrets edit -e <env>      # fill in DB/OIDC/SMTP secrets, B2 credentials,
                                  # DESEC_TOKEN (homelab), etc.

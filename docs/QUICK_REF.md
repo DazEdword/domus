@@ -33,6 +33,7 @@ operation details and require confirmation. Use `--force` (`-y`) to skip in auto
 mkdir ~/my-homecloud && cd ~/my-homecloud
 domus init                   # wizard writes project.yaml (the source of truth)
 domus env generate --all     # materializes deploy/ from the embedded payload
+domus control install        # pinned toolchain (sops, age, ansible-core via mise)
 domus deploy setup -e dev    # age keys + encrypted secrets for dev
 ```
 

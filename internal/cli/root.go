@@ -12,6 +12,7 @@ import (
 	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
@@ -112,6 +113,14 @@ func (c *RootCommand) Command() *cobra.Command {
 			if err := c.initConfig(configFile); err != nil {
 				return err
 			}
+			// The control-node contract, applied to this process: every
+			// subprocess (sops, age-keygen, ansible-playbook) resolves
+			// through the project's mise toolchain whether or not the
+			// user's shell activated mise. Best-effort and silent outside
+			// a project; `domus control check` reports the real verdict.
+			if paths, err := c.projectPaths(); err == nil {
+				control.ApplyToolchainPATH(cmd.Context(), paths.ProjectRoot)
+			}
 			c.render = ui.New(c.uiSettings(), c.out, c.in)
 			// Ctrl+C must abort blocked prompts too: the renderer turns
 			// the cancelled context into ui.ErrInterrupted.
@@ -151,6 +160,7 @@ func (c *RootCommand) Command() *cobra.Command {
 		newRestoreCommand(c),
 		newSecretsCommand(c),
 		newProvisionCommand(c),
+		newControlCommand(c),
 		newStatusCommand(c),
 		newVersionCommand(c),
 	)

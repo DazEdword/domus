@@ -294,14 +294,22 @@ flowchart LR
 - [domus CLI](#installing-the-cli) (operations: deploy, backup, restore, secrets, provisioning)
 - [Mage](https://magefile.org/) (development task runner only, `go install github.com/magefile/mage@v1.17.2`)
 - [restic](https://restic.net/) (backup management, `brew install restic` or `sudo apt install restic`)
-- [SOPS](https://github.com/getsops/sops) + [age](https://github.com/FiloSottile/age) (secret management, `brew install sops age`)
+- [mise](https://mise.jdx.dev) + [`domus control install`](#preparing-the-control-node) — the
+  operation tools themselves (SOPS, age, ansible-core) are **pinned per project** in the
+  generated `mise.toml`; the CLI installs them, version-matched, never via loose
+  package-manager channels
 - [shellcheck](https://github.com/koalaman/shellcheck) (shell script linting, `brew install shellcheck`)
 - [yamllint](https://github.com/adrienverge/yamllint) (YAML linting, `brew install yamllint`)
-- [ansible-lint](https://github.com/ansible/ansible-lint) (Ansible linting, `pip install ansible`)
+- [ansible-lint](https://github.com/ansible/ansible-lint) (Ansible linting, `pipx install ansible-lint`)
 - [svu](https://github.com/caarlos0/svu) (semantic versioning, `go install github.com/caarlos0/svu/v3@v3.4.1`)
 - [GoReleaser](https://goreleaser.com/) (release automation, `brew install goreleaser`)
 - [golangci-lint](https://golangci-lint.run/) (Go linting, `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest`)
 - [Prettier](https://prettier.io/) (YAML formatting, via `npx prettier` — requires Node.js)
+
+> **Contributing to domus itself?** These dev tools are pinned two equivalent,
+> CI-guarded ways: open the **DevContainer**, or run `MISE_ENV=dev mise install`
+> with the repo's opt-in `mise.dev.toml` (the *development* mise — never a
+> project manifest; see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ### External Services
 
@@ -422,6 +430,8 @@ domus deploy logs -e dev                 # follow logs
 domus backup run                         # run backup for the active environment
 domus secrets edit -e prod               # edit encrypted secrets in place (SOPS + $EDITOR)
 domus secrets decrypt -e prod            # print decrypted secrets to stdout
+domus control check                      # verify this machine against the project's mise.toml
+domus control install                    # realize the pinned toolchain via mise (git/rsync via the OS)
 ```
 
 Per-project memory lives in `workspaces.yaml`, in the same directory as the
@@ -504,10 +514,14 @@ See [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md) for the full comparison.
 
 ```bash
 domus env generate --all     # render deploy/ from your project.yaml
+domus control install        # this machine: pinned sops/age/ansible-core via mise
 domus deploy setup -e dev       # age keys + encrypted secrets per env
 domus secrets edit -e dev       # fill in DB/OIDC/SMTP secrets (SOPS)
 ```
 
+`control install` realizes the `mise.toml` generation just wrote — the
+version-pinned toolchain every later step shells out to (see
+[Preparing the Control Node](#preparing-the-control-node)).
 `deploy setup` creates the directory structure and generates secure secrets
 for the specified environment (`dev`, `homelab` or `prod` — whatever init
 generated for you).
@@ -929,6 +943,34 @@ Old restic snapshots encrypted with a lost `RESTIC_PASSWORD` are
 unrecoverable — treat them as gone and start a new repository (rotate the
 B2 master key too, since the buckets are the shared secret).
 
+## Preparing the Control Node
+
+The **control node** (bastion) is the machine you operate from — the laptop or
+VPS where `domus` runs. It needs the vault tools (SOPS + age), the provisioning
+tool (ansible-core), and the transport tools (git + rsync). After `domus init`
+and `domus env generate`, the project carries a generated **`mise.toml`**
+pinning exact, tested versions of the first three — one source of truth,
+refreshed by `domus upgrade` — and one command realizes it:
+
+```bash
+domus control check      # verify this machine against the project's pins (exit 1 on gaps)
+domus control install    # mise installs the pinned tools; git/rsync come from your package manager
+domus control uninstall  # remove exactly what was installed — never your system git, never the pins
+```
+
+- **mise is the bootstrap, and it stays yours**: domus verifies it (with a minimum
+  version) and points at [mise.jdx.dev](https://mise.jdx.dev/installing-mise.html),
+  but never pipes an installer into your shell.
+- **Resolution is mise first, PATH second**: `check` judges the exact binaries
+  `domus` subprocesses run (mise's install metadata, not a binary's self-report).
+  A native copy of a pinned tool never satisfies the project — it is reported as
+  a shadow, and the CLI's own subprocesses still resolve the pinned copy.
+- **Warnings vs. errors**: a wrong version or an unactivated shell warns; a tool
+  absent from both worlds (or a missing `mise.toml`) fails the check and blocks
+  the onboarding rows that need it.
+- `git` and `rsync` deliberately stay system packages — mise must not own them,
+  and `domus control uninstall` therefore never touches them.
+
 ### Bastion vs. same-machine deploy
 
 `domus deploy up` picks its transport from `remote_host` in `project.yaml`:
@@ -936,13 +978,13 @@ B2 master key too, since the buckets are the shared secret).
 - **No `remote_host` (e.g. `dev`)** → deploys on the machine you run the CLI
   on. That machine must hold the age key (`.sops/<env>/keys.txt`, or a path via
   `SOPS_AGE_KEY_FILE`).
-- **`remote_host` set (e.g. `prod`, `homelab`)** → the CLI runs on your bastion,
-  decrypts **locally**, and injects secrets into the remote `docker compose` as
-  environment variables over SSH. The target server never needs the age key, so
-  the private key is deliberately **not** synced to it.
+- **`remote_host` set (e.g. `prod`, `homelab`)** → the CLI runs on your control
+  node, decrypts **locally**, and injects secrets into the remote
+  `docker compose` as environment variables over SSH. The target server never
+  needs the age key, so the private key is deliberately **not** synced to it.
 
-To deploy **from the target machine itself** (no bastion), run the CLI there in
-local mode and point it at a key you provisioned out-of-band:
+To deploy **from the target machine itself** (no separate control node), run the
+CLI there in local mode and point it at a key you provisioned out-of-band:
 
 ```bash
 # on the server: provision the age identity key securely (scp / Ansible secret /

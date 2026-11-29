@@ -19,6 +19,7 @@ import (
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
@@ -32,10 +33,13 @@ const (
 	Config     ID = "config"     // user config file (informational: every key has a default)
 	Project    ID = "project"    // project.yaml exists and loads
 	Generation ID = "generation" // deploy/ matches the render plan (zero drift)
-	Keys       ID = "keys"       // per env: age key + creation rule + encrypted secrets
-	Secrets    ID = "secrets"    // per env: decrypts, and every required key is set
-	Deployment ID = "deployment" // per env: stack up and running
-	Bootstrap  ID = "bootstrap"  // per env: first-startup app initialization
+	// ControlTools: this machine (the control node) carries the toolchain
+	// pinned in the project's generated mise.toml.
+	ControlTools ID = "control-tools"
+	Keys         ID = "keys"       // per env: age key + creation rule + encrypted secrets
+	Secrets      ID = "secrets"    // per env: decrypts, and every required key is set
+	Deployment   ID = "deployment" // per env: stack up and running
+	Bootstrap    ID = "bootstrap"  // per env: first-startup app initialization
 )
 
 // Scope says how often a stage is evaluated.
@@ -120,16 +124,20 @@ var table = []stageDef{
 	{id: Config, scope: UserScope, hint: "domus config init"},
 	{id: Project, scope: ProjectScope, hint: "domus init"},
 	{id: Generation, scope: ProjectScope, hint: "domus env generate --all", upstream: []ID{Project}},
+	// The control-node toolchain is a project fact the moment mise.toml is
+	// generated: derived per machine against the project's pins, completing
+	// every later probe that shells out to sops, age or ansible.
+	{id: ControlTools, scope: ProjectScope, hint: "domus control install", upstream: []ID{Project, Generation}},
 	// Environment discovery reads project.yaml; everything else below is
 	// pure filesystem stats. The .env file is NOT a keys-row fact — the
 	// render manifest produces it (generation); setup only guarantees it.
-	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project}},
+	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project, ControlTools}},
 	// Decrypt runs through env.Loader, which parses the generated .env
 	// first: with generation open the attempt fails on plumbing, not
 	// secrets. Empty-but-decryptable values make Secrets Missing; that
 	// does NOT block Deployment — a stack can be up with empty keys, and
 	// the checklist reports both truths side by side.
-	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys}},
+	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys, ControlTools}},
 	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys}},
 	{id: Bootstrap, scope: EnvScope, hint: "domus deploy bootstrap -e %s", upstream: []ID{Deployment}},
 }
@@ -196,6 +204,12 @@ type Resolver struct {
 	Loader   env.VaultLoader
 	LookPath func(string) (string, error)
 
+	// ControlProbe computes the control-node toolchain verdict
+	// (internal/control in production; a fake in tests). nil means this
+	// build does not check the toolchain — an unverified row, never a
+	// guessed one.
+	ControlProbe func(context.Context) (control.Report, error)
+
 	// PsProbe is the deployment listing seam: it returns the typed
 	// health verdict for an environment, dialing the remote daemon when
 	// the deployment names one. The CLI wires it to deploy.Service.Health
@@ -231,6 +245,9 @@ func NewResolver(paths project.Paths, userConfigPath string) *Resolver {
 		Render:         render.NewService(paths, console.Nop),
 		Loader:         env.NewLoader(&command.Manager{Dir: paths.ProjectRoot}, paths.ProjectRoot),
 		LookPath:       exec.LookPath,
+		ControlProbe: func(ctx context.Context) (control.Report, error) {
+			return control.NewService(paths.ProjectRoot).Check(ctx), nil
+		},
 	}
 }
 
@@ -258,6 +275,7 @@ func (r *Resolver) Check(ctx context.Context) Report {
 	rep := make(Report, 0, 3+3*len(r.envNames()))
 	rep = append(rep, r.checkConfig(), r.checkProject())
 	rep = append(rep, r.checkGeneration(rep))
+	rep = append(rep, r.checkControlTools(ctx, rep))
 
 	// Environments are discovered FROM project.yaml: a file that does not
 	// load leaves them unknown, and inventing env-scoped rows for envs we
@@ -286,6 +304,43 @@ func (r *Resolver) Check(ctx context.Context) Report {
 		}
 	}
 	return rep
+}
+
+// checkControlTools judges this machine against the project's mise.toml
+// through internal/control — the same computation 'domus control check'
+// renders, so the row and the verb can never disagree. Warnings (version
+// drift, native shadows) keep the row Done: the toolchain ANSWERS, the
+// detail says how well. Errors (absent tools, absent mise, no manifest)
+// make it Missing, and the env-scoped rows that shell out to sops, age or
+// ansible block behind it.
+func (r *Resolver) checkControlTools(ctx context.Context, rep Report) Result {
+	def := byID[ControlTools]
+	if up, blocked := missingUpstream(def, "", rep); blocked {
+		return blockedRow(def, "", up)
+	}
+	if r.ControlProbe == nil {
+		return unwiredRow(def, "")
+	}
+	ctl, err := r.ControlProbe(ctx)
+	if err != nil {
+		return Result{Stage: ControlTools, Detail: "toolchain check failed: " + brief(err)}
+	}
+	if counts := ctl.Counts(); counts[control.Missing]+counts[control.Blocked] > 0 {
+		var names []string
+		for _, row := range ctl.Rows {
+			if row.Status.IsError() {
+				names = append(names, row.Tool)
+			}
+		}
+		return Result{Stage: ControlTools, Status: Missing,
+			Detail: "missing: " + strings.Join(names, ", "),
+			Hint:   def.hint}
+	}
+	if warns := ctl.Counts()[control.Notice]; warns > 0 {
+		return Result{Stage: ControlTools, Status: Done,
+			Detail: fmt.Sprintf("toolchain answers, %d warning(s) — see 'domus control check'", warns)}
+	}
+	return Result{Stage: ControlTools, Status: Done, Detail: "pinned toolchain ready"}
 }
 
 func (r *Resolver) envNames() []string {

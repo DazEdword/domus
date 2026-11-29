@@ -1,12 +1,17 @@
 FROM mcr.microsoft.com/devcontainers/go:1.27
 
-# Pin all versions for reproducibility
+# Pin all versions for reproducibility.
+# SOPS/AGE/ANSIBLE_CORE mirror the canonical control-node manifest
+# (internal/assets/static/mise.toml); the rest mirror the dev toolchain
+# (mise.dev.toml). internal/control drift guards fail the build on any
+# divergence (TestCanonicalMatchesDevcontainerPins,
+# TestDevMiseMatchesDevcontainerTools).
 ARG MAGE_VERSION=1.17.2
 ARG SVU_VERSION=3.4.1
-ARG AGE_VERSION=1.2.0
-ARG SOPS_VERSION=3.9.1
+ARG AGE_VERSION=1.3.2
+ARG SOPS_VERSION=3.13.3
 ARG GORELEASER_VERSION=2.4.8
-ARG GOLANGCI_LINT_VERSION=1.64.5
+ARG GOLANGCI_LINT_VERSION=2.15.0
 ARG PRETTIER_VERSION=3.4.2
 ARG YAMLLINT_VERSION=1.35.1
 ARG ANSIBLE_CORE_VERSION=2.19.3
@@ -61,10 +66,11 @@ RUN wget -qO /usr/local/bin/sops "https://github.com/getsops/sops/releases/downl
 RUN wget -qO- "https://github.com/goreleaser/goreleaser/releases/download/v${GORELEASER_VERSION}/goreleaser_Linux_x86_64.tar.gz" \
     | tar -xz -C /usr/local/bin goreleaser
 
-# Install Go tools
+# Install Go tools (versions guarded against mise.dev.toml pins by
+# internal/control tests)
 RUN go install github.com/magefile/mage@v${MAGE_VERSION} \
     && go install github.com/caarlos0/svu/v3@v${SVU_VERSION} \
-    && go install github.com/golangci/golangci-lint/cmd/golangci-lint@v${GOLANGCI_LINT_VERSION}
+    && go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_LINT_VERSION}
 
 # Fix Go module cache permissions for vscode user
 RUN chown -R vscode:golang /go \

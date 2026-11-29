@@ -177,7 +177,7 @@ func TestAuditToolingMissingIsNotAVerdict(t *testing.T) {
 	var te *ToolingError
 	require.ErrorAs(t, err, &te)
 	assert.Contains(t, err.Error(), "sops not found on PATH")
-	assert.Contains(t, err.Error(), "install it")
+	assert.Contains(t, err.Error(), "domus control install")
 	assert.Equal(t, 0, loader.calls, "no spawn attempted")
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/project"
@@ -77,6 +78,28 @@ func missingUserCfg(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "domus", "config.yaml")
 }
 
+// fakeControlProbe freezes the control-node verdict a resolver sees, so
+// checklist tests never shell out to the host's mise.
+func fakeControlProbe(rep control.Report, err error) func(context.Context) (control.Report, error) {
+	return func(context.Context) (control.Report, error) { return rep, err }
+}
+
+func controlAllReady() control.Report {
+	return control.Report{Rows: []control.Row{
+		{Tool: "mise", Status: control.Ready, Found: "2026.11.14"},
+		{Tool: ManifestNameForTest, Status: control.Ready},
+		{Tool: "sops", Status: control.Ready, Found: "3.13.3", Source: "mise"},
+		{Tool: "age", Status: control.Ready, Found: "1.3.2", Source: "mise"},
+		{Tool: "ansible-core", Status: control.Ready, Found: "2.19.3", Source: "pipx"},
+		{Tool: "git", Status: control.Ready, Found: "2.45.2", Source: "system"},
+		{Tool: "rsync", Status: control.Ready, Found: "3.2.7", Source: "system"},
+	}}
+}
+
+// ManifestNameForTest mirrors control.ManifestName without importing the
+// constant into a helper that only needs a stable label.
+const ManifestNameForTest = "mise.toml"
+
 func TestUnverifiedIsZeroValue(t *testing.T) {
 	// A Result nobody checked must never claim a pass by default.
 	var s Status
@@ -92,7 +115,7 @@ func TestCheckFreshCheckoutWithoutProject(t *testing.T) {
 
 	// Environments are discovered from project.yaml: it does not load, so
 	// no env-scoped row may exist — nothing below is invented.
-	require.Len(t, rep, 3)
+	require.Len(t, rep, 4)
 	assert.Nil(t, r.Project())
 
 	assert.Equal(t, Missing, rep[0].Status, "config row is informational, still reported")
@@ -109,6 +132,13 @@ func TestCheckFreshCheckoutWithoutProject(t *testing.T) {
 	assert.Equal(t, Blocked, rep[2].Status)
 	assert.Equal(t, "waiting on project", rep[2].Detail)
 	assert.Empty(t, rep[2].Hint, "blocked rows show no hint")
+
+	// No project means no generated mise.toml to check the machine
+	// against: the tool row blocks on the project, never probes mise.
+	assert.Equal(t, ControlTools, rep[3].Stage)
+	assert.Equal(t, Blocked, rep[3].Status)
+	assert.Equal(t, "waiting on project", rep[3].Detail)
+	assert.Empty(t, rep[3].Hint)
 }
 
 func TestCheckProjectDoesNotLoad(t *testing.T) {
@@ -116,11 +146,12 @@ func TestCheckProjectDoesNotLoad(t *testing.T) {
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	rep := r.Check(context.Background())
 
-	require.Len(t, rep, 3)
+	require.Len(t, rep, 4)
 	res := rowFor(t, rep, Project, "")
 	assert.Equal(t, Missing, res.Status)
 	assert.Contains(t, res.Detail, "does not load")
 	assert.Equal(t, Blocked, rowFor(t, rep, Generation, "").Status)
+	assert.Equal(t, Blocked, rowFor(t, rep, ControlTools, "").Status)
 }
 
 func TestCheckLoadedProjectNothingElse(t *testing.T) {
@@ -130,8 +161,8 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 	r := NewResolver(project.At(root), userCfg)
 	rep := r.Check(context.Background())
 
-	// 3 non-env rows + 4 env-scoped stages × 2 environments.
-	require.Len(t, rep, 3+4*2)
+	// 4 non-env rows + 4 env-scoped stages × 2 environments.
+	require.Len(t, rep, 4+4*2)
 
 	projectRow := rowFor(t, rep, Project, "")
 	assert.Equal(t, Done, projectRow.Status)
@@ -172,9 +203,13 @@ func TestCheckSampleGeneratedRowsWaitOnKeys(t *testing.T) {
 
 	userCfg := missingUserCfg(t)
 	r := NewResolver(project.At(root), userCfg)
+	r.ControlProbe = fakeControlProbe(control.Report{Rows: []control.Row{
+		{Tool: "mise", Status: control.Ready, Found: "2026.11.14"},
+	}}, nil)
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Done, rowFor(t, rep, Generation, "").Status)
+	assert.Equal(t, Done, rowFor(t, rep, ControlTools, "").Status)
 
 	// The sample ships three environments.
 	for _, envName := range []string{"dev", "homelab", "prod"} {
@@ -199,6 +234,7 @@ func TestCheckKeysDoneUnblocksPerEnvOnly(t *testing.T) {
 	r := NewResolver(project.At(root), userCfg)
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
+	r.ControlProbe = fakeControlProbe(controlAllReady(), nil)
 	rep := r.Check(context.Background())
 
 	assert.Equal(t, Done, rowFor(t, rep, Config, "").Status)
@@ -240,6 +276,7 @@ sops:
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
+	r.ControlProbe = fakeControlProbe(controlAllReady(), nil)
 	rep := r.Check(context.Background())
 
 	keys := rowFor(t, rep, Keys, "dev")
@@ -250,6 +287,69 @@ sops:
 	assert.Equal(t, Blocked, rowFor(t, rep, Secrets, "dev").Status)
 	assert.Equal(t, "waiting on keys dev", rowFor(t, rep, Secrets, "dev").Detail)
 	assert.Equal(t, "waiting on keys dev", rowFor(t, rep, Deployment, "dev").Detail)
+}
+
+// The control-tools row mirrors 'domus control check' verdicts: errors
+// open the row with the completing command, warnings keep it Done, and a
+// resolver without the probe reads unverified — never a guessed pass.
+func TestCheckControlToolsVerdicts(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+
+	missing := control.Report{Rows: []control.Row{
+		{Tool: "mise", Status: control.Ready},
+		{Tool: "sops", Status: control.Missing, Detail: "absent from mise and from PATH", Hint: "domus control install"},
+		{Tool: "ansible-core", Status: control.Blocked, Detail: "waiting on mise"},
+	}}
+	warned := control.Report{Rows: []control.Row{
+		{Tool: "mise", Status: control.Ready},
+		{Tool: "sops", Status: control.Notice, Detail: "native copy, not mise-managed"},
+		{Tool: "git", Status: control.Notice, Detail: "older than the floor"},
+	}}
+
+	for _, tc := range []struct {
+		name   string
+		probe  func(context.Context) (control.Report, error)
+		status Status
+		detail string
+		hint   string
+	}{
+		{"all ready", fakeControlProbe(controlAllReady(), nil), Done, "pinned toolchain ready", ""},
+		{"warnings stay done", fakeControlProbe(warned, nil), Done, "2 warning(s)", ""},
+		{"errors open", fakeControlProbe(missing, nil), Missing, "missing: sops, ansible-core", "domus control install"},
+		{"probe failure unverified", fakeControlProbe(control.Report{}, assert.AnError), Unverified, "toolchain check failed", ""},
+		{"unwired", nil, Unverified, "not checked by this build", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewResolver(project.At(root), missingUserCfg(t))
+			r.ControlProbe = tc.probe
+			row := rowFor(t, r.Check(context.Background()), ControlTools, "")
+			assert.Equal(t, tc.status, row.Status)
+			assert.Contains(t, row.Detail, tc.detail)
+			assert.Equal(t, tc.hint, row.Hint)
+			if tc.status == Missing {
+				assert.True(t, Failed(row), "open tool rows must fail --strict")
+			}
+		})
+	}
+}
+
+// A Missing control-tools row blocks the env-scoped rows that shell out
+// to the toolchain — the cascade the stage table promises.
+func TestCheckControlToolsBlocksVaultRows(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	r.ControlProbe = fakeControlProbe(control.Report{Rows: []control.Row{
+		{Tool: "mise", Status: control.Missing, Detail: "not found on PATH"},
+	}}, nil)
+	rep := r.Check(context.Background())
+
+	assert.Equal(t, Missing, rowFor(t, rep, ControlTools, "").Status)
+	assert.Equal(t, Blocked, rowFor(t, rep, Keys, "dev").Status)
+	assert.Equal(t, "waiting on control-tools", rowFor(t, rep, Keys, "dev").Detail)
+	assert.Equal(t, Blocked, rowFor(t, rep, Secrets, "dev").Status)
 }
 
 func TestForEnvKeepsNonEnvRows(t *testing.T) {

@@ -17,6 +17,10 @@ const (
 	CheckDone
 	CheckMissing
 	CheckBlocked
+	// CheckWarn is "present but divergent": a warning that never fails a
+	// report — the control-node verdicts (version drift, native shadow)
+	// need it; the onboarding checklist's four states do not.
+	CheckWarn
 )
 
 func (s CheckStatus) String() string {
@@ -27,6 +31,8 @@ func (s CheckStatus) String() string {
 		return "missing"
 	case CheckBlocked:
 		return "blocked"
+	case CheckWarn:
+		return "warn"
 	}
 	return "unverified"
 }
@@ -49,6 +55,8 @@ func (r *styled) checkMark(s CheckStatus) string {
 		return r.styles.Error.Render("✗")
 	case CheckBlocked:
 		return r.styles.Dim.Render("-")
+	case CheckWarn:
+		return r.styles.Warn.Render("!")
 	}
 	return r.styles.Warn.Render("?")
 }

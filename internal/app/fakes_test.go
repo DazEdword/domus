@@ -13,6 +13,7 @@ import (
 	"github.com/dazedword/domus/internal/backup"
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/onboard"
@@ -58,6 +59,7 @@ func (nopUI) SelectOne(string, []string) (string, error) {
 func (nopUI) PromptSecret(string) (string, error) { return "", nil }
 
 func (nopUI) ShowChecklist(onboard.Report)                   {}
+func (nopUI) ShowControlReport(control.Report)               {}
 func (nopUI) ShowStatusHeader(*config.Project, string)       {}
 func (nopUI) ShowDeployOutcome(*deploy.UpResult)             {}
 func (nopUI) ShowContainers([]compose.ContainerSummary)      {}

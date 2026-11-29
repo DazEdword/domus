@@ -108,16 +108,13 @@ jobs:
           curl -sSL https://github.com/magefile/mage/releases/download/v1.17.2/mage_1.17.2_Linux-64bit.tar.gz \
             | sudo tar -xz -C /usr/local/bin
 
-      - name: Install SOPS
-        run: |
-          curl -sSLo sops https://github.com/getsops/sops/releases/download/v3.11.0/sops-v3.11.0.linux.amd64
-          chmod +x sops
-          sudo mv sops /usr/local/bin/sops
-
-      - name: Install age
-        run: |
-          curl -sSL https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+      # sops + age: domus shells out to these. Installed from the canonical
+      # control-node manifest the binary embeds (internal/assets/static/
+      # mise.toml) — the same pins `domus control install` realizes, from
+      # the same file; no second copy in this repo.
+      - uses: jdx/mise-action@v5
+        with:
+          working_directory: internal/assets/static
 
       # domus shells out to age-keygen (keypairs) and sops (sealing); verify
       # they landed on PATH here instead of surfacing as a bare exit 127

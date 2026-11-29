@@ -135,11 +135,12 @@ type stageRunner struct {
 // and the protected-environment gate still fires inside).
 func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 	r := app.StageActions{
-		onboard.Project:    a.Wizard,
-		onboard.Generation: a.Generate,
-		onboard.Keys:       a.Scaffold,
-		onboard.Secrets:    a.EditSecrets,
-		onboard.Bootstrap:  a.Bootstrap,
+		onboard.Project:      a.Wizard,
+		onboard.Generation:   a.Generate,
+		onboard.ControlTools: a.ControlTools,
+		onboard.Keys:         a.Scaffold,
+		onboard.Secrets:      a.EditSecrets,
+		onboard.Bootstrap:    a.Bootstrap,
 	}
 	if !skipDeploy {
 		r[onboard.Deployment] = a.Deploy
@@ -157,6 +158,12 @@ func (a stageRunner) Wizard(ctx context.Context, _ string) error {
 
 func (a stageRunner) Generate(_ context.Context, _ string) error {
 	return app.GenerateTree(a.sess)
+}
+
+// ControlTools runs the same performer as the verb — mise installs stay
+// behind the confirmation the service itself asks for.
+func (a stageRunner) ControlTools(ctx context.Context, _ string) error {
+	return app.ControlInstall(ctx, a.sess, false)
 }
 
 func (a stageRunner) Scaffold(ctx context.Context, envName string) error {

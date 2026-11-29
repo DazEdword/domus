@@ -10,6 +10,7 @@ import (
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/onboard"
@@ -34,6 +35,7 @@ type UI interface {
 	PromptSecret(title string) (string, error)
 
 	ShowChecklist(rep onboard.Report)
+	ShowControlReport(rep control.Report)
 	ShowStatusHeader(proj *config.Project, active string)
 	ShowDeployOutcome(res *deploy.UpResult)
 	ShowContainers(containers []compose.ContainerSummary)
@@ -112,4 +114,15 @@ func (s *Session) ConfigService() *config.Manager {
 // ProvisionService builds the Ansible playbook runner.
 func (s *Session) ProvisionService() *provision.Service {
 	return provision.NewService(s.Paths, s.Streams)
+}
+
+// ControlService builds the control-node toolchain service for this
+// session's project root, wired to the session's streams and confirm
+// prompts. One construction point, like every other service.
+func (s *Session) ControlService() *control.Service {
+	svc := control.NewService(s.Paths.ProjectRoot)
+	svc.Stdin = s.Streams.In()
+	svc.Stdout = s.Streams.Out()
+	svc.Confirm = func(prompt string) (bool, error) { return s.UI.ConfirmYesNo(prompt) }
+	return svc
 }
