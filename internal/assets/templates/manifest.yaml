@@ -105,6 +105,10 @@ entries:
   # hand edits surface as conflicts instead of silent overwrites. `mode`
   # carries the on-disk permission bits (embed storage is read-only); it is
   # only needed where a mounted script must keep its exec bit.
+  # The control-node toolchain manifest (see internal/control): copied
+  # verbatim to the project root, where `domus control check/install` read
+  # it and mise enforces it.
+  - copy: mise.toml
   - copy: deploy/configs/affine/entrypoint.sh
   - copy: deploy/configs/immich/entrypoint.sh
   - copy: deploy/configs/seafile/entrypoint.sh

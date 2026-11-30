@@ -1,0 +1,24 @@
+# Domus — control-node toolchain, pinned for mise.
+#
+# GENERATED: these pins ship inside the domus binary, next to the code that
+# reads them. `domus env generate` writes this file into your project,
+# `domus control install` realizes it, and `domus control check` verifies
+# your machine against it. `domus upgrade` refreshes the pins with the
+# binary. Commit this file: it is part of the project's operational truth.
+#
+# sops and age seal and open your secrets vault; ansible-core provisions the
+# target host over SSH. git and rsync are deliberately absent: they are
+# system packages, and mise must not own them — `domus control check` floors
+# them against your OS install, and `domus control install` hands your
+# package manager the command when one is missing. mise itself is the
+# bootstrap: https://mise.jdx.dev/installing-mise.html
+
+[tools]
+# GitHub release assets, verified and attested by mise. The `bin` option
+# names the executable, because sops ships its asset as a single file whose
+# name carries the version (sops-v3.13.3.linux.amd64).
+"github:getsops/sops" = { version = "3.13.3", bin = "sops" }
+"github:FiloSottile/age" = "1.3.2"
+# ansible-core via mise's pipx backend: an isolated Python venv that never
+# touches the system interpreter.
+"pipx:ansible-core" = "2.19.3"

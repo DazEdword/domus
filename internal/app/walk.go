@@ -81,6 +81,10 @@ var stageAsk = map[onboard.ID]askShape{
 		title:   "Run project generation?",
 		purpose: "Rebuilds the deploy/ tree from project.yaml.",
 	},
+	onboard.ControlTools: {
+		title:   "Prepare this control node?",
+		purpose: "Installs the pinned toolchain (sops, age, ansible-core) via mise, plus any missing system package.",
+	},
 	onboard.Keys: {
 		title:   "Set up the vault for %s?",
 		purpose: "Creates %s's age key, registers it in .sops.yaml, and seeds its secrets file.",

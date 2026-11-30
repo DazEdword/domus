@@ -1,12 +1,11 @@
 FROM mcr.microsoft.com/devcontainers/go:1.27
 
-# Pin all versions for reproducibility
 ARG MAGE_VERSION=1.17.2
 ARG SVU_VERSION=3.4.1
-ARG AGE_VERSION=1.2.0
-ARG SOPS_VERSION=3.9.1
+ARG AGE_VERSION=1.3.2
+ARG SOPS_VERSION=3.13.3
 ARG GORELEASER_VERSION=2.4.8
-ARG GOLANGCI_LINT_VERSION=1.64.5
+ARG GOLANGCI_LINT_VERSION=2.15.0
 ARG PRETTIER_VERSION=3.4.2
 ARG YAMLLINT_VERSION=1.35.1
 ARG ANSIBLE_CORE_VERSION=2.19.3
@@ -64,7 +63,7 @@ RUN wget -qO- "https://github.com/goreleaser/goreleaser/releases/download/v${GOR
 # Install Go tools
 RUN go install github.com/magefile/mage@v${MAGE_VERSION} \
     && go install github.com/caarlos0/svu/v3@v${SVU_VERSION} \
-    && go install github.com/golangci/golangci-lint/cmd/golangci-lint@v${GOLANGCI_LINT_VERSION}
+    && go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_LINT_VERSION}
 
 # Fix Go module cache permissions for vscode user
 RUN chown -R vscode:golang /go \

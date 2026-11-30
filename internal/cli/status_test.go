@@ -9,12 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// statusFixture pins the user config to an empty XDG home so the
-// informational config row is deterministic regardless of the machine
-// running the tests.
+// statusFixture pins the user config to an empty XDG home and scripts the
+// control-node toolchain, so the checklist is the fixture's truth — never
+// the machine's — regardless of what runs the tests.
 func statusFixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fakeToolchain(t)
 	return fakeProject(t) // dev + prod, loads, nothing generated or scaffolded
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/dazedword/domus/internal/backup"
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/control"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/forms"
@@ -51,6 +52,8 @@ func (u terminalUI) PromptSecret(title string) (string, error) {
 }
 
 func (u terminalUI) ShowChecklist(rep onboard.Report) { views.RenderChecklist(u.render, rep) }
+
+func (u terminalUI) ShowControlReport(rep control.Report) { views.RenderControlReport(u.render, rep) }
 
 func (u terminalUI) ShowStatusHeader(proj *config.Project, active string) {
 	if line := views.StatusHeader(proj, active); line != "" {

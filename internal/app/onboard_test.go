@@ -47,6 +47,9 @@ func TestNewResolverCarriesSessionPrefs(t *testing.T) {
 
 	res := NewResolver(sess, true)
 	require.NotNil(t, res)
+	// Scripted control verdict: this test pins probe-skip wiring, not
+	// whatever mise this machine happens to have.
+	res.Control = scriptedControl{rep: readyControl}
 
 	// PreferLocal makes every environment local, so a fast resolver
 	// probes all of them: nothing "fails" with the skip message.

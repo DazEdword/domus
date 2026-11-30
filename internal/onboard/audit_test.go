@@ -95,6 +95,8 @@ func newAuditResolver(t *testing.T, loader *fakeLoader, lookPath func(string) (s
 	r := NewResolver(project.At(auditFixture(t)), "")
 	r.Loader = loader
 	r.LookPath = lookPath
+	// Scripted control verdict: audit tests audit audits, never this host.
+	r.Control = fakeControl{rep: controlAllReady()}
 	return r
 }
 

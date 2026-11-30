@@ -43,8 +43,11 @@ Please be respectful and constructive in all interactions. We're building softwa
 - Go 1.27+
 - Docker and Docker Compose
 - Mage (`go install github.com/magefile/mage@v1.17.2`)
-- age and SOPS (domus shells out to `age-keygen` and `sops` for keypairs and secret sealing)
-- shellcheck, yamllint, golangci-lint
+- Dev toolchain (choose the options that suits you):
+  - **[Mise](https://mise.jdx.dev)**: `mise.dev.toml` with dev tools, and `internal/assets/static/mise.toml` for
+  the control-node tools.
+  - **DevContainer**: open the repo in VS Code / Codespaces and all tools will be preinstalled.
+  - Native installation: use your preferred installation method to get any deps above (check the source files for the list of deps).
 
 ### Quick Start
 

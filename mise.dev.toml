@@ -1,0 +1,21 @@
+# Domus DEVELOPMENT toolchain — opt-in via MISE_ENV=dev (mage applies it
+# itself for its targets). NOT a project mise.toml; the shipped
+# control-node manifest lives in internal/assets/static/mise.toml.
+# Setup + rationale: CONTRIBUTING.md and the "The three mise files" docs page.
+
+[tools]
+# must equal internal/assets/static/mise.toml (CI-enforced)
+"github:getsops/sops" = { version = "3.13.3", bin = "sops" }
+"github:FiloSottile/age" = "1.3.2"
+"pipx:ansible-core" = "2.19.3"
+
+# contributor tooling, mirrored by the devcontainer (CI-enforced)
+mage = "1.17.2"
+svu = "3.4.1"
+golangci-lint = "2.15.0"
+shellcheck = "0.10.0"
+restic = "0.17.3"
+goreleaser = "2.4.8"
+"pipx:yamllint" = "1.35.1"
+"pipx:ansible-lint" = "24.10.0"
+python = "3.13"

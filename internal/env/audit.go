@@ -144,7 +144,7 @@ func (a *Auditor) Preflight(envName string) error {
 // error.
 func (a *Auditor) LoadVault(ctx context.Context, envName string) (*EnvConfig, error) {
 	if _, err := a.LookPath("sops"); err != nil {
-		return nil, fmt.Errorf("%w — install it to verify this environment's secrets", &ToolingError{Tool: "sops"})
+		return nil, fmt.Errorf("%w — run 'domus control install' to provide it", &ToolingError{Tool: "sops"})
 	}
 	ecfg, err := a.Loader.Load(ctx, EnvName(envName))
 	if err != nil {
