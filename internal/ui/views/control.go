@@ -58,8 +58,6 @@ func controlStatus(s control.Status) ui.CheckStatus {
 	return ui.CheckBlocked
 }
 
-// rowDetail reads "3.13.3 via mise · pinned 3.13.3 — note": versions
-// first, then whatever the verdict needs said.
 func rowDetail(row control.Row) string {
 	state := ""
 	switch {
@@ -74,7 +72,7 @@ func rowDetail(row control.Row) string {
 		if state == "" {
 			state = "pinned " + row.Requested
 		} else {
-			state += " · pinned " + row.Requested
+			state += " - pinned " + row.Requested
 		}
 	}
 	if row.Detail != "" {

@@ -8,11 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// The control report view assembles display strings from Row fields the
-// service guarantees: "found via source · pinned X — detail". Blocked and
-// missing rows must keep their request and detail strings intact — this is
-// the pairing operators read the hint against.
-
 func TestRowDetail(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -22,10 +17,10 @@ func TestRowDetail(t *testing.T) {
 		{
 			"found via source with pin and note",
 			control.Row{Found: "3.11.0", Source: "mise", Requested: "3.13.3", Detail: "installed version differs from the project pin"},
-			"3.11.0 via mise · pinned 3.13.3 — installed version differs from the project pin",
+			"3.11.0 via mise - pinned 3.13.3 — installed version differs from the project pin",
 		},
 		{"found only", control.Row{Found: "1.3.2"}, "1.3.2"},
-		{"source with floor", control.Row{Source: "system", Requested: "≥2.30"}, "system · pinned ≥2.30"},
+		{"source with floor", control.Row{Source: "system", Requested: "≥2.30"}, "system - pinned ≥2.30"},
 		{"pin only", control.Row{Requested: "3.13.3"}, "pinned 3.13.3"},
 		{
 			"blocked keeps request and detail",
