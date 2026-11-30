@@ -17,7 +17,7 @@ this guide covers the hosting environments. Throughout, commands use `-e <env>` 
 ### Common to both environments
 
 - A domain name (ideally on deSEC; any provider works for the VPS model)
-- An ops machine (your laptop / control node / bastion) with the
+- An ops machine (control node) with the
   [`domus` CLI](../README.md#installing-the-cli), [mise](https://mise.jdx.dev),
   `git`, and `rsync`. One `domus control install` per project realizes the
   pinned `sops`, `age`, and `ansible-core` from the generated `mise.toml`

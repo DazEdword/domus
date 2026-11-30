@@ -1,11 +1,5 @@
 FROM mcr.microsoft.com/devcontainers/go:1.27
 
-# Pin all versions for reproducibility.
-# SOPS/AGE/ANSIBLE_CORE mirror the canonical control-node manifest
-# (internal/assets/static/mise.toml); the rest mirror the dev toolchain
-# (mise.dev.toml). internal/control drift guards fail the build on any
-# divergence (TestCanonicalMatchesDevcontainerPins,
-# TestDevMiseMatchesDevcontainerTools).
 ARG MAGE_VERSION=1.17.2
 ARG SVU_VERSION=3.4.1
 ARG AGE_VERSION=1.3.2
@@ -66,8 +60,7 @@ RUN wget -qO /usr/local/bin/sops "https://github.com/getsops/sops/releases/downl
 RUN wget -qO- "https://github.com/goreleaser/goreleaser/releases/download/v${GORELEASER_VERSION}/goreleaser_Linux_x86_64.tar.gz" \
     | tar -xz -C /usr/local/bin goreleaser
 
-# Install Go tools (versions guarded against mise.dev.toml pins by
-# internal/control tests)
+# Install Go tools
 RUN go install github.com/magefile/mage@v${MAGE_VERSION} \
     && go install github.com/caarlos0/svu/v3@v${SVU_VERSION} \
     && go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_LINT_VERSION}

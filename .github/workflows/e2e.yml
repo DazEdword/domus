@@ -47,11 +47,7 @@ jobs:
           curl -sSL https://github.com/magefile/mage/releases/download/v1.17.2/mage_1.17.2_Linux-64bit.tar.gz \
             | sudo tar -xz -C /usr/local/bin
 
-      # sops + age: domus shells out to these. Installed straight from the
-      # canonical control-node manifest the binary embeds (internal/
-      # assets/static/mise.toml) — the exact file `domus env generate`
-      # copies into projects, so CI proves the shipped pins, not a copy.
-      # The action puts the mise shims on PATH for later steps.
+      # dependencies managed via mise
       - uses: jdx/mise-action@v5
         with:
           working_directory: internal/assets/static
