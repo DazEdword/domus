@@ -1,20 +1,13 @@
 # Domus
 
-A complete, self-hosted family cloud: communication, photos, calendar, files,
-finance, and backup. Built on open-source software, deployed as a single Docker
+A complete, self-hosted family cloud: docs, photos, calendar, files,
+finance, and more! Built on open-source software, deployed as a single Docker
 Compose stack on one machine, either a rented VPS or a box you own at home.
-
-> **Documentation split.** _Using_ Domus (setup guides, operations, references,
-> explanations) lives at **[domuscloud.cc/docs](https://domuscloud.cc/docs)**.
-> Everything in this repo, README and `docs/` included, is about **building and
-> changing the code**: the CLI, the templates, and the tooling around them.
 
 ## What This Is
 
-This repository builds the `domus` CLI, which is also the tool you operate a
-deployment with. It renders a per-project deploy tree from `project.yaml`,
-deploys locally or over SSH, and covers day-2 operations (secrets, backups,
-restores, provisioning). The stack it deploys:
+This repository builds the `domus` CLI, which is also the tool you operate your cloud deployment with.
+The stack is comprised of:
 
 - **Caddy**: edge TLS (HTTP-01 on VPS, deSEC DNS-01 on homelab) and per-subdomain routing
 - **Authelia + LLDAP**: SSO portal, TOTP 2FA, OIDC provider; LDAP user directory
@@ -29,12 +22,16 @@ live in their own repositories through the edge, over a shared
 `<project-slug>-edge` Docker network. Those services keep their own auth; Domus
 never puts them behind Authelia.
 
+> **User documentation.** This readme contains valuable information about developing domus.
+> _Using_ it (setup guides, operations, references, explanations)
+> is covered by **[domuscloud.cc/docs](https://domuscloud.cc/docs)**.
+
 ## Architecture
 
 Caddy terminates TLS and routes each subdomain through Authelia (forward auth),
 which authenticates against LLDAP's directory. Apps share a VectorChord-enabled
 Postgres instance and a Valkey cache, with MariaDB dedicated to Seafile. Restic
-snapshots all volumes to Backblaze B2; homelab mirrors them to a local disk too.
+snapshots all volumes to Backblaze B2; homelab can mirror them to a local disk too.
 
 ```mermaid
 flowchart TD
@@ -114,13 +111,10 @@ the request lifecycle, and the observability plumbing
 ### Build and Install the CLI
 
 ```bash
-go build ./cmd/domus           # or install as a tool:
-go install github.com/dazedword/domus/cmd/domus@latest
+go build ./cmd/domus           # build locally
+go install ./cmd/domus         # install from source
+go install github.com/dazedword/domus/cmd/domus@latest # install from remote
 ```
-
-The module path is all lowercase (`dazedword`) even though the repository is
-`DazEdword`. Go module paths are case-sensitive, so copy the command above
-rather than retyping the name from the address bar.
 
 Release binaries embed the **distribution payload** (the templates under
 `internal/assets/templates/` and the static deploy files under
@@ -156,18 +150,15 @@ sha256sum --check --ignore-missing domus_${VER}_checksums.txt
 
 The identity pins the exact tag: the release pipeline tags `main` only after
 the CI gates pass, and that tag push triggers the signing run, so a signature
-is cryptographically tied to one version. A `go install` build needs neither
-step: Go verifies every module against the public checksum database.
+is cryptographically tied to one version.
 
-### Day-to-Day Tasks
+### Common Tasks
 
 ```bash
 mage -l                # list all targets
 mage format:run        # format Go, YAML, Markdown (Prettier)
 mage lint:all          # golangci-lint, shellcheck, yamllint, ansible-lint
 mage test:unit         # unit tests
-mage demo:bootstrap    # seed the ephemeral dev instance (what CI e2e runs)
-mage demo:up           # deploy + first-startup seed + readiness gate
 mage test:e2e          # Playwright suite against the demo stack
 ```
 
