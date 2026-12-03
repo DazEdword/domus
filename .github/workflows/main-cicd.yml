@@ -35,9 +35,9 @@ jobs:
     name: Tag release
     needs: [build-test, verify, release-dry-run]
     runs-on: ubuntu-latest
-    concurrency: tag   # consecutive pushes must not race on one version
+    concurrency: tag # consecutive pushes must not race on one version
     permissions:
-      contents: read   # the tag push itself authenticates with RELEASE_TOKEN, not GITHUB_TOKEN
+      contents: read # the tag push itself authenticates with RELEASE_TOKEN, not GITHUB_TOKEN
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -49,14 +49,14 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: stable
+          go-version: "^1.27.4"
 
       - name: Install svu
         run: go install github.com/caarlos0/svu/v3@v3.4.1
 
       - name: Calculate next version
         id: version
-        run: echo "next=$(svu next)" >> $GITHUB_OUTPUT
+        run: echo "next=$(svu next)" >> "$GITHUB_OUTPUT"
 
       - name: Push tag (triggers release.yml)
         env:

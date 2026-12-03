@@ -344,10 +344,13 @@ checkout is just `project.yaml` plus the `deploy/` tree the CLI renders
 
 Releases sign their checksum file with keyless
 [Sigstore](https://www.sigstore.dev/), so you can prove the archives came from
-this repository's release workflow before installing one. Download both files for any given release, then:
+this repository's release workflow before installing one. For the latest
+release:
 
 ```bash
-VER=0.54.0
+# resolve the newest release tag from its redirect target
+VER=$(curl -fsSI -o /dev/null -w '%{redirect_url}' \
+  https://github.com/DazEdword/domus/releases/latest | sed 's|.*/v||')
 BASE=https://github.com/DazEdword/domus/releases/download/v${VER}
 
 curl -fsSL -o domus_${VER}_checksums.txt ${BASE}/domus_${VER}_checksums.txt
@@ -362,7 +365,9 @@ cosign verify-blob \
 sha256sum --check --ignore-missing domus_${VER}_checksums.txt
 ```
 
-The identity pins the exact tag: the release pipeline tags `main` only after the CI gates pass, and that tag push triggers the signing run, so a signature is cryptographically tied to one version.
+The identity pins the exact tag: the release pipeline tags `main` only after
+the CI gates pass, and that tag push triggers the signing run, so a signature
+is cryptographically tied to one version.
 
 `verify-blob` proves who published the checksum file; `sha256sum --check` then
 proves your downloads match it. On macOS, `shasum -a 256 -c` substitutes for the

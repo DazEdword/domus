@@ -2,22 +2,24 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
-  workflow_dispatch:
+    tags: ["v*"]
 
 permissions:
-  contents: write   # create the release and upload assets
-  id-token: write   # required for keyless cosign
+  contents: write # create the release and upload assets
+  id-token: write # required for keyless cosign
 
 jobs:
   release:
     name: Create Release
     runs-on: ubuntu-latest
+    # a push event also fires when a v* tag is *deleted*; the checkout would
+    # then die on "reference does not exist". Skip those runs instead.
+    if: github.event.created
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0   # goreleaser changelog needs the full history
+          fetch-depth: 0 # goreleaser changelog needs the full history
 
       - name: Verify tag is on main
         run: |
@@ -30,7 +32,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: stable
+          go-version: "^1.27.4" # goreleaser compiles with this toolchain
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v4.1.4

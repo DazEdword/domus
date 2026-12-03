@@ -175,7 +175,7 @@ domus/
 │   │   ├── pr-lint.yml                # PR title/label linting
 │   │   ├── pr-pipeline.yml            # PR CI pipeline
 │   │   ├── main-cicd.yml              # Main branch CI/CD
-│   │   └── release.yml                # Release pipeline (GoReleaser, dispatched per tag)
+│   │   └── release.yml                # Release pipeline (GoReleaser, on release tags)
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml             # Bug report template
 │   │   └── feature_request.yml        # Feature request template
@@ -465,10 +465,16 @@ CI/CD pipelines:
 - **`verify.yml`** — PR verification checks
 - **`pr-lint.yml`** — PR title and label validation
 - **`pr-pipeline.yml`** — Full PR CI pipeline
-- **`main-cicd.yml`** — Main branch continuous integration and deployment
+- **`main-cicd.yml`** — Main branch continuous integration and deployment;
+  its `tag` job computes the next version with svu and pushes the release
+  tag using the `RELEASE_TOKEN` repo secret (a fine-grained PAT with
+  `contents: write` — `GITHUB_TOKEN` can't trigger workflows, which is what
+  the tag push must do)
 - **`release.yml`** — Release pipeline using GoReleaser; triggered by the
-  release tag push from the `tag` job in `main-cicd.yml` (also dispatchable),
-  so each artifact's cosign identity is `release.yml@refs/tags/vX.Y.Z`
+  release tag push from the `tag` job in `main-cicd.yml` (tag deletions are
+  skipped), so each artifact's cosign identity is
+  `release.yml@refs/tags/vX.Y.Z` — from v0.55.0 onward; earlier releases
+  were signed with the `refs/heads/main` identity
 
 ## Usage Patterns
 
