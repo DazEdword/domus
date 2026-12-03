@@ -9,6 +9,7 @@ ARG GOLANGCI_LINT_VERSION=2.15.0
 ARG PRETTIER_VERSION=3.4.2
 ARG YAMLLINT_VERSION=1.35.1
 ARG ANSIBLE_CORE_VERSION=2.19.3
+ARG ANSIBLE_POSIX_VERSION=2.2.2
 ARG ANSIBLE_LINT_VERSION=24.10.0
 ARG RESTIC_VERSION=0.17.3
 ARG SHELLCHECK_VERSION=0.10.0
@@ -80,7 +81,8 @@ ENV PATH="/home/vscode/.local/bin:${PATH}"
 RUN pipx ensurepath \
     && pipx install yamllint==${YAMLLINT_VERSION} \
     && pipx install ansible-core==${ANSIBLE_CORE_VERSION} \
-    && pipx install ansible-lint==${ANSIBLE_LINT_VERSION}
+    && pipx install ansible-lint==${ANSIBLE_LINT_VERSION} \
+    && ansible-galaxy collection install ansible.posix:${ANSIBLE_POSIX_VERSION} -p /usr/share/ansible/collections
 
 # Install Prettier globally
 RUN npm install -g prettier@${PRETTIER_VERSION}
@@ -96,6 +98,7 @@ RUN echo "Verifying installations..." \
     && prettier --version \
     && yamllint --version \
     && ansible --version \
+    && ansible-galaxy collection list ansible.posix > /dev/null \
     && restic version \
     && shellcheck --version \
     && echo "All tools verified successfully"
