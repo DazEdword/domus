@@ -24,13 +24,10 @@ domus/
 │   └── static/                        # tool-owned deploy files copied VERBATIM (manifest `copy:` entries)
 │       └── deploy/                    # mirrors the deploy/ layout: configs/{otel,backup,postgresql,…},
 │                                      # provision/{homelab,vps}/ansible playbooks & roles
-├── docs/                              # Documentation
-│   ├── README.md                      # Documentation index
-│   ├── DEPLOYMENT.md                  # Detailed deployment guide
-│   ├── ENVIRONMENTS.md                # Environment profiles guide
-│   ├── PRODUCTION.md                  # Operations guide (user admin, etc.)
-│   ├── QUICK_REF.md                   # Command reference
-│   └── STRUCTURE.md                   # This file
+├── docs/                              # Developer-facing documentation
+│   ├── README.md                      # Documentation index (+ the user/docs split policy)
+│   ├── STRUCTURE.md                   # This file
+│   └── ONBOARDING.md                  # Onboarding architecture: surfaces, layering laws
 ├── go.mod / go.sum                    # Go module dependencies
 ├── tools.go                           # Go tooling imports (mockgen, etc.)
 ├── .golangci.yml                      # golangci-lint configuration
@@ -182,8 +179,8 @@ domus/
 │   └── PULL_REQUEST_TEMPLATE.md       # PR template
 │
 ├── tests/                             # Test suites
-│   ├── e2e/                           # End-to-end tests (empty)
-│   └── integration/                   # Integration tests (empty)
+│   ├── e2e/                           # Playwright integration suite (README inside)
+│   └── integration/                   # Reserved
 │
 ├── dist/                              # Build artifacts (GoReleaser output)
 │
@@ -308,7 +305,8 @@ my-cloud/
 
 Environments are **fixed by the engine** — `dev`, `prod`, `homelab`. A project hosts
 in exactly one place: `domus init` generates `dev` plus one hosting model (`homelab`
-or `prod`); there is no third, custom, or renamed environment.
+or `prod`); there is no third, custom, or renamed environment (`internal/env/types.go`,
+`internal/project/presets.go`).
 
 | Environment | Purpose                             | Protected |
 | ----------- | ----------------------------------- | --------- |
@@ -316,26 +314,40 @@ or `prod`); there is no third, custom, or renamed environment.
 | `prod`      | VPS hosting (public ingress)        | Yes       |
 | `homelab`   | Family cloud on a box you own (LAN) | Yes       |
 
-Restore is restricted to each environment: `restore -e <env>` (like every other command, it resolves the global `--env/-e`, default `dev`) restores that env's own backup into its primary volumes — the engine refuses cross-env primary restores outright. The only cross-environment path is `restore verify --from <env>`, which pours any env's backup into dev's disposable `_restored` volumes; `restore verify` and its `destroy` disable the global `--env/-e` flag in favor of `--from`.
+Two engine invariants contributors must not break:
 
-To move hosting models, re-run `domus init` and pick the other profile — see
-ENVIRONMENTS.md "Move between Homelab and VPS".
+- **Restore is env-confined**: `restore -e <env>` restores that env's own backup
+  into its primary volumes; cross-env primary restores are refused at the service
+  layer. The only cross-env path is `restore verify --from <env>`, which pours any
+  env's backup into dev's disposable `_restored` volumes (that verb pair disables
+  the global `--env/-e` in favor of `--from`).
+- **A `-e <env>` not defined in `project.yaml` fails at config load** — profiles
+  are not mintable at runtime.
 
-## Secret Management
+Hosting-model semantics and the user flow for switching models are operator
+documentation: [domuscloud.cc/docs/reference/environments](https://domuscloud.cc/docs/reference/environments/).
 
-This project uses **[SOPS](https://github.com/getsops/sops) + [age](https://age-encryption.org/)** for secret management. Secrets are encrypted at rest in Git and decrypted at deploy time.
+## Secrets Plumbing
 
-### How It Works
+The tooling uses **[SOPS](https://github.com/getsops/sops) + [age](https://age-encryption.org/)**:
+secrets are encrypted at rest in Git and decrypted at deploy time. The design facts
+a contributor needs:
 
-1. **Encrypted secrets** live in `deploy/env/secrets.<env>.enc.yaml` — committed to Git and read/written **directly** by the CLI. This is the only secrets file the tooling touches.
-2. **Age keys** live in `.sops/<env>/keys.txt` — gitignored, one per environment, used to decrypt.
-3. **`.env.<env>` files** contain only non-secret configuration (domains, ports, feature flags) — safe to commit.
-4. `secrets/<env>/secrets.yaml` is **legacy** — the CLI no longer writes plaintext working copies, but the folder stays gitignored for backwards compatibility.
-
-> ⚠️ **Back up every `.sops/<env>/keys.txt` out-of-band.** Losing an age key
-> makes its environment's encrypted secrets permanently unrecoverable. Also keep
-> your Backblaze B2 account key and restic repository password safe — see the
-> [Secrets Management](../README.md#secrets-management) section in the README.
+1. **Encrypted secrets** live in `deploy/env/secrets.<env>.enc.yaml` — committed,
+   read/written **directly** by the CLI (`internal/secrets`, `internal/env/secrets.go`).
+   This is the only secrets file the tooling touches.
+2. **Age keys** live in `.sops/<env>/keys.txt` — gitignored, one per environment;
+   `.sops.yaml` holds the recipient rules (`internal/env/secrets.go`). The vault
+   schema — requiredness, purpose, and seed function per key — is
+   `internal/env/requirements.go`; `domus secrets check` audits through
+   `internal/env/audit.go`.
+3. **`.env.<env>` files** carry only non-secret configuration and never a credential.
+4. `secrets/<env>/secrets.yaml` is **legacy** — the CLI no longer writes plaintext
+   working copies; the folder stays gitignored for backwards compatibility.
+5. `deploy setup -e <env>` **activates** an env already in `project.yaml` (it cannot
+   mint names): generates the age key, registers the recipient, bootstraps the
+   encrypted file with fresh random values (e.g. `AUTHELIA_OIDC_KEY` is generated
+   as an RSA key, not left blank).
 
 ### Deploy Flow
 
@@ -347,35 +359,8 @@ domus deploy up -e dev
   4. Plaintext secrets exist only in memory during deploy
 ```
 
-### Editing Secrets
-
-Edit the encrypted file in place — SOPS decrypts to a temp buffer, opens your
-`$EDITOR`, and re-encrypts on save. No plaintext is ever persisted:
-
-```bash
-domus secrets edit -e dev        # decrypt -> $EDITOR -> re-encrypt (recommended)
-sops edit deploy/env/secrets.dev.enc.yaml   # equivalent, raw SOPS
-domus secrets decrypt -e dev     # print decrypted secrets to stdout
-```
-
-### Setting Up an Environment
-
-You cannot mint new environment names — `dev`, `prod`, and `homelab` are the closed
-set. What `domus deploy setup -e <env>` does is **activate** an environment that
-exists in `project.yaml` (created there by `domus init`): it generates the age key,
-registers the recipient in `.sops.yaml`, and bootstraps the encrypted secrets file
-with fresh random values:
-
-```bash
-domus deploy setup -e homelab      # .sops/homelab/keys.txt + secrets.homelab.enc.yaml
-domus secrets edit -e homelab      # fill the empty fields: SMTP_PASSWORD,
-                                   # DESEC_TOKEN, B2_ACCOUNT_ID/KEY (AUTHELIA_OIDC_KEY
-                                   # is generated as an RSA key, not left blank)
-```
-
-Everything else (the `deploy/` tree per environment) comes from `project.yaml` via
-`domus env generate` — there are no per-environment files to copy by hand, and a
-`-e <env>` that is not defined in `project.yaml` fails at config load.
+The operator-facing flows (editing, key backups, lost-key recovery) are at
+[domuscloud.cc/docs/how-to/manage-secrets](https://domuscloud.cc/docs/how-to/manage-secrets/).
 
 ## Directory Purposes
 
@@ -386,22 +371,8 @@ commands run through it, in styled (default) or plain (`--plain`) mode.
 The split inside the binary: `internal/cli` is cobra wiring and the
 terminal front end, `internal/app` holds the workflows (headless), and
 `internal/ui` + `internal/ui/views` hold all terminal presentation — see
-`docs/ONBOARDING.md` for the layering laws:
-
-```bash
-domus deploy setup -e dev       # Setup new environment (creates dirs + age keys)
-domus deploy up -e dev          # Deploy dev environment
-domus deploy down -e dev        # Stop dev environment
-domus deploy health -e dev      # Check service health
-domus deploy logs -e dev        # View logs
-domus backup run -e dev         # Run backup for dev
-domus restore -e dev                             # Restore dev's own backup into its primary volumes (overwrite)
-domus restore verify --from homelab          # Restore into dev's _restored secondary volumes (verify a backup)
-domus secrets edit -e dev       # Edit dev encrypted secrets in place (SOPS)
-domus secrets encrypt -e dev    # Bootstrap dev encrypted secrets (create-only)
-domus provision vps             # Provision VPS via Ansible
-domus provision homelab         # Provision homelab via Ansible
-```
+`docs/ONBOARDING.md` for the layering laws. The verb inventory lives in
+the README's command map and, authoritatively, in `domus --help`.
 
 ### `/magefiles`
 
@@ -476,108 +447,46 @@ CI/CD pipelines:
   `release.yml@refs/tags/vX.Y.Z` — from v0.55.0 onward; earlier releases
   were signed with the `refs/heads/main` identity
 
-## Usage Patterns
+## Deployment Transport Internals
 
-### Quick Setup
+Local operations (the `dev` environment, and anything run with `--local`) go through
+the [Docker Compose SDK](https://docs.docker.com/compose/compose-sdk/)
+(`github.com/docker/compose/v5`) instead of shelling out to the `docker compose` CLI.
+The SDK provides a Go-native API for loading, validating, and managing Compose
+projects, and `internal/compose` wraps it, accepting environment variables as a
+`map[string]string` passed to compose-go during project loading for variable
+interpolation.
 
-```bash
-cd domus
-domus deploy setup -e dev     # Setup dev environment (creates dirs + age keys)
-domus secrets edit -e dev     # Edit dev secrets
-domus deploy up -e dev        # Deploy development
-domus deploy health -e dev    # Check service status
+Remote operations (`prod` and `homelab`, which have a `remote_host`) run the plain
+`docker compose` CLI **over SSH** on the target machine — the CLI decrypts secrets
+locally on the ops machine and injects them into the remote compose invocation as
+environment variables, so the target never holds the age key (the repo sync
+deliberately excludes `.sops/`).
+
+### Environment Variable Resolution
+
+Values are resolved from two sources and merged by `internal/env.Loader` into a
+single `EnvConfig`:
+
+1. **`.env` files** (`deploy/env/.env.<name>`) — generated, plain-text non-secret configuration
+2. **SOPS-encrypted secrets** (`deploy/env/secrets.<name>.enc.yaml`) — sensitive values decrypted at runtime
+
+`cfg.ToEnvVars()` yields the flat map Docker Compose interpolates against:
+
+```go
+loader := env.NewLoader(runner, root)
+cfg, err := loader.Load(ctx, env.EnvDev)
+if err != nil {
+    return err
+}
+
+cm, err := compose.NewManager(root)
+if err != nil {
+    return err
+}
+
+err = cm.Up(ctx, "dev", cfg.ToEnvVars())
 ```
-
-### Development Workflow
-
-```bash
-# Start dev environment
-domus deploy up -e dev
-
-# View logs
-domus deploy logs -e dev
-
-# Make a config change: edit the source of truth, regenerate, redeploy
-nano project.yaml
-domus env generate -e dev    # re-render deploy/configs/authelia/configuration.yml, etc.
-domus deploy restart -e dev  # (deploy up also pulls + recreates changed services)
-
-# Run health check
-domus deploy health -e dev
-```
-
-### Backup and Restore
-
-```bash
-# Run backup
-domus backup run -e dev
-
-# List snapshots
-domus backup list -e dev
-
-# Verify backup integrity (restic check + snapshot listing)
-domus backup verify -e dev
-
-# Restore an environment's own snapshot into its PRIMARY volumes — overwrite.
-# Each env restores only itself: -e names both source and destination.
-# Validated: volume sizes are shown, typed confirmations required. The optional
-# [snapshot] positional pins the snapshot (exact ID or unambiguous prefix from
-# `domus backup list`); omitted, the latest snapshot is restored.
-domus restore -e homelab
-domus restore -e homelab 4f3a2b91
-
-# Verify a backup functionally: restore it into dev's disposable _restored
-# volumes (dev's primary volumes stay untouched), then tear the sandbox down.
-domus restore verify --from homelab
-domus restore verify --from homelab 4f3a2b91
-domus restore verify destroy
-```
-
-### Production / Homelab Deployment
-
-```bash
-# Initial provisioning (root SSH on port 22 the first time)
-domus provision vps --bootstrap      # or: domus provision homelab --bootstrap
-
-# Deploy
-domus deploy up -e prod              # or: domus deploy up -e homelab
-
-# Monitor
-domus deploy health -e prod
-```
-
-## Environment-Specific Behavior
-
-### Development
-
-- Services do **not** auto-restart (`restart: no` override — crashes stay visible)
-- Debug logging enabled
-- No backups (restic-scheduler sleeps; manual triggers only)
-- Direct ports exposed (5232, 2283, 8000)
-- Self-signed TLS via Caddy `tls internal`; mailpit catches mail
-- Runs entirely on the local machine (no `remote_host`)
-
-### Production (VPS)
-
-- Services auto-restart (`restart: unless-stopped`)
-- Warn-level logging
-- Daily backups to B2 — schedule from `backup.daily_schedule` in `project.yaml`,
-  cron fires in `app_timezone`, data timestamps in UTC; off-site only
-- Strict resource limits (`compose.resources`)
-- Let's Encrypt via HTTP-01 — ports 80/443 must be reachable
-- Two-factor enforced; deploys run over SSH to `remote_host`
-
-### Homelab
-
-- Services auto-restart (`restart: unless-stopped`)
-- Info-level logging
-- Daily backups to B2 **plus a local copy** on a mounted disk (`backup.local_copy`
-  → `compose.local_backup_mount`, NFS-mounted by the homelab playbook); same
-  schedule/timezone semantics as prod, own repository
-- deSEC **DNS-01** via `caddy-desec` (wildcard cert, no open ports); LAN DNS /
-  WireGuard resolve the real hostnames to the private IP
-- One-factor auth (the network is the second factor); deploys run over SSH to
-  `remote_host` like prod
 
 ## Services
 
@@ -599,21 +508,15 @@ domus deploy health -e prod
 
 ## Adding New Services
 
-The bundled apps are fixed by the embedded compose template — to run **your own** app,
-use an external stack, not a hand-edit of the generated `docker-compose.yml`
-(that file is regenerated from `project.yaml` and drift fails CI):
+There are two distinct answers, and contributors need the first one:
 
-1. Deploy the app from its **own repository**, attached to the shared
-   `<project-slug>-edge` network (create once per host), publishing no host ports.
-2. Declare the route in `project.yaml` under `external_services`:
-   ```yaml
-   external_services:
-     my-app:
-       subdomain: app # becomes app.<domain>
-       upstream: my-app-nginx:8080 # container/port on the edge network
-       description: My self-managed app
-   ```
-3. `domus env generate -e <env>` renders the Caddy site block; `domus deploy up`
-   exposes it. The app owns its own auth, DB, secrets, and backups — Domus only routes
-   the edge. See README "External services (edge-hosted, out-of-stack)".
-4. Test in dev first, then the hosting environment.
+- **A new bundled service** is a change to this repo: the embedded compose
+  templates (`internal/assets/templates/docker/`), its config templates, the
+  `manifest.yaml` mapping, presets in `internal/project`, and a `project.sample.yaml`
+  addition — plus `domus env generate --check --all` staying green in CI.
+- **A user's own app** needs no code here at all: it is routed via
+  `external_services` in `project.yaml` onto the shared `<project-slug>-edge`
+  network, owning its auth, DB, secrets, and backups. The semantics (presence =
+  exposed, never behind Authelia, `502` until the stack is up) are tested against
+  `internal/config` validation; operator steps live at
+  [domuscloud.cc/docs/how-to/deploy-an-environment](https://domuscloud.cc/docs/how-to/deploy-an-environment/).
