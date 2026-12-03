@@ -29,3 +29,4 @@
 
     - name: NFS backup mount setup
       ansible.builtin.import_tasks: ./tasks/nfs-backup-mount.yml
+      when: nfs_backup_enabled | default(true) | bool

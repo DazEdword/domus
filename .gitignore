@@ -37,6 +37,9 @@ tmp/
 temp/
 *.tmp
 
+# Ansible
+/.ansible/
+
 # Ephemeral dev instance seeded by `mage demo:bootstrap` (CI e2e boots
 # the same shape via the same command). Generated artifacts + throwaway
 # age keys only — never commit what lives here.

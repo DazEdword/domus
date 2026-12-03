@@ -4,11 +4,20 @@
     state: present
     update_cache: true
 
+- name: Resolve NFS backup target
+  # This file runs only when nfs_backup_enabled (host_vars, from
+  # backup.local_copy). Override in host_vars for your own NAS:
+  #   nfs_backup_source: "<nas-host>:<export-path>"
+  #   nfs_backup_mount_point: <path matching compose.local_backup_mount>
+  ansible.builtin.set_fact:
+    nfs_backup_source: "{{ nfs_backup_source | default('192.168.1.100:/volume1/backups/domus') }}"
+    nfs_backup_mount_point: "{{ nfs_backup_mount_point | default('/srv/backups') }}"
+
 - name: Add NFS mount to fstab
   ansible.builtin.lineinfile:
     path: /etc/fstab
-    regexp: '^192\.168\.1\.100:/volume1/Backups/Homelab/family-cloud'
-    line: "192.168.1.100:/volume1/Backups/Homelab/family-cloud /media/backups/cloud nfs4 rw,user,noauto 0 0"
+    regexp: "^{{ nfs_backup_source | regex_escape }}"
+    line: "{{ nfs_backup_source }} {{ nfs_backup_mount_point }} nfs4 rw,user,noauto 0 0"
     state: present
     create: true
     owner: root
@@ -22,14 +31,14 @@
   when: fstab_updated.changed and not ansible_local.is_docker
 
 - name: Check if NFS share is mounted
-  ansible.builtin.command: mountpoint -q /media/backups/cloud
+  ansible.builtin.command: mountpoint -q {{ nfs_backup_mount_point }}
   register: mount_check
   failed_when: false
   changed_when: false
 
 - name: Ensure backup mount point exists (only when not mounted)
   ansible.builtin.file:
-    path: /media/backups/cloud
+    path: "{{ nfs_backup_mount_point }}"
     state: directory
     mode: "0755"
   when: mount_check.rc != 0

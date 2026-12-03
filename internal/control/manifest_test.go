@@ -2,9 +2,11 @@ package control
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,21 +78,42 @@ func TestCanonicalManifest(t *testing.T) {
 
 // TestDevMiseCoversCanonicalPins guards the one duplication the design
 // allows: mise.dev.toml (contributor toolchain) must carry the
-// control-node trio EXACTLY as the shipped canonical manifest pins it —
-// same versions, same exec forms (sops' `bin` option included). Dev mode
-// and `domus control install` then realize identical vault tooling.
+// control-node trio EXACTLY as the shipped canonical manifest writes it —
+// same versions, same exec forms (sops' `bin` option included), and the
+// same full entry: every backend option (`postinstall` and whatever mise
+// gains later) is part of the contract, because a match on the parsed
+// projection alone still realizes different environments. Dev mode and
+// `domus control install` then realize identical vault tooling.
 func TestDevMiseCoversCanonicalPins(t *testing.T) {
 	data, err := loadFile("../../mise.dev.toml")
 	require.NoError(t, err, "the repository must carry mise.dev.toml (opt-in dev toolchain)")
 	dev, err := parseMiseTools(data)
 	require.NoError(t, err)
 
+	canonData, err := CanonicalTOML()
+	require.NoError(t, err)
+	canonRaw, devRaw := rawTools(t, canonData), rawTools(t, data)
+
 	for _, want := range MustCanonical().Tools {
 		got, ok := dev.Tool(want.Key)
 		require.True(t, ok, "mise.dev.toml is missing the canonical tool %s", want.Key)
 		assert.Equal(t, want.Pin, got.Pin, "mise.dev.toml drifts from canonical for %s", want.Key)
 		assert.Equal(t, want.Exec, got.Exec, "mise.dev.toml exec form drifts for %s", want.Key)
+		assert.Equal(t, canonRaw[want.Key], devRaw[want.Key],
+			"mise.dev.toml drifts from the canonical entry for %s (full option set)", want.Key)
 	}
+}
+
+// rawTools returns the [tools] table with every entry kept in the form
+// exactly as written (string pin or options table), so parity can be
+// compared beyond the parsed ToolRequest projection.
+func rawTools(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+	var doc struct {
+		Tools map[string]any `toml:"tools"`
+	}
+	require.NoError(t, toml.Unmarshal(data, &doc))
+	return doc.Tools
 }
 
 // TestDevMiseMatchesDevcontainerTools: the two supported contributor paths
@@ -118,6 +141,14 @@ func TestDevMiseMatchesDevcontainerTools(t *testing.T) {
 		assert.Equal(t, tool.Pin, args[arg],
 			".devcontainer ARG %s must match mise.dev.toml's %s pin", arg, key)
 	}
+
+	// The collection the ansible-core postinstall installs (canonical and
+	// dev files are guarded equal above) must carry the same pin as the
+	// devcontainer's galaxy step — one version across contributor paths.
+	pin := regexp.MustCompile(`ansible\.posix:([0-9.]+)`).FindStringSubmatch(string(data))
+	require.NotNil(t, pin, "mise.dev.toml must pin ansible.posix in the ansible-core postinstall")
+	assert.Equal(t, pin[1], args["ANSIBLE_POSIX_VERSION"],
+		"devcontainer ANSIBLE_POSIX_VERSION must match mise.dev.toml's ansible.posix pin")
 }
 
 // devcontainerArgs parses the Dockerfile's pinned ARGs.

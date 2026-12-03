@@ -61,9 +61,9 @@ if _redis_password:
     }
 
 # --- Email ---
-_smtp_host = os.environ.get("SMTP_HOST", "smtp.zoho.com")
+_smtp_host = os.environ.get("SMTP_HOST", "")
 _smtp_port = int(os.environ.get("SMTP_PORT", "587"))
-_smtp_user = os.environ.get("SMTP_USER", "hello@gottabegarabi.com")
+_smtp_user = os.environ.get("SMTP_USER", "")
 _smtp_insecure = os.environ.get("SMTP_INSECURE", "false").lower() == "true"
 _smtp_password = os.environ.get("SMTP_PASSWORD", "")
 _smtp_password_file = os.environ.get("SMTP_PASSWORD_FILE", "")

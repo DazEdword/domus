@@ -20,5 +20,9 @@
 "github:getsops/sops" = { version = "3.13.3", bin = "sops" }
 "github:FiloSottile/age" = "1.3.2"
 # ansible-core via mise's pipx backend: an isolated Python venv that never
-# touches the system interpreter.
-"pipx:ansible-core" = "2.19.3"
+# touches the system interpreter. mise ships no collections and the
+# provision playbooks need ansible.posix (authorized_key) on the control
+# node, so the tool installs it on install — mise.dev.toml must carry this
+# entry identically, options and all (CI-enforced), and the devcontainer
+# mirrors the same pins.
+"pipx:ansible-core" = { version = "2.19.3", postinstall = "ansible-galaxy collection install ansible.posix:2.2.2" }

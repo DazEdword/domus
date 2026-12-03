@@ -7,7 +7,9 @@
 # must equal internal/assets/static/mise.toml (CI-enforced)
 "github:getsops/sops" = { version = "3.13.3", bin = "sops" }
 "github:FiloSottile/age" = "1.3.2"
-"pipx:ansible-core" = "2.19.3"
+# ansible-core ships no collections; the provision playbooks need
+# ansible.posix (authorized_key), so mise installs it with the tool.
+"pipx:ansible-core" = { version = "2.19.3", postinstall = "ansible-galaxy collection install ansible.posix:2.2.2" }
 
 # contributor tooling, mirrored by the devcontainer (CI-enforced)
 mage = "1.17.2"
