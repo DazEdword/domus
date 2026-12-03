@@ -24,7 +24,9 @@ release:
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
 
-# keyless Sigstore signing, verifing provenance from the workflow's OIDC token
+# keyless Sigstore signing, verifying provenance from the workflow's OIDC token
+# (identity is release.yml@refs/tags/vX.Y.Z: the tag job cuts the release tag
+# from main, and the tag push triggers the signing run)
 signs:
   - cmd: cosign
     signature: "${artifact}.sigstore.json"

@@ -31,10 +31,43 @@ jobs:
           version: v2.15.4
           args: check
 
-  release:
+  tag:
+    name: Tag release
     needs: [build-test, verify, release-dry-run]
-    uses: ./.github/workflows/release.yml
+    runs-on: ubuntu-latest
+    concurrency: tag   # consecutive pushes must not race on one version
     permissions:
-      contents: write
-      id-token: write
-    secrets: inherit
+      contents: read   # the tag push itself authenticates with RELEASE_TOKEN, not GITHUB_TOKEN
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          # checkout with the PAT so the remote is credentialed for the push
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      - name: Install svu
+        run: go install github.com/caarlos0/svu/v3@v3.4.1
+
+      - name: Calculate next version
+        id: version
+        run: echo "next=$(svu next)" >> $GITHUB_OUTPUT
+
+      - name: Push tag (triggers release.yml)
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          if git tag -l "${NEXT}" | grep -q .; then
+            echo "No release needed: \`${NEXT}\` already exists (no feat/fix/breaking commits since last tag)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git tag "${NEXT}"
+          # Must be pushed with a real user token (fine-grained PAT, contents:
+          # write): events created with GITHUB_TOKEN never trigger workflows,
+          # so release.yml's `on: push: tags` would stay silent.
+          git push origin "refs/tags/${NEXT}"

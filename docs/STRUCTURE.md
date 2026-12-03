@@ -175,7 +175,7 @@ domus/
 │   │   ├── pr-lint.yml                # PR title/label linting
 │   │   ├── pr-pipeline.yml            # PR CI pipeline
 │   │   ├── main-cicd.yml              # Main branch CI/CD
-│   │   └── release.yml                # Release pipeline (GoReleaser)
+│   │   └── release.yml                # Release pipeline (GoReleaser, dispatched per tag)
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml             # Bug report template
 │   │   └── feature_request.yml        # Feature request template
@@ -466,7 +466,9 @@ CI/CD pipelines:
 - **`pr-lint.yml`** — PR title and label validation
 - **`pr-pipeline.yml`** — Full PR CI pipeline
 - **`main-cicd.yml`** — Main branch continuous integration and deployment
-- **`release.yml`** — Release pipeline using GoReleaser
+- **`release.yml`** — Release pipeline using GoReleaser; triggered by the
+  release tag push from the `tag` job in `main-cicd.yml` (also dispatchable),
+  so each artifact's cosign identity is `release.yml@refs/tags/vX.Y.Z`
 
 ## Usage Patterns
 
