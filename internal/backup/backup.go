@@ -96,7 +96,7 @@ func (s *BackupService) Run(ctx context.Context, envName env.EnvName) (string, e
 	output, err := s.Compose.Exec(ctx, string(envName), "restic-scheduler", []string{"/usr/local/bin/run-backup.sh"}, cfg.ToEnvVars())
 	if err != nil {
 		if env.ResticUninitialized(err.Error()) {
-			return "", fmt.Errorf("backup failed: the restic repository has never been initialized — run 'domus deploy bootstrap -e %s' and confirm the backup-init step (docs/DEPLOYMENT.md: Backups): %w", envName, err)
+			return "", fmt.Errorf("backup failed: the restic repository has never been initialized — run 'domus deploy bootstrap -e %s' and confirm the backup-init step: %w", envName, err)
 		}
 		return "", fmt.Errorf("backup failed: %w", err)
 	}

@@ -49,7 +49,7 @@ shared:
     restic: restic/restic:0.18.1
     alpine: alpine:3.23.4
     mailpit: axllent/mailpit:v1.30
-  # Timezones (see README "Timezone policy"):
+  # Timezones (see https://domuscloud.cc/docs/reference/project-yaml/):
   #   timezone      TZ= on infrastructure containers (logs only) and the
   #                 fallback below; databases take no TZ at all. Keep UTC.
   #   app_timezone  TZ= on user-facing apps + their schedulers, and

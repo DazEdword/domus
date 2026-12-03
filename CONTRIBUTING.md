@@ -45,7 +45,7 @@ Please be respectful and constructive in all interactions. We're building softwa
 - Mage (`go install github.com/magefile/mage@v1.17.2`)
 - Dev toolchain (choose the options that suits you):
   - **[Mise](https://mise.jdx.dev)**: `mise.dev.toml` with dev tools, and `internal/assets/static/mise.toml` for
-  the control-node tools.
+    the control-node tools.
   - **DevContainer**: open the repo in VS Code / Codespaces and all tools will be preinstalled.
   - Native installation: use your preferred installation method to get any deps above (check the source files for the list of deps).
 
@@ -147,10 +147,10 @@ mage test:generate
 func TestFunctionName_scenario(t *testing.T) {
     // Arrange
     mock := &mockDependency{}
-    
+
     // Act
     result, err := FunctionUnderTest(mock)
-    
+
     // Assert
     require.NoError(t, err)
     assert.Equal(t, expected, result)
@@ -159,10 +159,22 @@ func TestFunctionName_scenario(t *testing.T) {
 
 ## Documentation
 
-- Update README.md for user-facing changes
-- Update docs/ for detailed guides
-- Add comments for exported functions/types
-- Keep code comments focused on "why", not "what"
+Domus docs follow a strict split:
+
+- **User-facing documentation** (setup, deployment, operations, recovery,
+  troubleshooting — anything answering "how do I run this?") lives in the
+  [domus-website](https://github.com/DazEdword/domus-website) repo
+  (published at [domuscloud.cc/docs](https://domuscloud.cc/docs), Diátaxis-organized).
+  A PR here that changes user-visible behavior should be paired with a website PR;
+  do **not** add or grow operator guides in this repo.
+- **This repo documents the code only**: [README.md](README.md) is the contributor
+  index (build, test, release, CLI shape), [docs/](docs/README.md) holds internal
+  architecture (layout, layering laws), and tool-adjacent notes like
+  [tests/e2e/README.md](tests/e2e/README.md). Command behavior is documented by
+  the CLI itself (`domus --help`) — keep help text as the source of truth instead
+  of duplicating it in markdown.
+- Add comments for exported functions/types; keep code comments focused on "why",
+  not "what".
 
 ## Pull Request Process
 
@@ -181,9 +193,10 @@ See [docs/STRUCTURE.md](docs/STRUCTURE.md) for detailed project structure.
 Key components:
 
 - `magefiles/` - Task runner commands (Mage)
-- `internal/` - Go application code
-- `deploy/` - Docker Compose and configuration files
-- `docs/` - Documentation
+- `internal/` - Go application code (CLI, workflows, domain packages)
+- `internal/assets/` - the distribution payload embedded into release binaries
+  (templates + static deploy files; instances' `deploy/` trees are generated from here)
+- `docs/` - Developer-facing documentation
 
 ## Getting Help
 

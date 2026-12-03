@@ -81,7 +81,7 @@ func (Demo) Bootstrap() error {
 // Up brings the demo stack to the state the CI e2e job assumes: deployed,
 // first-startup steps run (LLDAP seed, Seafile restart, Immich admin),
 // services ready. The edge network
-// and /etc/hosts are deliberate once-per-host steps (docs/DEPLOYMENT.md);
+// and /etc/hosts are deliberate once-per-host steps (tests/e2e/README.md);
 // `domus deploy up` already complains loudly if the network is missing.
 // Usage: mage demo:up
 func (Demo) Up() error {
