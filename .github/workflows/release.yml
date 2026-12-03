@@ -1,53 +1,38 @@
 name: Release
 
 on:
-  workflow_call:
+  push:
+    tags: ["v*"]
 
 permissions:
-  contents: write
-  id-token: write   # required for keyless cosign
+  contents: write # create the release and upload assets
+  id-token: write # required for keyless cosign
 
 jobs:
   release:
     name: Create Release
     runs-on: ubuntu-latest
+    # a push event also fires when a v* tag is *deleted*; the checkout would
+    # then die on "reference does not exist". Skip those runs instead.
+    if: github.event.created
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0 # goreleaser changelog needs the full history
+
+      - name: Verify tag is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::tag ${GITHUB_REF_NAME} does not point to a commit on main; refusing to release"
+            exit 1
+          }
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: stable
-
-      - name: Install svu
-        run: go install github.com/caarlos0/svu/v3@v3.4.1
-
-      - name: Calculate next version
-        id: version
-        run: |
-          echo "next=$(svu next)" >> $GITHUB_OUTPUT
-
-      - name: Check if tag exists
-        id: check
-        run: |
-          if git tag -l "${{ steps.version.outputs.next }}" | grep -q .; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-          else
-            echo "exists=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Create tag
-        if: steps.check.outputs.exists == 'false'
-        run: |
-          git tag ${{ steps.version.outputs.next }}
-          git push origin ${{ steps.version.outputs.next }}
-
-      - name: Fetch tag for goreleaser
-        run: git fetch --tags --force
+          go-version: "^1.27.4" # goreleaser compiles with this toolchain
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v4.1.4
@@ -55,7 +40,6 @@ jobs:
           cosign-release: v3.1.6
 
       - name: Run GoReleaser
-        if: steps.check.outputs.exists == 'false'
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
@@ -63,8 +47,3 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Skip release
-        if: steps.check.outputs.exists == 'true'
-        run: |
-          echo "No release needed: \`${{ steps.version.outputs.next }}\` already exists (no feat/fix/breaking commits since last tag)." >> "$GITHUB_STEP_SUMMARY"

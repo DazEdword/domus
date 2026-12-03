@@ -342,23 +342,32 @@ checkout is just `project.yaml` plus the `deploy/` tree the CLI renders
 
 ### Verifying a release
 
-Each release signs its checksum file with keyless
+Releases sign their checksum file with keyless
 [Sigstore](https://www.sigstore.dev/), so you can prove the archives came from
-this repository's release workflow before installing one. Download both files for
-the tag you want, then:
+this repository's release workflow before installing one. For the latest
+release:
 
 ```bash
-curl -sLO https://github.com/DazEdword/domus/releases/download/v0.52.0/domus_0.52.0_checksums.txt
-curl -sLO https://github.com/DazEdword/domus/releases/download/v0.52.0/domus_0.52.0_checksums.txt.sigstore.json
+# resolve the newest release tag from its redirect target
+VER=$(curl -fsSI -o /dev/null -w '%{redirect_url}' \
+  https://github.com/DazEdword/domus/releases/latest | sed 's|.*/v||')
+BASE=https://github.com/DazEdword/domus/releases/download/v${VER}
+
+curl -fsSL -o domus_${VER}_checksums.txt ${BASE}/domus_${VER}_checksums.txt
+curl -fsSL -o domus_${VER}_checksums.txt.sigstore.json ${BASE}/domus_${VER}_checksums.txt.sigstore.json
 
 cosign verify-blob \
-  --bundle domus_0.52.0_checksums.txt.sigstore.json \
+  --bundle domus_${VER}_checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/DazEdword/domus/.github/workflows/release.yml@refs/tags/v0.52.0 \
-  domus_0.52.0_checksums.txt
+  --certificate-identity "https://github.com/DazEdword/domus/.github/workflows/release.yml@refs/tags/v${VER}" \
+  domus_${VER}_checksums.txt
 
-sha256sum --check --ignore-missing domus_0.52.0_checksums.txt
+sha256sum --check --ignore-missing domus_${VER}_checksums.txt
 ```
+
+The identity pins the exact tag: the release pipeline tags `main` only after
+the CI gates pass, and that tag push triggers the signing run, so a signature
+is cryptographically tied to one version.
 
 `verify-blob` proves who published the checksum file; `sha256sum --check` then
 proves your downloads match it. On macOS, `shasum -a 256 -c` substitutes for the
