@@ -19,6 +19,7 @@ import (
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/provision"
 	"github.com/dazedword/domus/internal/render"
+	"github.com/dazedword/domus/internal/secrets"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,6 +70,7 @@ func (nopUI) ShowBootstrap(string, []BootstrapRow, int, int) {}
 func (nopUI) ShowRestorePlan(*backup.RestorePlan)            {}
 func (nopUI) ShowDestroyPlan(*backup.DestroyTarget)          {}
 func (nopUI) ShowSecretsAudit(string, *env.SecretsReport)    {}
+func (nopUI) ShowSecretsBackup(*secrets.BackupResult)        {}
 func (nopUI) ShowUpgradeSummary(*render.ApplyResult)         {}
 func (nopUI) ShowConflicts([]render.Conflict)                {}
 func (nopUI) ShowProvisionPlan(provision.Plan)               {}

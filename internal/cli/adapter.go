@@ -18,6 +18,7 @@ import (
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/provision"
 	"github.com/dazedword/domus/internal/render"
+	"github.com/dazedword/domus/internal/secrets"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/dazedword/domus/internal/ui/views"
 )
@@ -82,6 +83,10 @@ func (u terminalUI) ShowBootstrap(envName string, rows []app.BootstrapRow, total
 
 func (u terminalUI) ShowSecretsAudit(envName string, rep *env.SecretsReport) {
 	views.RenderSecretsAudit(u.render, envName, rep)
+}
+
+func (u terminalUI) ShowSecretsBackup(res *secrets.BackupResult) {
+	views.RenderSecretsBackup(u.render, res)
 }
 
 func (u terminalUI) ShowUpgradeSummary(res *render.ApplyResult) {

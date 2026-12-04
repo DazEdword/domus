@@ -45,6 +45,7 @@ type UI interface {
 	ShowRestorePlan(plan *backup.RestorePlan)
 	ShowDestroyPlan(target *backup.DestroyTarget)
 	ShowSecretsAudit(envName string, rep *env.SecretsReport)
+	ShowSecretsBackup(res *secrets.BackupResult)
 	ShowUpgradeSummary(res *render.ApplyResult)
 	ShowConflicts(conflicts []render.Conflict)
 	ShowProvisionPlan(plan provision.Plan)

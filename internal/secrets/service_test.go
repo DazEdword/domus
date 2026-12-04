@@ -42,6 +42,10 @@ const testSopsYAML = `creation_rules:
 func newTestService(t *testing.T) (*Service, *fakeExec, string, *console.Recorder) {
 	t.Helper()
 
+	// The repo-local key resolution is what these tests assert; an
+	// ambient override would silently repoint it.
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
+
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".sops", "dev"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "deploy", "env"), 0o755))

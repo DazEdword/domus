@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
@@ -97,6 +98,27 @@ func SecretsEditRisk(envName string) Risk {
 
 func SecretsDecryptRisk(envName string) Risk {
 	return plaintextRisk(envName, "secrets decrypt", "decrypted secrets will be printed to stdout")
+}
+
+func BackupRisk(envNames []string, target string, streamed bool) Risk {
+	protected := false
+	for _, name := range envNames {
+		if env.EnvName(name).IsProtected() {
+			protected = true
+			break
+		}
+	}
+	effect := "a plaintext bundle (age identities + backup credentials) will be written to " + target
+	if streamed {
+		effect = "age identities and decrypted backup credentials will be stored as a tar bundle"
+	}
+	return Risk{
+		Prompt:    protected,
+		Protected: protected,
+		Title:     strings.Join(envNames, ", "),
+		Operation: "secrets backup",
+		Effect:    effect,
+	}
 }
 
 func plaintextRisk(envName, operation, effect string) Risk {

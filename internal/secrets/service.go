@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/editor"
 	"github.com/dazedword/domus/internal/env"
@@ -31,6 +32,8 @@ type Service struct {
 	Exec     Executor
 	FS       file.FileManager
 	Log      *slog.Logger
+	Config   *config.Manager
+	Auditor  *env.Auditor
 
 	// KeyGen and SecretGen back template generation. They are required; inject
 	// fakes in tests rather than relying on a fallback.
@@ -49,6 +52,8 @@ func NewService(paths project.Paths, progress console.Progress, streams console.
 		Streams:   streams,
 		Exec:      &command.Manager{Dir: paths.ProjectRoot},
 		FS:        file.NewFileManager(),
+		Config:    &config.Manager{},
+		Auditor:   env.NewAuditor(paths),
 		KeyGen:    env.NewKeyGenerator(),
 		SecretGen: env.NewSecretGenerator(),
 	}

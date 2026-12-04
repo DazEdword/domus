@@ -73,14 +73,14 @@ domus/
 │   │   ├── status.go                  # status: flags + app.Status
 │   │   ├── backup.go                  # backup run|list|verify
 │   │   ├── restore.go                 # restore -e <env> | restore verify --from | restore verify destroy
-│   │   ├── secrets.go                 # secrets edit|encrypt|decrypt|check
+│   │   ├── secrets.go                 # secrets edit|encrypt|decrypt|check|backup
 │   │   ├── provision.go               # provision vps|homelab [--bootstrap]
 │   │   └── version.go                 # version command
 │   ├── app/                           # the workflow layer (headless: no ui/forms/huh/cobra/viper)
 │   │   ├── app.go                     # Session (resolved run) + the UI port every front end implements
 │   │   ├── risk.go                    # risk policy: Risk, gate builders, Approve
 │   │   ├── deploy.go                  # DeployUp/Down/Destroy/Restart/Ps/Health/EnvSetup/Bootstrap performers
-│   │   ├── secrets.go                 # SecretsEdit/Decrypt/Check performers
+│   │   ├── secrets.go                 # SecretsEdit/Decrypt/Check/Backup performers
 │   │   ├── backup.go                  # restore orchestration + backup run|list|verify
 │   │   ├── upgrade.go                 # upgrade flow, scaffold staleness, the VCS gate
 │   │   ├── status.go                  # the derived onboarding report flow
@@ -139,6 +139,7 @@ domus/
 │   │   └── service_test.go
 │   ├── secrets/
 │   │   ├── service.go                 # SOPS edit/decrypt (in-place) + bootstrap encrypt
+│   │   ├── backup.go                  # Service.Backup/PlanBackup: the out-of-band tar bundle (keys, vault copies, backup creds)
 │   │   └── service_test.go
 │   └── ui/
 │       ├── renderer.go                # Renderer interface + plain & styled impls
@@ -149,7 +150,7 @@ domus/
 │           ├── deploy.go              # deploy outcome, health verdict, container & bootstrap tables, access URLs
 │           ├── onboard.go             # checklist: onboard.Report → CheckRow mapping
 │           ├── backup.go              # restore/destroy plan tables
-│           ├── env.go                 # env list/get tables, status header, secrets audit rows
+│           ├── env.go                 # env list/get tables, status header, secrets audit rows, backup routine
 │           ├── upgrade.go             # sync summary, conflict receipts
 │           ├── risk.go                # protected-environment details block (policy lives in internal/app)
 │           ├── provision.go           # playbook plan header

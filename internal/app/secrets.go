@@ -6,6 +6,7 @@ import (
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/secrets"
 )
 
 // SecretsEdit gates and opens the SOPS editor — `secrets edit`'s body and
@@ -52,5 +53,35 @@ func SecretsCheck(ctx context.Context, s *Session, envName string, strict bool) 
 	if strict && !rep.Complete() {
 		return fmt.Errorf("%d required secret(s) unset for %s", len(rep.Open), envName)
 	}
+	return nil
+}
+
+type BackupOptions struct {
+	All   bool
+	Out   string
+	Force bool
+}
+
+// Backup is the `secrets backup` performer: plan the bundle, pass the
+// plaintext gate, execute, present. Everything that touches the vault,
+// the audit or the filesystem lives on secrets.Service behind its seams.
+func Backup(ctx context.Context, s *Session, envName string, opts secrets.BackupOptions) error {
+	svc := s.SecretsService()
+
+	plan, err := svc.PlanBackup(envName, opts)
+	if err != nil {
+		return err
+	}
+
+	ok, err := s.Approve(BackupRisk(plan.Envs, plan.Path, plan.Streamed), opts.Force)
+	if err != nil || !ok {
+		return err
+	}
+
+	res, err := svc.Backup(ctx, plan)
+	if err != nil {
+		return err
+	}
+	s.UI.ShowSecretsBackup(res)
 	return nil
 }
