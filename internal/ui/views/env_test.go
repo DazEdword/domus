@@ -34,7 +34,7 @@ func TestRenderSecretsBackupFileMode(t *testing.T) {
 	// The blocks shared with streamed mode still render, numbered.
 	assert.Contains(t, got, "  3. Verify it before trusting it:")
 	assert.Contains(t, got, "must be listed")
-	assert.Contains(t, got, "can't die together", "the store advice stays implementation-free")
+	assert.Contains(t, got, "Two or more copies in different locations", "the shared store advice renders")
 	assert.NotContains(t, got, "password manager", "no lifestyle prescriptions from the CLI")
 }
 
@@ -48,7 +48,7 @@ func TestRenderSecretsBackupStreamMode(t *testing.T) {
 
 	got := out.String()
 	assert.Contains(t, got, "streamed to stdout")
-	assert.Contains(t, got, "Now make it a backup")
+	assert.Contains(t, got, "Keep your backup")
 	assert.Contains(t, got, "tar tzf -")
 	assert.Contains(t, got, "must be listed", "the shared verify listing block renders here too")
 	assert.NotContains(t, got, "shred", "nothing on disk to destroy")
