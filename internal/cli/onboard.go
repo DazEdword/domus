@@ -21,25 +21,25 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "onboard",
 		Short: "Run the project's onboarding that ensures a working stack.",
-		Long: "The guided path from empty directory to running stack. onboard shows\n" +
-			"the derived checklist, then offers each open stage — wizard for\n" +
-			"project.yaml when it is missing, env generate, deploy setup, the\n" +
-			"secrets check→edit→re-audit loop, deploy up, and the first-startup\n" +
-			"bootstrap steps.\n" +
-			"Nothing here is recorded: progress is derived from files and\n" +
-			"probes on every pass, so interruption, resume, and 'start over'\n" +
-			"are all just walking again. Each stage asks once, in its own\n" +
-			"words: y runs it, n or enter leaves the row open and walks on,\n" +
-			"Ctrl+C stops — and the checklist you are left looking at is the\n" +
-			"honest one. --plain (or DOMUS_PLAIN=1) asks through huh's\n" +
-			"accessibility mode, the same line prompts init uses. --yes\n" +
-			"accepts the walk's offers but never a risk gate: protected\n" +
-			"environments still confirm explicitly, and secrets stay hands-on\n" +
-			"— the editor opens only when a human asked for it. --stage runs\n" +
-			"exactly one stage; --from starts the walk at one; --skip-deploy\n" +
-			"stops before deploy up. Without an\n" +
-			"interactive terminal onboard degrades to the checklist with\n" +
-			"per-row commands — the scripted path is every stage's own verb.",
+		Long: `The guided path from empty directory to running stack. onboard shows
+the derived checklist, then offers each open stage — wizard for
+project.yaml when it is missing, env generate, deploy setup, the
+secrets check→edit→re-audit loop, deploy up, and the first-startup
+bootstrap steps.
+Nothing here is recorded: progress is derived from files and
+probes on every pass, so interruption, resume, and 'start over'
+are all just walking again. Each stage asks once, in its own
+words: y runs it, n or enter leaves the row open and walks on,
+Ctrl+C stops — and the checklist you are left looking at is the
+honest one. --plain (or DOMUS_PLAIN=1) asks through huh's
+accessibility mode, the same line prompts init uses. --yes
+accepts the walk's offers but never a risk gate: protected
+environments still confirm explicitly, and secrets stay hands-on
+— the editor opens only when a human asked for it. --stage runs
+exactly one stage; --from starts the walk at one; --skip-deploy
+stops before deploy up. Without an
+interactive terminal onboard degrades to the checklist with
+per-row commands — the scripted path is every stage's own verb.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Like init, onboard may run before project.yaml exists.

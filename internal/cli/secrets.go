@@ -65,16 +65,16 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	check := &cobra.Command{
 		Use:   "check",
 		Short: "Audit which required secrets are set (read-only; never prints values)",
-		Long: "Decrypts the vault in memory and judges every secret the resolved\n" +
-			"project.yaml requires for this environment. Requiredness is derived, not\n" +
-			"hardcoded: DESEC_TOKEN only with caddy_desec on, SMTP_PASSWORD only for a\n" +
-			"real SMTP relay (Mailpit environments need none), B2 credentials only for\n" +
-			"a b2:// restic repository — everything else is always required. Unset\n" +
-			"rows carry the guidance for where to mint the credential. Nothing is\n" +
-			"written and no value is ever displayed: SOPS stays the only writer\n" +
-			"('domus secrets edit'). --strict exits non-zero when any required secret\n" +
-			"is unset. This is the same computation the onboarding checklist's\n" +
-			"secrets row derives from.",
+		Long: `Decrypts the vault in memory and judges every secret the resolved
+project.yaml requires for this environment. Requiredness is derived, not
+hardcoded: DESEC_TOKEN only with caddy_desec on, SMTP_PASSWORD only for a
+real SMTP relay (Mailpit environments need none), B2 credentials only for
+a b2:// restic repository — everything else is always required. Unset
+rows carry the guidance for where to mint the credential. Nothing is
+written and no value is ever displayed: SOPS stays the only writer
+('domus secrets edit'). --strict exits non-zero when any required secret
+is unset. This is the same computation the onboarding checklist's
+secrets row derives from.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sess, err := session()
@@ -92,9 +92,10 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	backup := &cobra.Command{
 		Use:   "backup",
 		Short: "Bundle the deployment secrets (age keys, vault copies, backup credentials) for safekeeping",
-		Long: "Assembles a backup archive containing the deployment secrets (per env or all envs).\n" +
-			"The tarball destination is ~/.config/domus/backups by default (macOS:\n" +
-			"~/Library/Application Support/domus/backups), and taken as plaintext.\n",
+		Long: `Assembles a backup archive containing the deployment secrets (per env or all envs).
+The tarball destination is ~/.config/domus/backups by default (macOS:
+~/Library/Application Support/domus/backups), and taken as plaintext.
+`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sess, err := session()

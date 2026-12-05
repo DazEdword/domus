@@ -8,7 +8,7 @@ import (
 )
 
 // Best-effort output writes: like the renderers, views never fail on IO.
-func writeLine(w io.Writer, s string) { _, _ = io.WriteString(w, s+"\n") }
+func writeLine(w io.Writer, s string) { write(w, s); write(w, "\n") }
 
 func write(w io.Writer, s string) { _, _ = io.WriteString(w, s) }
 

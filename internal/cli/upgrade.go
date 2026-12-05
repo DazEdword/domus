@@ -18,19 +18,19 @@ func newUpgradeCommand(root *RootCommand) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upgrade",
 		Short: "Refresh tool-managed deploy files",
-		Long: "Sync the project tree against the embedded payload of this CLI build:\n" +
-			"re-render every environment, re-copy the static assets, retire files the\n" +
-			"payload dropped, and record the new baseline in .domus/state.json.\n" +
-			"Templates and payload files ship with the binary, so upgrading the CLI\n" +
-			"and upgrading the project are the same act — run this after installing\n" +
-			"a new release.\n" +
-			"Managed files you hand-edited are KEPT: the incoming version is staged\n" +
-			"as <file>.domus-new for diffing, and nothing else on disk moves.\n" +
-			"--adopt-all records your edits as the baseline (you own those files\n" +
-			"now); --force overwrites them with the payload (pair it with a git\n" +
-			"commit — see the version-control warning, settable off via the\n" +
-			"warnings.vcs user-config key).\n" +
-			"--check reports staleness and drift without writing.",
+		Long: `Sync the project tree against the embedded payload of this CLI build:
+re-render every environment, re-copy the static assets, retire files the
+payload dropped, and record the new baseline in .domus/state.json.
+Templates and payload files ship with the binary, so upgrading the CLI
+and upgrading the project are the same act — run this after installing
+a new release.
+Managed files you hand-edited are KEPT: the incoming version is staged
+as <file>.domus-new for diffing, and nothing else on disk moves.
+--adopt-all records your edits as the baseline (you own those files
+now); --force overwrites them with the payload (pair it with a git
+commit — see the version-control warning, settable off via the
+warnings.vcs user-config key).
+--check reports staleness and drift without writing.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.requireProject()

@@ -17,19 +17,19 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Generate the fundamental project.yaml (first onboarding step, before deploy setup)",
-		Long: "Interactive setup that writes project.yaml — the source of truth every other\n" +
-			"command consumes. Name your project — the machine slug is generated from\n" +
-			"the name you give (prefilled, editable) — choose a\n" +
-			"hosting model (homelab or VPS), your domain, mail, family users, and\n" +
-			"backups; existing project.yaml values load into the forms, so\n" +
-			"re-running means review, not re-typing. Ctrl+C cancels anytime — nothing is\n" +
-			"written. Requires an interactive terminal; without one the command prints how to\n" +
-			"create project.yaml by hand instead of running the wizard.\n" +
-			"--plain (or DOMUS_PLAIN=1) switches to huh's accessibility mode: one\n" +
-			"ANSI-free line prompt per question, screen-reader and dumb-terminal friendly.\n" +
-			"Runs anywhere: without an existing project.yaml it starts from the built-in\n" +
-			"defaults (image pins + shared infrastructure), and re-running edits the\n" +
-			"existing file idempotently.",
+		Long: `Interactive setup that writes project.yaml — the source of truth every other
+command consumes. Name your project — the machine slug is generated from
+the name you give (prefilled, editable) — choose a
+hosting model (homelab or VPS), your domain, mail, family users, and
+backups; existing project.yaml values load into the forms, so
+re-running means review, not re-typing. Ctrl+C cancels anytime — nothing is
+written. Requires an interactive terminal; without one the command prints how to
+create project.yaml by hand instead of running the wizard.
+--plain (or DOMUS_PLAIN=1) switches to huh's accessibility mode: one
+ANSI-free line prompt per question, screen-reader and dumb-terminal friendly.
+Runs anywhere: without an existing project.yaml it starts from the built-in
+defaults (image pins + shared infrastructure), and re-running edits the
+existing file idempotently.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ensureUserConfig(root)

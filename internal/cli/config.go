@@ -34,13 +34,14 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the user config file with documented defaults",
-		Long: "Writes the user config file (~/.config/domus/config.yaml on Linux,\n" +
-			"~/Library/Application Support/domus/config.yaml on macOS) with every\n" +
-			"supported key, its default, and a comment explaining it — the file\n" +
-			"documents itself. An existing file is never overwritten (exit stays\n" +
-			"clean); use --force to trade your current settings for a fresh\n" +
-			"documented file (workspaces.yaml beside it is not touched).\n\n" +
-			config.HelpText(),
+		Long: `Writes the user config file (~/.config/domus/config.yaml on Linux,
+~/Library/Application Support/domus/config.yaml on macOS) with every
+supported key, its default, and a comment explaining it — the file
+documents itself. An existing file is never overwritten (exit stays
+clean); use --force to trade your current settings for a fresh
+documented file (workspaces.yaml beside it is not touched).
+
+` + config.HelpText(),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := root.userConfigPath()
@@ -55,19 +56,21 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 	set := &cobra.Command{
 		Use:   "set [key] [value]",
 		Short: "Edit the user config file, interactively (no arguments) or one key at a time",
-		Long: "With no arguments, runs an interactive wizard over every key of the\n" +
-			"user config file: existing values load into the forms,\n" +
-			"unset keys (and a missing file) suggest the\n" +
-			"documented defaults, and after one review the whole file is written\n" +
-			"with its per-key comments. Ctrl+C cancels anytime — nothing is\n" +
-			"written; without a terminal the command prints the non-interactive\n" +
-			"paths instead of half-running the wizard.\n\n" +
-			"With 'key value', edits just that one key and rewrites the file:\n" +
-			"  domus config set theme dark\n" +
-			"  domus config set plain true\n" +
-			"Per-project environment memory is not a config key — 'domus env\n" +
-			"activate' maintains workspaces.yaml beside the file.\n\n" +
-			config.HelpText(),
+		Long: `With no arguments, runs an interactive wizard over every key of the
+user config file: existing values load into the forms,
+unset keys (and a missing file) suggest the
+documented defaults, and after one review the whole file is written
+with its per-key comments. Ctrl+C cancels anytime — nothing is
+written; without a terminal the command prints the non-interactive
+paths instead of half-running the wizard.
+
+With 'key value', edits just that one key and rewrites the file:
+  domus config set theme dark
+  domus config set plain true
+Per-project environment memory is not a config key — 'domus env
+activate' maintains workspaces.yaml beside the file.
+
+` + config.HelpText(),
 		Args: cobra.RangeArgs(0, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := root.userConfigPath()
@@ -78,8 +81,7 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 			case 2:
 				return runConfigSetKey(root, path, args[0], args[1])
 			case 1:
-				return errors.New("config set takes both a key and a value " +
-					"(or no arguments for the interactive wizard)")
+				return errors.New("config set takes both a key and a value (or no arguments for the interactive wizard)")
 			default:
 				return runConfigSetWizard(cmd, root, path)
 			}
@@ -89,12 +91,13 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 	edit := &cobra.Command{
 		Use:   "edit",
 		Short: "Open the user config file in $VISUAL/$EDITOR",
-		Long: "Opens the user config file in $VISUAL (then $EDITOR, falling back\n" +
-			"to vi); when it is missing, documented defaults are created first.\n" +
-			"On exit the file is validated against the schema below — a typo or\n" +
-			"an unknown key fails the command loudly instead of leaving a config\n" +
-			"that would break every later run.\n\n" +
-			config.HelpText(),
+		Long: `Opens the user config file in $VISUAL (then $EDITOR, falling back
+to vi); when it is missing, documented defaults are created first.
+On exit the file is validated against the schema below — a typo or
+an unknown key fails the command loudly instead of leaving a config
+that would break every later run.
+
+` + config.HelpText(),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := root.userConfigPath()
@@ -109,11 +112,11 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 	remove := &cobra.Command{
 		Use:   "remove",
 		Short: "Delete the user config file (asks first)",
-		Long: "Deletes the user config file. The CLI keeps working without it:\n" +
-			"flags, DOMUS_* environment variables and built-in defaults drive\n" +
-			"everything again. Workspaces remembered in workspaces.yaml beside\n" +
-			"the file are not touched. Removal asks for confirmation unless\n" +
-			"--force (-y) is given.",
+		Long: `Deletes the user config file. The CLI keeps working without it:
+flags, DOMUS_* environment variables and built-in defaults drive
+everything again. Workspaces remembered in workspaces.yaml beside
+the file are not touched. Removal asks for confirmation unless
+--force (-y) is given.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := root.userConfigPath()

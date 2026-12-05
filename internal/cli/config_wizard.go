@@ -147,8 +147,8 @@ func configSummary(cfg config.Config, existed bool, path string) string {
 	for _, f := range config.Schema() {
 		fmt.Fprintf(&b, "  %-12s%v\n", f.Key+":", v.FieldByName(f.Name))
 	}
-	b.WriteString("  (per-project state lives beside it in workspaces.yaml,\n" +
-		"   maintained by 'domus env activate')")
+	b.WriteString(`  (per-project state lives beside it in workspaces.yaml,
+   maintained by 'domus env activate')`)
 	return b.String()
 }
 
