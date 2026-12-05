@@ -132,7 +132,7 @@ func (c *RootCommand) Command() *cobra.Command {
 	}
 
 	pf := rootCmd.PersistentFlags()
-	pf.StringVar(&configFile, "config", "", "user config file path (default $XDG_CONFIG_HOME/domus/config.yaml; see 'domus config init')")
+	pf.StringVar(&configFile, "config", "", "user config file path (default ~/.config/domus/config.yaml, macOS: ~/Library/Application Support/domus/config.yaml; see 'domus config init')")
 	pf.String("dir", "", "domus project root (default: search upward from the current directory)")
 	pf.StringP("env", "e", "dev", "target environment")
 	pf.Bool("plain", false, "plain ANSI-free output (also: DOMUS_PLAIN=1, NO_COLOR, non-TTY stdout)")

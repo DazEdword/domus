@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
@@ -77,14 +78,19 @@ func pointAuditor(svc *Service, loader env.VaultLoader) {
 func TestPlanBackupScopeAndDestination(t *testing.T) {
 	svc, _, root, _ := newTestService(t)
 	writeProject(t, root)
-	xdg := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", xdg)
+
+	// The default destination is the tool-owned backups dir beside the
+	// user config file (config.BackupDir, resolved by os.UserConfigDir):
+	// planning resolves it, it never creates it.
+	defaultDir, err := config.BackupDir()
+	require.NoError(t, err)
 
 	plan, err := svc.PlanBackup("dev", BackupOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"dev"}, plan.Envs)
 	assert.False(t, plan.Streamed)
-	assert.Contains(t, plan.Path, filepath.Join(xdg, "domus", "backups"))
+	assert.Equal(t, defaultDir, filepath.Dir(plan.Path))
+	assert.NotEqual(t, root, filepath.Dir(plan.Path), "the default destination is outside the project")
 	assert.Contains(t, filepath.Base(plan.Path), "-dev-")
 	assert.Contains(t, filepath.Base(plan.Path), ".tar.gz")
 
@@ -177,14 +183,39 @@ func TestBuildBundleWarnsAndSkipsMissingArtifacts(t *testing.T) {
 }
 
 func TestBuildBundleNothingToBundle(t *testing.T) {
-	svc, _, root, _ := newTestService(t)
-	require.NoError(t, os.Remove(filepath.Join(root, ".sops.yaml")))
+	svc, _, _, _ := newTestService(t)
+
+	// Nothing is removed from disk here: the .sops.yaml gap is faked
+	// through the FS seam, the way every other failure this bundle
+	// survives is faked. The fixture leaves no keys or vaults behind it,
+	// so an absent .sops.yaml means there is nothing to bundle.
+	sopsYAML := svc.Paths.SopsConfigFile()
+	svc.FS = &file.MockFileManager{
+		ReadFileFunc: func(path string) ([]byte, error) {
+			if path == sopsYAML {
+				return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+			}
+			return os.ReadFile(path)
+		},
+		StatFunc: func(path string) (os.FileInfo, error) {
+			if path == sopsYAML {
+				return nil, &fs.PathError{Op: "stat", Path: path, Err: fs.ErrNotExist}
+			}
+			return os.Stat(path)
+		},
+	}
 
 	var buf bytes.Buffer
 	_, err := svc.buildBundle(&buf, []string{"dev"}, nil, bundleNow)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nothing to back up")
 	assert.Zero(t, buf.Len(), "no partial archive may leak to the writer")
+
+	// And the disk kept its file: the unit's claim was about the tool's
+	// view, never about the repository.
+	info, err := os.Stat(sopsYAML)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Size(), ".sops.yaml survives on disk")
 }
 
 func TestBuildBundleOmitsEmptyCredentialFiles(t *testing.T) {

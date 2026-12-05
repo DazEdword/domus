@@ -71,10 +71,10 @@ func TestInitOutsideCheckoutStillGatesOnTerminal(t *testing.T) {
 // interactive-terminal gate, so even a scripted no-tty run leaves the
 // settings home ready for later runs.
 func TestInitCreatesUserConfigFirst(t *testing.T) {
-	path := xdgConfigFile(t)
+	path := testConfigFile(t)
 	dir := t.TempDir()
 
-	out, err := run(t, "", "init", "--dir", dir)
+	out, err := run(t, "", "--config", path, "init", "--dir", dir)
 	require.NoError(t, err)
 	assert.Contains(t, out, "Created CLI config: "+path)
 	assert.FileExists(t, path)

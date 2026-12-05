@@ -93,8 +93,8 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 		Use:   "backup",
 		Short: "Bundle the deployment secrets (age keys, vault copies, backup credentials) for safekeeping",
 		Long: "Assembles a backup archive containing the deployment secrets (per env or all envs).\n" +
-			"The tarball destination is $XDG_DATA_HOME/domus/backups by default,\n" +
-			"and taken as plaintext.\n",
+			"The tarball destination is ~/.config/domus/backups by default (macOS:\n" +
+			"~/Library/Application Support/domus/backups), and taken as plaintext.\n",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sess, err := session()
@@ -117,7 +117,7 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	}
 	backup.Flags().BoolVar(&backupAll, "all", false, "bundle every environment defined in project.yaml")
 	backup.Flags().StringVarP(&backupOut, "out", "o", "",
-		"destination directory (default $XDG_DATA_HOME/domus/backups); '-' streams the tarball to stdout")
+		"destination directory (default ~/.config/domus/backups); '-' streams the tarball to stdout")
 	addForceFlag(backup, &backupForce, "skip the protected-environment confirmation and the inside-repo refusal")
 
 	cmd.AddCommand(edit, encrypt, decrypt, check, backup)

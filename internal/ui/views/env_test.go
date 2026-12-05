@@ -12,7 +12,7 @@ import (
 func TestRenderSecretsBackupFileMode(t *testing.T) {
 	var out bytes.Buffer
 	RenderSecretsBackup(ui.NewPlain(&out, nil), &secrets.BackupResult{
-		Path: "/home/u/.local/share/domus/backups/domus-secrets-backup-demo-20261204-093000.tar.gz",
+		Path: "/home/u/.config/domus/backups/domus-secrets-backup-demo-20261204-093000.tar.gz",
 		Envs: []secrets.BackupEnv{
 			{Name: "dev", Files: []string{".sops/dev/keys.txt", "credentials/dev.txt"}},
 			{Name: "prod"},
@@ -21,7 +21,7 @@ func TestRenderSecretsBackupFileMode(t *testing.T) {
 	})
 
 	got := out.String()
-	assert.Contains(t, got, "Secrets bundle: /home/u/.local/share/domus/backups/")
+	assert.Contains(t, got, "Secrets bundle: /home/u/.config/domus/backups/")
 	assert.Contains(t, got, "dev")
 	assert.Contains(t, got, "nothing found to include", "an env with zero files reads as missing")
 	assert.Contains(t, got, "prod: no age identity")
@@ -29,8 +29,8 @@ func TestRenderSecretsBackupFileMode(t *testing.T) {
 
 	// The routine is path-specific: the printed commands name the real bundle.
 	assert.Contains(t, got, "age -r <your-personal-age-pubkey> -o "+
-		"/home/u/.local/share/domus/backups/domus-secrets-backup-demo-20261204-093000.tar.gz.age")
-	assert.Contains(t, got, "shred -u /home/u/.local/share/domus/backups/")
+		"/home/u/.config/domus/backups/domus-secrets-backup-demo-20261204-093000.tar.gz.age")
+	assert.Contains(t, got, "shred -u /home/u/.config/domus/backups/")
 	// The blocks shared with streamed mode still render, numbered.
 	assert.Contains(t, got, "  3. Verify it before trusting it:")
 	assert.Contains(t, got, "must be listed")

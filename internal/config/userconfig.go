@@ -15,7 +15,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 
 	"github.com/dazedword/domus/internal/file"
 	"github.com/spf13/viper"
@@ -56,8 +55,9 @@ type Config struct {
 	Plain bool   `yaml:"plain" mapstructure:"plain" desc:"ANSI-free output for pipes and screen readers. --plain, DOMUS_PLAIN and NO_COLOR also turn it on."`
 }
 
-// Dir returns the directory holding the user config file
-// ($XDG_CONFIG_HOME/domus, or the OS equivalent).
+// Dir returns the directory holding the user config file, resolved by
+// os.UserConfigDir: ~/.config/domus on Linux,
+// ~/Library/Application Support/domus on macOS.
 func Dir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -94,42 +94,16 @@ func WorkspacePath(configFileUsed string) (string, error) {
 }
 
 // BackupDir returns the tool-owned directory for out-of-band artifacts —
-// `domus secrets backup` writes its plaintext bundles here by default
-// ($XDG_DATA_HOME/domus/backups, or the OS equivalent). It lives in the
-// data home, not the config home, because a bundle is a generated
-// artifact, not a setting; and it lives outside every project root by
-// construction, because the point of these bundles is that they are not
-// in the repo.
+// `domus secrets backup` writes its plaintext bundles here by default, in
+// backups beside the user config file (see Dir). It lives outside every
+// project root by construction, because the point of these bundles is
+// that they are not in the repo.
 func BackupDir() (string, error) {
-	base, err := dataHome()
+	dir, err := Dir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, appDir, backupsDirName), nil
-}
-
-// dataHome is the XDG data directory: Go ships no UserDataDir, so the
-// spec's lookup is spelled out — absolute $XDG_DATA_HOME, else
-// ~/.local/share; off Unix, the same base UserConfigDir resolves.
-func dataHome() (string, error) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
-		if d := os.Getenv("XDG_DATA_HOME"); d != "" {
-			if !filepath.IsAbs(d) {
-				return "", fmt.Errorf("XDG_DATA_HOME is not an absolute path: %s", d)
-			}
-			return d, nil
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("failed to determine data directory: %w", err)
-		}
-		return filepath.Join(home, ".local", "share"), nil
-	}
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to determine data directory: %w", err)
-	}
-	return base, nil
+	return filepath.Join(dir, backupsDirName), nil
 }
 
 // Defaults is the values-only form of "no config file": env falls back to

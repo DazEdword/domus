@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -26,12 +25,6 @@ func (u *backupUI) ShowSecretsBackup(res *secrets.BackupResult) { u.res = res }
 
 func backupSession(t *testing.T, ui *backupUI) *Session {
 	t.Helper()
-	switch runtime.GOOS {
-	case "windows", "darwin":
-		t.Skip("the XDG data-home default is the Unix lookup")
-	}
-	home := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", home)
 	t.Setenv("SOPS_AGE_KEY_FILE", "") // the override note must not depend on the ambient shell
 	root := fakeProject(t)
 
@@ -51,14 +44,16 @@ func backupSession(t *testing.T, ui *backupUI) *Session {
 func TestSecretsBackupWritesOutsideTheRepo(t *testing.T) {
 	ui := &backupUI{}
 	s := backupSession(t, ui)
+	out := t.TempDir()
 
-	require.NoError(t, Backup(context.Background(), s, "dev", secrets.BackupOptions{}))
+	require.NoError(t, Backup(context.Background(), s, "dev", secrets.BackupOptions{Out: out}))
 
 	require.NotNil(t, ui.res)
 	info, err := os.Stat(ui.res.Path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the plaintext bundle is owner-only")
-	assert.Contains(t, filepath.Dir(ui.res.Path), filepath.Join("domus", "backups"))
+	assert.Equal(t, out, filepath.Dir(ui.res.Path), "--out names the destination")
+	assert.NotContains(t, ui.res.Path, s.Paths.ProjectRoot, "the bundle lands outside the repo")
 	assert.Contains(t, filepath.Base(ui.res.Path), "domus-secrets-backup-")
 	assert.Contains(t, filepath.Base(ui.res.Path), "-dev-", "the filename names the env it protects")
 
@@ -85,25 +80,25 @@ func TestSecretsBackupRefusesInsideTheRepo(t *testing.T) {
 func TestSecretsBackupDeclinedGateWritesNothing(t *testing.T) {
 	ui := &backupUI{replies: []string{""}} // empty = decline, like EOF
 	s := backupSession(t, ui)
+	out := t.TempDir()
 
 	// --all covers prod (protected), so the gate runs; no answer declines.
 	require.NoError(t, Backup(context.Background(), s, "dev",
-		secrets.BackupOptions{All: true}))
+		secrets.BackupOptions{All: true, Out: out}))
 
 	assert.Nil(t, ui.res)
-	dir := filepath.Join(os.Getenv("XDG_DATA_HOME"), "domus", "backups")
-	entries, err := os.ReadDir(dir)
-	if err == nil {
-		assert.Empty(t, entries, "a declined gate leaves no bundle behind")
-	}
+	entries, err := os.ReadDir(out)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a declined gate leaves no bundle behind")
 }
 
 func TestSecretsBackupApprovedGateProducesBundle(t *testing.T) {
 	ui := &backupUI{replies: []string{"y"}}
 	s := backupSession(t, ui)
+	out := t.TempDir()
 
 	require.NoError(t, Backup(context.Background(), s, "dev",
-		secrets.BackupOptions{All: true}))
+		secrets.BackupOptions{All: true, Out: out}))
 
 	require.NotNil(t, ui.res)
 	assert.Len(t, ui.res.Envs, 2, "--all bundles both environments")

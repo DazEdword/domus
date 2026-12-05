@@ -9,20 +9,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// statusFixture pins the user config to an empty XDG home and scripts the
-// control-node toolchain, so the checklist is the fixture's truth — never
-// the machine's — regardless of what runs the tests.
-func statusFixture(t *testing.T) string {
+// statusFixture points the CLI at an absent user config (--config into a
+// private temp dir) and scripts the control-node toolchain, so the
+// checklist is the fixture's truth — never the machine's — regardless of
+// what runs the tests. It returns the project root and the config path.
+func statusFixture(t *testing.T) (string, string) {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
 	fakeToolchain(t)
-	return fakeProject(t) // dev + prod, loads, nothing generated or scaffolded
+	return fakeProject(t), cfg // dev + prod, loads, nothing generated or scaffolded
 }
 
 func TestStatusPlainChecklist(t *testing.T) {
-	root := statusFixture(t)
+	root, cfg := statusFixture(t)
 
-	out, err := run(t, "", "status", "--dir", root, "--plain")
+	out, err := run(t, "", "--config", cfg, "status", "--dir", root, "--plain")
 	require.NoError(t, err, out)
 
 	// Vocabulary: informational open row, done row, drift row, blocked
@@ -44,34 +45,34 @@ func TestStatusPlainChecklist(t *testing.T) {
 }
 
 func TestStatusHeaderActiveEnv(t *testing.T) {
-	root := statusFixture(t)
+	root, cfg := statusFixture(t)
 
-	out, err := run(t, "", "status", "--dir", root, "--plain")
+	out, err := run(t, "", "--config", cfg, "status", "--dir", root, "--plain")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "envs: dev, prod — active: dev")
 
-	out, err = run(t, "", "status", "--dir", root, "--plain", "-e", "prod")
+	out, err = run(t, "", "--config", cfg, "status", "--dir", root, "--plain", "-e", "prod")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "active: prod")
 }
 
 func TestStatusStrictFailsOnOpenStages(t *testing.T) {
-	root := statusFixture(t)
+	root, cfg := statusFixture(t)
 
-	_, err := run(t, "", "status", "--dir", root, "--strict")
+	_, err := run(t, "", "--config", cfg, "status", "--dir", root, "--strict")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "onboarding stage(s) incomplete")
 }
 
 func TestStatusEnvFilterAndInvalidEnv(t *testing.T) {
-	root := statusFixture(t)
+	root, cfg := statusFixture(t)
 
-	out, err := run(t, "", "status", "--dir", root, "--plain", "-e", "dev")
+	out, err := run(t, "", "--config", cfg, "status", "--dir", root, "--plain", "-e", "dev")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "keys dev")
 	assert.NotContains(t, out, "keys prod")
 
-	_, err = run(t, "", "status", "--dir", root, "-e", "staging")
+	_, err = run(t, "", "--config", cfg, "status", "--dir", root, "-e", "staging")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid environment: staging")
 }
@@ -85,12 +86,12 @@ func TestStatusOutsideProject(t *testing.T) {
 }
 
 func TestStatusGeneratedTreeIsDone(t *testing.T) {
-	root := statusFixture(t)
+	root, cfg := statusFixture(t)
 
-	_, err := run(t, "", "env", "generate", "--all", "--dir", root)
+	_, err := run(t, "", "--config", cfg, "env", "generate", "--all", "--dir", root)
 	require.NoError(t, err)
 
-	out, err := run(t, "", "status", "--dir", root, "--plain")
+	out, err := run(t, "", "--config", cfg, "status", "--dir", root, "--plain")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "deploy/ matches project.yaml/payload")
 	// With generation done, env rows wait on their own keys instead.
@@ -100,12 +101,11 @@ func TestStatusGeneratedTreeIsDone(t *testing.T) {
 // TestStatusUserConfigPresent lifts the informational row to done and
 // must change nothing else.
 func TestStatusUserConfigPresent(t *testing.T) {
-	root := statusFixture(t)
-	cfg := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "domus", "config.yaml")
+	root, cfg := statusFixture(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg), 0o700))
 	require.NoError(t, os.WriteFile(cfg, []byte("env: dev\n"), 0o600))
 
-	out, err := run(t, "", "status", "--dir", root, "--plain")
+	out, err := run(t, "", "--config", cfg, "status", "--dir", root, "--plain")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "user config present")
 	assert.NotContains(t, out, "domus config init")

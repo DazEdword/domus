@@ -15,10 +15,10 @@ import (
 )
 
 func TestOnboardWithoutTerminalShowsChecklist(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := testConfigFile(t)
 	root := fakeProject(t)
 
-	out, err := run(t, "", "onboard", "--dir", root, "--plain")
+	out, err := run(t, "", "--config", cfg, "onboard", "--dir", root, "--plain")
 	require.NoError(t, err)
 
 	assert.Contains(t, out, "interactive terminal")

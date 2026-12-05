@@ -59,9 +59,9 @@ var credentialKeys = []string{"RESTIC_PASSWORD", "B2_ACCOUNT_ID", "B2_ACCOUNT_KE
 
 // BackupOptions shapes `secrets backup`: All takes every environment in
 // project.yaml instead of the single target, Out is the destination
-// directory ("" — the tool's backups dir under $XDG_DATA_HOME; "-" —
-// stream the tarball to stdout), Force also bypasses the inside-repo
-// refusal.
+// directory ("" — the tool's backups dir beside the user config file;
+// "-" — stream the tarball to stdout), Force also bypasses the
+// inside-repo refusal.
 type BackupOptions struct {
 	All   bool
 	Out   string
@@ -70,7 +70,7 @@ type BackupOptions struct {
 
 // PlanBackup resolves the environments the bundle covers and its
 // destination: explicit --out directory, else the tool-owned backups dir
-// under $XDG_DATA_HOME, or "-" to stream. A destination inside the
+// beside the user config file (see config.BackupDir), or "-" to stream. A destination inside the
 // project root is refused unless Force says otherwise — the whole
 // contract of this bundle is "not in the repo"; a plaintext tarball of
 // every age key has no business sitting in the working tree, .gitignore

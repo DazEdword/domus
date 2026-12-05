@@ -184,10 +184,11 @@ CLI is its own reference. The groups:
 
 These behaviors are enforced in code:
 
-- **Config layering**: precedence is flag, then `DOMUS_*` env, then
-  `$XDG_CONFIG_HOME/domus/config.yaml`, then the default. Variables owned by
-  other tools (`SOPS_AGE_KEY_FILE`, `EDITOR`, `NO_COLOR`, `XDG_CONFIG_HOME`) are
-  read directly, never namespaced.
+- **Config layering**: precedence is flag, then `DOMUS_*` env, then the user
+  config file (`~/.config/domus/config.yaml` on Linux,
+  `~/Library/Application Support/domus/config.yaml`. Variables
+  owned by other tools (`SOPS_AGE_KEY_FILE`, `EDITOR`, `NO_COLOR`) are read
+  directly, never namespaced.
 - **Protected environments** (`prod`, `homelab`): destructive or disruptive
   verbs confirm first; `--force` (`-y`) skips the prompt in automation.
 - **Generated `deploy/` tree**: `env generate` renders it from `project.yaml`,

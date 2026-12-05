@@ -126,22 +126,18 @@ func TestDeploySetupAcceptsDOMUSEnv(t *testing.T) {
 		"DOMUS_ENV must satisfy the explicit-env gate (err=%v)", err)
 }
 
-func TestBrokenDefaultUserConfigFailsCommands(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	cfgDir := filepath.Join(dir, "domus")
-	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"),
-		[]byte("env: [unclosed\nbroken: {\n"), 0o600))
+func TestBrokenUserConfigFailsCommands(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(cfg, []byte("env: [unclosed\nbroken: {\n"), 0o600))
 
 	// Commands surface the parse error instead of silently running on
 	// defaults.
-	_, err := run(t, "", "version")
+	_, err := run(t, "", "--config", cfg, "version")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 
 	// Help stays useful even when the config is broken.
-	out, err := run(t, "", "--help")
+	out, err := run(t, "", "--config", cfg, "--help")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Available Commands:")
 }
