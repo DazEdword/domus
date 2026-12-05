@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"os"
+
 	"github.com/dazedword/domus/internal/app"
+	"github.com/dazedword/domus/internal/secrets"
+	"github.com/dazedword/domus/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -83,6 +87,39 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	}
 	check.Flags().BoolVar(&checkStrict, "strict", false, "exit non-zero when any required secret is unset")
 
-	cmd.AddCommand(edit, encrypt, decrypt, check)
+	var backupAll, backupForce bool
+	var backupOut string
+	backup := &cobra.Command{
+		Use:   "backup",
+		Short: "Bundle the deployment secrets (age keys, vault copies, backup credentials) for safekeeping",
+		Long: "Assembles a backup archive containing the deployment secrets (per env or all envs).\n" +
+			"The tarball destination is $XDG_DATA_HOME/domus/backups by default,\n" +
+			"and taken as plaintext.\n",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sess, err := session()
+			if err != nil {
+				return err
+			}
+			if backupOut == "-" {
+				// The tarball owns stdout: reroute the human surface to
+				// stderr so the pipe receives nothing but bundle bytes.
+				render := ui.New(root.uiSettings(), os.Stderr, root.in)
+				if i, ok := render.(ui.Interruptible); ok {
+					i.WithContext(cmd.Context())
+				}
+				sess.UI = terminalUI{render: render}
+			}
+			return app.Backup(cmd.Context(), sess, root.envName(), secrets.BackupOptions{
+				All: backupAll, Out: backupOut, Force: backupForce,
+			})
+		},
+	}
+	backup.Flags().BoolVar(&backupAll, "all", false, "bundle every environment defined in project.yaml")
+	backup.Flags().StringVarP(&backupOut, "out", "o", "",
+		"destination directory (default $XDG_DATA_HOME/domus/backups); '-' streams the tarball to stdout")
+	addForceFlag(backup, &backupForce, "skip the protected-environment confirmation and the inside-repo refusal")
+
+	cmd.AddCommand(edit, encrypt, decrypt, check, backup)
 	return cmd
 }

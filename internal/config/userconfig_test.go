@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -32,6 +33,28 @@ func TestPathAndDirHonourXDG(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(d, "config.yaml"), p)
 	assert.False(t, NewStore().Exists(p))
+}
+
+func TestBackupDirHonoursXDGRule(t *testing.T) {
+	// dataHome implements the XDG lookup itself (Go ships no
+	// UserDataDir), which is the Unix-side rule; elsewhere it defers
+	// to os.UserConfigDir, same as Dir().
+	switch runtime.GOOS {
+	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
+	default:
+		t.Skip("XDG_DATA_HOME is the Unix lookup")
+	}
+
+	dir := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dir)
+
+	d, err := BackupDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "domus", "backups"), d)
+
+	t.Setenv("XDG_DATA_HOME", "relative/path")
+	_, err = BackupDir()
+	require.Error(t, err, "a relative XDG_DATA_HOME is never honoured")
 }
 
 func TestWriteRendersDocumentedDefaults(t *testing.T) {

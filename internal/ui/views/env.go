@@ -7,6 +7,7 @@ import (
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
+	"github.com/dazedword/domus/internal/secrets"
 	"github.com/dazedword/domus/internal/ui"
 )
 
@@ -129,4 +130,94 @@ func envDisplayName(name string, cfg config.Deployment) string {
 		return cfg.DisplayName
 	}
 	return name
+}
+
+func RenderSecretsBackup(r ui.Renderer, res *secrets.BackupResult) {
+	r.Blank()
+	if res.Streamed {
+		r.Header("Secrets bundle streamed to stdout")
+	} else {
+		r.Header("Secrets bundle: " + res.Path)
+	}
+
+	rows := make([]ui.CheckRow, 0, len(res.Envs))
+	for _, be := range res.Envs {
+		row := ui.CheckRow{Status: ui.CheckDone, Label: be.Name, Detail: strings.Join(be.Files, ", ")}
+		if len(be.Files) == 0 {
+			row.Status = ui.CheckMissing
+			row.Detail = "nothing found to include"
+		}
+		rows = append(rows, row)
+	}
+	r.Checklist(rows)
+
+	for _, w := range res.Warnings {
+		if w.Env != "" {
+			r.Warn(w.Env + ": " + w.Note)
+			continue
+		}
+		r.Warn(w.Note)
+	}
+
+	r.Blank()
+	if res.Streamed {
+		r.Header("Keep your backup")
+		backupSteps(r,
+			verifyStep("Confirm the destination:",
+				"age -d -i <your key> <file>.age | tar tzf -"),
+			storeStep("Move it somewhere safe."),
+			reRunStep,
+		)
+		r.Blank()
+		return
+	}
+
+	r.Header("Next steps (this backup is plaintext!)")
+	backupSteps(r,
+		[]string{
+			"Encrypt and store the files somewhere safe. If this",
+			"machine dies, you need a key you kept:",
+			"  age -r <your-personal-age-pubkey> -o " + res.Path + ".age " + res.Path,
+		},
+		storeStep("Move the encrypted bundle off this machine."),
+		verifyStep("Verify it before trusting it:",
+			"age -d -i <your key> "+res.Path+".age | tar tzf -"),
+		[]string{"Destroy the plaintext original:  shred -u " + res.Path},
+		reRunStep,
+	)
+	r.Blank()
+}
+
+// backupSteps prints numbered instruction blocks: the first line of each
+// step gets its number, continuations hang aligned beneath it.
+func backupSteps(r ui.Renderer, steps ...[]string) {
+	for i, step := range steps {
+		for j, line := range step {
+			if j == 0 {
+				r.Note(fmt.Sprintf("  %d. %s", i+1, line))
+				continue
+			}
+			r.Note("     " + line)
+		}
+	}
+}
+
+// verifyStep and storeStep are the blocks both instruction branches end
+// with; defining them once keeps file-mode and streamed advice from
+// drifting apart.
+func verifyStep(lead, cmd string) []string {
+	return []string{lead, "  " + cmd,
+		"→ .sops/<env>/keys.txt and credentials/<env>.txt must be listed"}
+}
+
+// storeStep pairs the mode-specific head with the shared redundancy
+// advice — no opinion about where or how.
+func storeStep(head string) []string {
+	return []string{head,
+		"Two or more copies in different locations are recommended."}
+}
+
+var reRunStep = []string{
+	"Re-run after any change to .sops/, vault sealing or backup",
+	"creds — an old bundle quietly stops matching the live keys.",
 }
