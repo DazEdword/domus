@@ -91,18 +91,10 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	var backupOut string
 	backup := &cobra.Command{
 		Use:   "backup",
-		Short: "Bundle the out-of-band secrets (age keys, vault copies, backup credentials) for safekeeping",
-		Long: "Assembles everything that must survive the machine: every in-scope\n" +
-			"environment's age identity (.sops/<env>/keys.txt), an offline copy of its\n" +
-			"encrypted vault, the .sops.yaml recipient map, and the backup credentials\n" +
-			"(RESTIC_PASSWORD, B2_ACCOUNT_ID, B2_ACCOUNT_KEY) that exist nowhere else.\n" +
-			"The tarball lands in $XDG_DATA_HOME/domus/backups by default — never\n" +
-			"inside the repository — and stays PLAINTEXT on purpose: the command prints\n" +
-			"the encrypt-to-your-personal-key, store-in-two-places, verify and destroy\n" +
-			"routine rather than pretending to own it. Pipe it straight into age with\n" +
-			"-o - so nothing touches disk. Missing artifacts warn and are skipped\n" +
-			"(the 'secrets check' audit judges requiredness), so a half-bootstrapped\n" +
-			"environment still gets whatever rescue exists.",
+		Short: "Bundle the deployment secrets (age keys, vault copies, backup credentials) for safekeeping",
+		Long: "Assembles a backup archive containing the deployment secrets (per env or all envs).\n" +
+			"The tarball destination is $XDG_DATA_HOME/domus/backups by default,\n" +
+			"and taken as plaintext.\n",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sess, err := session()
