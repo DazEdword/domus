@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -21,40 +20,31 @@ func testPath(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "config.yaml")
 }
 
-func TestPathAndDirHonourXDG(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+func TestPathAndDirUseTheConfigHome(t *testing.T) {
+	// Dir is os.UserConfigDir + the app directory, Path the documented
+	// file inside it. The resolver is the standard library's — the
+	// contract is the join, not any per-OS lookup.
+	base, err := os.UserConfigDir()
+	require.NoError(t, err)
 
 	d, err := Dir()
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dir, "domus"), d)
+	assert.Equal(t, filepath.Join(base, "domus"), d)
 
 	p, err := Path()
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(d, "config.yaml"), p)
-	assert.False(t, NewStore().Exists(p))
 }
 
-func TestBackupDirHonoursXDGRule(t *testing.T) {
-	// dataHome implements the XDG lookup itself (Go ships no
-	// UserDataDir), which is the Unix-side rule; elsewhere it defers
-	// to os.UserConfigDir, same as Dir().
-	switch runtime.GOOS {
-	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
-	default:
-		t.Skip("XDG_DATA_HOME is the Unix lookup")
-	}
-
-	dir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dir)
+func TestBackupDirLivesBesideTheConfigFile(t *testing.T) {
+	// Backups share the config home (see Dir): there is no
+	// hand-rolled data-directory lookup left to test.
+	conf, err := Dir()
+	require.NoError(t, err)
 
 	d, err := BackupDir()
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dir, "domus", "backups"), d)
-
-	t.Setenv("XDG_DATA_HOME", "relative/path")
-	_, err = BackupDir()
-	require.Error(t, err, "a relative XDG_DATA_HOME is never honoured")
+	assert.Equal(t, filepath.Join(conf, "backups"), d)
 }
 
 func TestWriteRendersDocumentedDefaults(t *testing.T) {

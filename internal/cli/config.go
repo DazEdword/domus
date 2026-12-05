@@ -14,7 +14,8 @@ import (
 // appended to the group and init help below is generated from the Config
 // struct, so this help can never drift from the schema the CLI reads.
 const configGroupLong = `Manage the domus CLI user configuration file
-($XDG_CONFIG_HOME/domus/config.yaml, overridable per-invocation with
+(~/.config/domus/config.yaml on Linux, ~/Library/Application
+Support/domus/config.yaml on macOS; overridable per-invocation with
 --config). It is optional: every key has a flag and an DOMUS_* environment
 variable, and precedence is flag > environment variable > file > built-in
 default. init creates it with documented defaults, set edits it — the whole
@@ -33,11 +34,12 @@ func newConfigCommand(root *RootCommand) *cobra.Command {
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the user config file with documented defaults",
-		Long: "Writes $XDG_CONFIG_HOME/domus/config.yaml with every supported\n" +
-			"key, its default, and a comment explaining it — the file documents\n" +
-			"itself. An existing file is never overwritten (exit stays clean);\n" +
-			"use --force to trade your current settings for a fresh documented\n" +
-			"file (workspaces.yaml beside it is not touched).\n\n" +
+		Long: "Writes the user config file (~/.config/domus/config.yaml on Linux,\n" +
+			"~/Library/Application Support/domus/config.yaml on macOS) with every\n" +
+			"supported key, its default, and a comment explaining it — the file\n" +
+			"documents itself. An existing file is never overwritten (exit stays\n" +
+			"clean); use --force to trade your current settings for a fresh\n" +
+			"documented file (workspaces.yaml beside it is not touched).\n\n" +
 			config.HelpText(),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

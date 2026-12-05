@@ -2,7 +2,9 @@
 //
 //   - manager.go — the project.yaml source of truth the CLI
 //     (deploy/backup/render commands) and `env generate` consume.
-//   - userconfig.go — the per-user file ($XDG_CONFIG_HOME/domus/config.yaml):
+//   - userconfig.go — the per-user file (~/.config/domus/config.yaml on
+//     Linux, ~/Library/Application Support/domus/config.yaml on macOS, per
+//     os.UserConfigDir):
 //     schema, location and the store that reads and writes it through the
 //     injectable internal/file.FileManager seam. The struct is the single
 //     source of truth — schema.go renders and documents from its tags.

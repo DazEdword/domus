@@ -18,24 +18,22 @@ import (
 	"github.com/dazedword/domus/internal/forms"
 )
 
-// xdgConfigFile points the CLI at a temp XDG home and returns the config
-// path it will use.
-func xdgConfigFile(t *testing.T) string {
+// testConfigFile returns a user config path in a private temp directory.
+// Tests pass it to the CLI with --config, the application-level seam for
+// the user config location: the machine's real config home is never read
+// or written.
+func testConfigFile(t *testing.T) string {
 	t.Helper()
 
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	path := filepath.Join(dir, "domus", "config.yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	return path
+	return filepath.Join(t.TempDir(), "config.yaml")
 }
 
 // --- command surface: init, help, edit, remove ---
 
 func TestConfigInitReceiptsFreshFile(t *testing.T) {
-	path := xdgConfigFile(t)
+	path := testConfigFile(t)
 
-	out, err := run(t, "", "config", "init")
+	out, err := run(t, "", "--config", path, "config", "init")
 	require.NoError(t, err)
 	assert.Contains(t, out, "OK: Wrote "+path)
 	assert.Contains(t, out, "domus config edit")
@@ -47,18 +45,18 @@ func TestConfigInitReceiptsFreshFile(t *testing.T) {
 }
 
 func TestConfigInitRendersClobberGuidance(t *testing.T) {
-	path := xdgConfigFile(t)
+	path := testConfigFile(t)
 	require.NoError(t, os.WriteFile(path, []byte("theme: dark\n"), 0o600))
 
 	// An existing file is a clean no-op, said out loud, never an error;
 	// --force announces the loss before it happens. The policy itself —
 	// untouched vs replaced — is pinned by config.Store.Init tests.
-	out, err := run(t, "", "config", "init")
+	out, err := run(t, "", "--config", path, "config", "init")
 	require.NoError(t, err)
 	assert.Contains(t, out, "already exists")
 	assert.Contains(t, out, "Left untouched")
 
-	out, err = run(t, "", "config", "init", "--force")
+	out, err = run(t, "", "--config", path, "config", "init", "--force")
 	require.NoError(t, err)
 	assert.Contains(t, out, "WARN: Overwriting")
 	assert.Contains(t, out, "OK: Wrote "+path)
@@ -90,7 +88,7 @@ func TestConfigHelpListsEverySchemaKey(t *testing.T) {
 // tests; this pins that the real wires connect, including a loud exit when
 // the saved file is invalid.
 func TestConfigEditRunsEditorAndValidates(t *testing.T) {
-	path := xdgConfigFile(t)
+	path := testConfigFile(t)
 	t.Setenv("VISUAL", "")
 
 	editor := filepath.Join(t.TempDir(), "editor.sh")
@@ -99,7 +97,7 @@ func TestConfigEditRunsEditorAndValidates(t *testing.T) {
 	t.Setenv("EDITOR", editor)
 
 	// Missing file: edit bootstraps defaults first, then opens the editor.
-	out, err := run(t, "", "config", "edit")
+	out, err := run(t, "", "--config", path, "config", "edit")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Created "+path)
 	assert.Contains(t, out, "OK: Saved "+path)
@@ -113,31 +111,31 @@ func TestConfigEditRunsEditorAndValidates(t *testing.T) {
 		[]byte("#!/bin/sh\nprintf 'nonsense: 1\\n' > \"$1\"\n"), 0o755))
 	t.Setenv("EDITOR", bad)
 
-	_, err = run(t, "", "config", "edit")
+	_, err = run(t, "", "--config", path, "config", "edit")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is invalid")
 }
 
 func TestConfigRemoveAsksFirst(t *testing.T) {
-	path := xdgConfigFile(t)
-	_, err := run(t, "", "config", "init")
+	path := testConfigFile(t)
+	_, err := run(t, "", "--config", path, "config", "init")
 	require.NoError(t, err)
 
 	// The confirmation ceremony is command-layer by design (services take
 	// no approval parameters — see internal/console), so this is the
 	// remove flow's home test.
-	out, err := run(t, "n\n", "config", "remove")
+	out, err := run(t, "n\n", "--config", path, "config", "remove")
 	require.NoError(t, err)
 	assert.Contains(t, out, "WARN: Aborted.")
 	assert.FileExists(t, path)
 
-	out, err = run(t, "y\n", "config", "remove")
+	out, err = run(t, "y\n", "--config", path, "config", "remove")
 	require.NoError(t, err)
 	assert.Contains(t, out, "OK: Removed "+path)
 	assert.NoFileExists(t, path)
 
 	// A second removal has nothing to do — note, not error, no prompt.
-	out, err = run(t, "", "config", "remove", "-y")
+	out, err = run(t, "", "--config", path, "config", "remove", "-y")
 	require.NoError(t, err)
 	assert.Contains(t, out, "nothing to remove")
 }
@@ -145,9 +143,9 @@ func TestConfigRemoveAsksFirst(t *testing.T) {
 // --- command surface: set (single key and the wizard entry) ---
 
 func TestConfigSetKeyReportsTheEdit(t *testing.T) {
-	path := xdgConfigFile(t)
+	path := testConfigFile(t)
 
-	out, err := run(t, "", "config", "set", "theme", "dark")
+	out, err := run(t, "", "--config", path, "config", "set", "theme", "dark")
 	require.NoError(t, err)
 	assert.Contains(t, out, `OK: Set theme to "dark"`)
 	assert.Contains(t, out, "Wrote "+path)
@@ -159,19 +157,19 @@ func TestConfigSetKeyReportsTheEdit(t *testing.T) {
 }
 
 func TestConfigSetKeyErrorPropagates(t *testing.T) {
-	xdgConfigFile(t)
+	path := testConfigFile(t)
 
 	// One representative (the parse table lives in set_test.go): a store
 	// rejection must exit the command non-zero, not render as success.
-	_, err := run(t, "", "config", "set", "color", "blue")
+	_, err := run(t, "", "--config", path, "config", "set", "color", "blue")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `unknown config key "color"`)
 }
 
 func TestConfigSetSingleArgFails(t *testing.T) {
-	xdgConfigFile(t)
+	path := testConfigFile(t)
 
-	_, err := run(t, "", "config", "set", "theme")
+	_, err := run(t, "", "--config", path, "config", "set", "theme")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "both a key and a value")
 }
@@ -180,9 +178,9 @@ func TestConfigSetSingleArgFails(t *testing.T) {
 // identical to init's: piped or test-injected streams never reach the huh
 // forms, and the command points at the scripted paths instead.
 func TestConfigSetWizardNeedsTerminal(t *testing.T) {
-	path := xdgConfigFile(t)
+	path := testConfigFile(t)
 
-	out, err := run(t, "\n\n\n\ny\n", "config", "set")
+	out, err := run(t, "\n\n\n\ny\n", "--config", path, "config", "set")
 	require.NoError(t, err) // the instruction path is a soft exit, never an ERROR
 	assert.Contains(t, out, "interactive terminal")
 	assert.Contains(t, out, "domus config set <key> <value>")

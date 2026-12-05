@@ -28,11 +28,11 @@ func TestWorkspacePathPairsWithTheUsedConfigFile(t *testing.T) {
 	})
 
 	t.Run("default directory when no config was loaded", func(t *testing.T) {
-		dir := t.TempDir()
-		t.Setenv("XDG_CONFIG_HOME", dir)
+		dir, err := Dir()
+		require.NoError(t, err)
 		p, err := WorkspacePath("")
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(dir, "domus", "workspaces.yaml"), p)
+		assert.Equal(t, filepath.Join(dir, "workspaces.yaml"), p)
 	})
 }
 
