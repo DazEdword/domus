@@ -15,17 +15,17 @@ func newRestoreCommand(root *RootCommand) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "restore [snapshot]",
 		Short: "Restore an environment's own backup snapshot into its stack",
-		Long: "Restore the --env/-e environment's snapshot into the SAME environment's\n" +
-			"stack, OVERWRITING its PRIMARY volumes — its current data is replaced.\n" +
-			"Each environment restores only its own backup; the resolved env (default\n" +
-			"dev) is both source and destination.\n" +
-			"An optional [snapshot] positional pins the restic snapshot to restore:\n" +
-			"an exact ID or unambiguous prefix, verified to exist in the backup\n" +
-			"before anything runs. Omit it to restore the latest snapshot.\n" +
-			"The stack is always stopped first.\n" +
-			"To exercise ANOTHER environment's backup WITHOUT touching live volumes,\n" +
-			"use 'restore verify --from <env>', which restores into disposable\n" +
-			"dev-only volumes.",
+		Long: `Restore the --env/-e environment's snapshot into the SAME environment's
+stack, OVERWRITING its PRIMARY volumes — its current data is replaced.
+Each environment restores only its own backup; the resolved env (default
+dev) is both source and destination.
+An optional [snapshot] positional pins the restic snapshot to restore:
+an exact ID or unambiguous prefix, verified to exist in the backup
+before anything runs. Omit it to restore the latest snapshot.
+The stack is always stopped first.
+To exercise ANOTHER environment's backup WITHOUT touching live volumes,
+use 'restore verify --from <env>', which restores into disposable
+dev-only volumes.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := app.RestoreConfig(root.envName(), args)
@@ -43,15 +43,15 @@ func newRestoreCommand(root *RootCommand) *cobra.Command {
 	verify := &cobra.Command{
 		Use:   "verify --from <env> [snapshot]",
 		Short: "Restore a backup into disposable dev volumes to verify it",
-		Long: "One step past 'backup verify' (which only checks integrity): restore\n" +
-			"--from's snapshot into dev's _restored volumes and bring the\n" +
-			"stack up, so the data can be inspected served-by-the-app WITHOUT\n" +
-			"touching dev's primary volumes. Destination is always dev. Tear the\n" +
-			"sandbox down afterwards with 'restore verify destroy'.\n" +
-			"An optional [snapshot] positional pins the restic snapshot (exact ID\n" +
-			"or unambiguous prefix); omit it to restore the latest.\n" +
-			"The global --env/-e flag is disabled here: the source is --from and\n" +
-			"the destination is fixed to dev.",
+		Long: `One step past 'backup verify' (which only checks integrity): restore
+--from's snapshot into dev's _restored volumes and bring the
+stack up, so the data can be inspected served-by-the-app WITHOUT
+touching dev's primary volumes. Destination is always dev. Tear the
+sandbox down afterwards with 'restore verify destroy'.
+An optional [snapshot] positional pins the restic snapshot (exact ID
+or unambiguous prefix); omit it to restore the latest.
+The global --env/-e flag is disabled here: the source is --from and
+the destination is fixed to dev.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := root.rejectEnvFlag(); err != nil {
@@ -72,9 +72,9 @@ func newRestoreCommand(root *RootCommand) *cobra.Command {
 	destroy := &cobra.Command{
 		Use:   "destroy",
 		Short: "Destroy the dev _restored verification volumes and stack",
-		Long: "Stop the dev verification stack and delete ONLY volumes ending in\n" +
-			"_restored (the secondary volumes 'restore verify' creates). dev's primary\n" +
-			"volumes are never destroyed by this command.",
+		Long: `Stop the dev verification stack and delete ONLY volumes ending in
+_restored (the secondary volumes 'restore verify' creates). dev's primary
+volumes are never destroyed by this command.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := root.rejectEnvFlag(); err != nil {

@@ -357,10 +357,14 @@ func credentialFile(envName string, values map[string]string) string {
 
 func restoreManifest(now time.Time, res *BackupResult) string {
 	var b strings.Builder
-	b.WriteString("Domus secrets backup created " + now.UTC().Format(time.RFC3339) + "\n\n")
-	b.WriteString("THIS BUNDLE CONTAINS PLAINTEXT. Encrypt it before it leaves this\n" +
-		"machine, then destroy the plaintext original. Once encrypted, keep two\n" +
-		"copies in separate locations.\n\n")
+	b.WriteString("Domus secrets backup created ")
+	b.WriteString(now.UTC().Format(time.RFC3339))
+	b.WriteString("\n\n")
+	b.WriteString(`THIS BUNDLE CONTAINS PLAINTEXT. Encrypt it before it leaves this
+machine, then destroy the plaintext original. Once encrypted, keep two
+copies in separate locations.
+
+`)
 	for _, be := range res.Envs {
 		fmt.Fprintf(&b, "%s:\n", be.Name)
 		for _, f := range be.Files {

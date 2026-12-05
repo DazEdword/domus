@@ -50,10 +50,12 @@ func render(cfg Config) ([]byte, error) {
 		value := v.Field(i)
 		if field.Type.Kind() == reflect.Slice {
 			if value.Len() == 0 {
-				b.WriteString(key + ": []\n")
+				b.WriteString(key)
+				b.WriteString(": []\n")
 				continue
 			}
-			b.WriteString(key + ":\n")
+			b.WriteString(key)
+			b.WriteString(":\n")
 			seq, err := yaml.Marshal(value.Interface())
 			if err != nil {
 				return nil, fmt.Errorf("failed to render config file: %w", err)
@@ -63,7 +65,9 @@ func render(cfg Config) ([]byte, error) {
 			// one and the same file shape whether init or a later merge
 			// writes it.
 			for _, line := range strings.Split(strings.TrimRight(string(seq), "\n"), "\n") {
-				b.WriteString("  " + line + "\n")
+				b.WriteString("  ")
+				b.WriteString(line)
+				b.WriteByte('\n')
 			}
 			continue
 		}
@@ -72,7 +76,10 @@ func render(cfg Config) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to render config file: %w", err)
 		}
-		b.WriteString(key + ": " + strings.TrimRight(string(scalar), "\n") + "\n")
+		b.WriteString(key)
+		b.WriteString(": ")
+		b.WriteString(strings.TrimRight(string(scalar), "\n"))
+		b.WriteByte('\n')
 	}
 	return b.Bytes(), nil
 }
@@ -195,7 +202,9 @@ func yamlKey(field reflect.StructField) string {
 // writeComments emits a desc as a wrapped "# ..." comment block above a key.
 func writeComments(b *bytes.Buffer, desc string) {
 	for _, line := range strings.Split(wrapComment(desc), "\n") {
-		b.WriteString("# " + line + "\n")
+		b.WriteString("# ")
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
 }
 

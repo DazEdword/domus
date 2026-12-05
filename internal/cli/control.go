@@ -7,10 +7,10 @@ import (
 
 func newControlCommand(root *RootCommand) *cobra.Command {
 	cmd := groupCmd("control", "Prepare and verify the control node (this machine) for the project")
-	cmd.Long = "The control node is where the CLI runs: it seals vaults (sops + age),\n" +
-		"provisions the target, and ships files (git, rsync). These\n" +
-		"commands manage that toolchain through mise, against the pins in the\n" +
-		"project's generated mise.toml (single source of truth)."
+	cmd.Long = `The control node is where the CLI runs: it seals vaults (sops + age),
+provisions the target, and ships files (git, rsync). These
+commands manage that toolchain through mise, against the pins in the
+project's generated mise.toml (single source of truth).`
 	cmd.AddCommand(
 		newControlCheckCommand(root),
 		newControlInstallCommand(root),
@@ -23,10 +23,11 @@ func newControlCheckCommand(root *RootCommand) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
 		Short: "Verify control node tooling.",
-		Long: "Verify control node tooling against the project's generated mise.toml.\n" +
-			"Managed tools resolve mise first, then the system PATH; a native\n" +
-			"copy is reported as a shadow.\n" +
-			"Warnings exit 0; missing tools or a missing mise.toml exit 1.\n",
+		Long: `Verify control node tooling against the project's generated mise.toml.
+Managed tools resolve mise first, then the system PATH; a native
+copy is reported as a shadow.
+Warnings exit 0; missing tools or a missing mise.toml exit 1.
+`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.requireProject()
 			if err != nil {

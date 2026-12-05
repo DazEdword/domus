@@ -366,7 +366,11 @@ func fakeProjectWith(t *testing.T, names ...string) string {
 	var b strings.Builder
 	b.WriteString("environments:\n")
 	for _, n := range names {
-		b.WriteString("  " + n + ":\n    name: " + n + "\n")
+		b.WriteString("  ")
+		b.WriteString(n)
+		b.WriteString(":\n    name: ")
+		b.WriteString(n)
+		b.WriteByte('\n')
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(b.String()), 0o600))
 	return root

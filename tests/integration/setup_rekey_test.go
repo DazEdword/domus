@@ -42,7 +42,12 @@ func rotateIdentity(t *testing.T, sb sandbox, keepOld bool) (newPub, oldPriv str
 	if keepOld {
 		f, err := os.OpenFile(sb.ageKey, os.O_APPEND|os.O_WRONLY, 0o600)
 		require.NoError(t, err)
-		_, err = f.WriteString("\n" + oldPriv + "\n")
+		_, err = f.WriteString("\n")
+		require.NoError(t, err)
+		_, err = f.WriteString(oldPriv)
+		require.NoError(t, err)
+		_, err = f.WriteString("\n")
+		require.NoError(t, err)
 		require.NoError(t, f.Close())
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(sb.root, ".sops.yaml"),
