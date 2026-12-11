@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/dazedword/domus/internal/app"
@@ -210,13 +212,79 @@ func (c *RootCommand) customHelpWrapper(cmd *cobra.Command, configFile string) {
 	views.RenderHelp(ui.New(c.uiSettings(), c.out, c.in), helpOf(cmd))
 }
 
-// helpOf converts cobra's help into the plain data views.RenderHelp draws.
+// helpOf reads cobra's structured APIs into plain data — the same fields
+// and predicates its default usage template uses.
 func helpOf(cmd *cobra.Command) views.Help {
-	description := cmd.Long
-	if description == "" {
-		description = cmd.Short
+	h := views.Help{Description: cmp.Or(cmd.Long, cmd.Short)}
+	if cmd.Runnable() {
+		h.Usage = append(h.Usage, cmd.UseLine())
 	}
-	return views.Help{Description: description, Usage: cmd.UsageString()}
+	if cmd.HasAvailableSubCommands() {
+		h.Usage = append(h.Usage, cmd.CommandPath()+" [command]")
+		h.Footer = fmt.Sprintf("Use %q for more information about a command.", cmd.CommandPath()+" [command] --help")
+		for _, sub := range cmd.Commands() {
+			if sub.IsAvailableCommand() || sub.Name() == "help" {
+				h.Commands = append(h.Commands, views.HelpItem{Key: "  " + sub.Name(), Value: sub.Short})
+			}
+		}
+	}
+	h.Flags = helpFlags(cmd.LocalFlags())
+	h.GlobalFlags = helpFlags(cmd.InheritedFlags())
+	return h
+}
+
+// helpFlags mirrors pflag's usage column (FlagUsagesWrapped's layout)
+// from exported fields.
+func helpFlags(flags *pflag.FlagSet) []views.HelpItem {
+	var items []views.HelpItem
+	flags.VisitAll(func(f *pflag.Flag) {
+		if f.Hidden {
+			return
+		}
+		key := fmt.Sprintf("      --%s", f.Name)
+		if f.Shorthand != "" && f.ShorthandDeprecated == "" {
+			key = fmt.Sprintf("  -%s, --%s", f.Shorthand, f.Name)
+		}
+		varname, usage := pflag.UnquoteUsage(f)
+		if varname != "" {
+			key += " " + varname
+		}
+		if f.NoOptDefVal != "" && !boolNoOpt(f) {
+			key += "[=" + f.NoOptDefVal + "]"
+		}
+		value := usage
+		if def := defaultAnnotation(f); def != "" {
+			value += " (default " + def + ")"
+		}
+		items = append(items, views.HelpItem{Key: key, Value: value})
+	})
+	return items
+}
+
+func boolNoOpt(f *pflag.Flag) bool {
+	return (f.Value.Type() == "bool" || f.Value.Type() == "boolfunc") && f.NoOptDefVal == "true"
+}
+
+// defaultAnnotation reproduces pflag's "(default ...)": quoted strings,
+// hidden at the type's zero value.
+func defaultAnnotation(f *pflag.Flag) string {
+	switch f.Value.Type() {
+	case "bool", "boolfunc":
+		if f.DefValue == "false" {
+			return ""
+		}
+		return f.DefValue
+	case "string":
+		if f.DefValue == "" {
+			return ""
+		}
+		return strconv.Quote(f.DefValue)
+	default:
+		if f.DefValue == "" || f.DefValue == "0" || f.DefValue == "[]" || f.DefValue == "0s" {
+			return ""
+		}
+		return f.DefValue
+	}
 }
 
 // uiSettings resolves the renderer settings from Viper; NO_COLOR and

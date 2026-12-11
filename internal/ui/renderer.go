@@ -54,6 +54,10 @@ type Renderer interface {
 	Warn(text string)
 	Error(text string)
 	Note(text string)
+	// Info and Faint paint text instead of writing a line: they compose
+	// colored spans inside one line, where the line roles cannot reach.
+	Info(text string) string
+	Faint(text string) string
 	Blank()
 	Table(t Table)
 	// Checklist renders derived status rows (the onboard.Report mapping
@@ -165,16 +169,18 @@ var (
 	_ Interruptible = (*plain)(nil)
 )
 
-func (r *styled) Header(text string)  { writeLine(r.out, r.styles.Header.Render(text)) }
-func (r *styled) Step(text string)    { writeLine(r.out, r.styles.Info.Render("==> "+text)) }
-func (r *styled) Success(text string) { writeLine(r.out, r.styles.Success.Render("\u2713 "+text)) }
-func (r *styled) Warn(text string)    { writeLine(r.out, r.styles.Warn.Render("\u26a0 "+text)) }
-func (r *styled) Error(text string)   { writeLine(r.out, r.styles.Error.Render("\u2717 "+text)) }
-func (r *styled) Note(text string)    { writeLine(r.out, r.styles.Dim.Render(text)) }
-func (r *styled) Blank()              { writeLine(r.out, "") }
-func (r *styled) Plain() bool         { return false }
-func (r *styled) Out() io.Writer      { return r.out }
-func (r *styled) In() io.Reader       { return r.in }
+func (r *styled) Header(text string)       { writeLine(r.out, r.styles.Header.Render(text)) }
+func (r *styled) Step(text string)         { writeLine(r.out, r.styles.Info.Render("==> "+text)) }
+func (r *styled) Success(text string)      { writeLine(r.out, r.styles.Success.Render("\u2713 "+text)) }
+func (r *styled) Warn(text string)         { writeLine(r.out, r.styles.Warn.Render("\u26a0 "+text)) }
+func (r *styled) Error(text string)        { writeLine(r.out, r.styles.Error.Render("\u2717 "+text)) }
+func (r *styled) Note(text string)         { writeLine(r.out, r.styles.Dim.Render(text)) }
+func (r *styled) Info(text string) string  { return r.styles.Info.Render(text) }
+func (r *styled) Faint(text string) string { return r.styles.Dim.Render(text) }
+func (r *styled) Blank()                   { writeLine(r.out, "") }
+func (r *styled) Plain() bool              { return false }
+func (r *styled) Out() io.Writer           { return r.out }
+func (r *styled) In() io.Reader            { return r.in }
 
 func (r *styled) Table(t Table) {
 	rows := t.Rows
@@ -237,16 +243,18 @@ func NewPlain(out io.Writer, in io.Reader) Renderer {
 	return &plain{out: out, in: in, br: lineReader(in)}
 }
 
-func (r *plain) Header(text string)  { writeLine(r.out, text) }
-func (r *plain) Step(text string)    { writeLine(r.out, "==> "+text) }
-func (r *plain) Success(text string) { writeLine(r.out, "OK: "+text) }
-func (r *plain) Warn(text string)    { writeLine(r.out, "WARN: "+text) }
-func (r *plain) Error(text string)   { writeLine(r.out, "ERROR: "+text) }
-func (r *plain) Note(text string)    { writeLine(r.out, text) }
-func (r *plain) Blank()              { writeLine(r.out, "") }
-func (r *plain) Plain() bool         { return true }
-func (r *plain) Out() io.Writer      { return r.out }
-func (r *plain) In() io.Reader       { return r.in }
+func (r *plain) Header(text string)       { writeLine(r.out, text) }
+func (r *plain) Step(text string)         { writeLine(r.out, "==> "+text) }
+func (r *plain) Success(text string)      { writeLine(r.out, "OK: "+text) }
+func (r *plain) Warn(text string)         { writeLine(r.out, "WARN: "+text) }
+func (r *plain) Error(text string)        { writeLine(r.out, "ERROR: "+text) }
+func (r *plain) Note(text string)         { writeLine(r.out, text) }
+func (r *plain) Info(text string) string  { return text }
+func (r *plain) Faint(text string) string { return text }
+func (r *plain) Blank()                   { writeLine(r.out, "") }
+func (r *plain) Plain() bool              { return true }
+func (r *plain) Out() io.Writer           { return r.out }
+func (r *plain) In() io.Reader            { return r.in }
 
 func (r *plain) Table(t Table) {
 	w := tabwriter.NewWriter(r.out, 0, 0, 2, ' ', 0)
