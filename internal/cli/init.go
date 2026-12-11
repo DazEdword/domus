@@ -76,8 +76,9 @@ existing file idempotently.`,
 // verdicts belong to 'domus onboard' and 'domus status', never to the
 // wizard that feeds them.
 func renderHandoff(root *RootCommand) {
-	root.render.Note("Continue the walk:  domus onboard")
-	root.render.Note("Read the derived checklist without walking:  domus status")
+	root.render.Note("The project manifest has been crated successfully!")
+	root.render.Note("Continue the onboarding journey by running:  domus onboard")
+	root.render.Note("Read the onboarding checklist without starting the onboarding process with:  domus status")
 	root.render.Blank()
 }
 
@@ -97,7 +98,7 @@ func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) 
 	if created, err := project.SeedGitIgnore(paths.ProjectRoot); err != nil {
 		root.render.Warn("Could not seed .gitignore: " + err.Error())
 	} else if created {
-		root.render.Note("Created .gitignore (age keys and plaintext secrets stay out of git)")
+		root.render.Note("Created .gitignore (make sure age keys and plaintext secrets stay out of git!)")
 	}
 	return res, nil
 }

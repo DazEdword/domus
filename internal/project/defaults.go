@@ -37,8 +37,10 @@ type ConfigLoader interface {
 //
 // Deliberately absent: branding and app_timezone. Those are personalization,
 // not repo-owned pins — the wizard prompts for them, and a directory without
-// a project.yaml opens those prompts empty (timezone alone keeps Etc/UTC), so
-// nothing seeds a product name into the user's own project identity.
+// a project.yaml opens those prompts empty (the timezone prompt instead
+// opens with this machine's detected zone, or demands an answer when
+// nothing is detectable — never a silent Etc/UTC), so nothing seeds a
+// product name into the user's own project identity.
 func DefaultBase() config.Shared {
 	return config.Shared{
 		Images: config.Images{

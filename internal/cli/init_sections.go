@@ -102,20 +102,46 @@ func (w *projectWizard) yourProject(a *project.Answers) error {
 
 func (w *projectWizard) identity(a *project.Answers) error {
 	if err := w.Group("Identity and network",
-		w.RequiredInput("Primary domain", &a.Domain),
+		w.guardedInput("Primary domain", &a.Domain, project.ValidateDomain).
+			Description("A top-level domain (example.com) or a subdomain (cloud.example.com)."),
 		w.Input("Auth realm", &a.Realm).
-			Description("The name shown on login pages — every environment uses it."),
-		w.Input("Admin email", &a.AdminEmail).Placeholder(a.DefaultAdminEmail()),
-		w.Input("TLS registration email", &a.AcmeEmail).Placeholder(a.DefaultAcmeEmail()),
-		w.Input("Local timezone", &a.Timezone),
+			Description("The name shown on login pages."),
 	); err != nil {
 		return err
 	}
 	if err := requireAnswered("Primary domain", a.Domain); err != nil {
 		return err
 	}
+
+	if a.AdminEmail == "" {
+		a.AdminEmail = "admin@" + a.Domain
+	}
+	if err := w.Group("Identity and network",
+		w.guardedInput("Admin email", &a.AdminEmail, project.ValidateEmail).
+			Description("Family admin — owner of certificate notices, backups and support mail."),
+	); err != nil {
+		return err
+	}
+	// The admin answer becomes the TLS email suggestion
+	if a.AcmeEmail == "" {
+		a.AcmeEmail = a.AdminEmail
+	}
+
+	if err := w.Group("Identity and network",
+		w.guardedInput("TLS registration email", &a.AcmeEmail, project.ValidateEmail).
+			Description("Where the certificate authority sends expiry notices."),
+		w.guardedInput("Local timezone", &a.Timezone, project.ValidateTimezone).
+			Description("Where the family lives (e.g. Europe/Madrid)."),
+	); err != nil {
+		return err
+	}
+
 	a.Normalize()
-	return nil
+
+	if err := project.ValidateDomain(a.Domain); err != nil {
+		return err
+	}
+	return project.ValidateTimezone(a.Timezone)
 }
 
 func (w *projectWizard) hostnames(a *project.Answers) error {
@@ -147,8 +173,11 @@ func (w *projectWizard) mail(a *project.Answers) error {
 	if a.SMTPPort == "" {
 		a.SMTPPort = project.DefaultSMTPPort
 	}
+
+	a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 	if err := w.Group("SMTP settings",
-		w.RequiredInput("SMTP host", &a.SMTPHost),
+		w.guardedInput("SMTP host", &a.SMTPHost, project.ValidateHost).
+			Description("The relay that sends your mail — hostname (smtp.gmail.com) or IP. The port has its own answer."),
 		w.Input("SMTP port", &a.SMTPPort),
 		w.Input("SMTP user / from address", &a.SMTPUser).Placeholder(a.DefaultSMTPUser()),
 	); err != nil {
@@ -157,13 +186,13 @@ func (w *projectWizard) mail(a *project.Answers) error {
 	if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
 		return err
 	}
-	return nil
+	return project.ValidateHost(a.SMTPHost)
 }
 
 func (w *projectWizard) family(a *project.Answers) error {
 	count := strconv.Itoa(a.VisibleUserCount())
 	if err := w.Group("Family accounts",
-		w.Input("How many family members will use this?", &count),
+		w.Input("How many family members will use domus?", &count),
 	); err != nil {
 		return err
 	}
@@ -180,9 +209,23 @@ func (w *projectWizard) family(a *project.Answers) error {
 	}
 	for i := 0; i < a.VisibleUserCount(); i++ {
 		user := &a.Users[i]
+		// first user prefilled with admin details
+		if user.ID == "" && i == 0 {
+			user.Admin = true
+			user.Email = a.AdminEmail
+		}
+
+		prevName := user.Name
 		if err := w.Group(fmt.Sprintf("Family member %d", i+1),
-			w.RequiredInput("Login id", &user.ID),
-			w.Input("Display name", &user.Name),
+			w.Input("Display name", &user.Name).
+				Description("What the family sees, e.g. Jane Doe, John, Dad."),
+		); err != nil {
+			return err
+		}
+		user.GenerateID(prevName)
+		if err := w.Group(fmt.Sprintf("Family member %d", i+1),
+			w.RequiredInput("Login id", &user.ID).
+				Description("The username they log in with."),
 			w.Input("Email", &user.Email),
 			huh.NewConfirm().Title("Administrator?").Value(&user.Admin),
 		); err != nil {

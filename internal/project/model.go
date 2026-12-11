@@ -289,6 +289,17 @@ func (a *Answers) GenerateRealm(prevName string) {
 	}
 }
 
+// GenerateID derives a member's login id from their display name the way
+// GenerateSlug derives the machine slug from the project name: the login
+// follows name edits until it is hand-typed, and a cleared name empties
+// the suggestion so the prompt insists on an answer. "Jane Doe" suggests
+// jane-doe; "Jane" suggests jane.
+func (u *UserAnswer) GenerateID(prevName string) {
+	if u.ID == "" || u.ID == projectSlugFrom(prevName) {
+		u.ID = projectSlugFrom(u.Name)
+	}
+}
+
 // Normalize resolves the collected answers into a stable shape: derived
 // emails, junk ports sanitized, "none" repository disabled, mount points
 // defaulted. Idempotent; safe to call repeatedly.
@@ -297,13 +308,14 @@ func (a *Answers) Normalize() {
 		a.ProjectSlug = projectSlugFrom(a.ProjectName)
 	}
 	a.Realm = a.DefaultRealm()
+	a.Domain = strings.ToLower(strings.TrimSpace(a.Domain))
 	a.AdminEmail = a.DefaultAdminEmail()
 	a.AcmeEmail = orDefault(a.AcmeEmail, a.AdminEmail)
-	a.Timezone = orDefault(a.Timezone, config.DefaultTimezone)
+	a.Timezone = orDefault(strings.TrimSpace(a.Timezone), config.DefaultTimezone)
 	a.UserCount = a.VisibleUserCount()
 
 	if a.SMTPEnabled {
-		a.SMTPHost = strings.TrimSpace(a.SMTPHost)
+		a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 		port, err := strconv.Atoi(strings.TrimSpace(a.SMTPPort))
 		if err != nil || port < 1 || port > 65535 {
 			a.SMTPPort = DefaultSMTPPort
