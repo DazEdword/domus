@@ -1,14 +1,14 @@
 # Security Policy
 
-Domus manages the keys to a family's self-hosted cloud — sops/age vaults, SSH
-hardening, edge TLS, backups — so security reports get priority treatment.
+Domus is a project built with privacy, transparency, and security in mind.
+Any security reports will get priority treatment.
 
 ## Supported Versions
 
 Domus is pre-1.0 and moves fast; only the **latest release** is supported.
 Fixes ship forward in the next release (the pipeline auto-tags from `main`),
 and older 0.x releases are not backported. If you are pinned to an older
-version, upgrade before reporting — many issues are already gone.
+version, please upgrade before reporting.
 
 ## Reporting a Vulnerability
 
@@ -16,24 +16,28 @@ Use **private vulnerability reporting** on GitHub: open a report from the
 [security tab](https://github.com/DazEdword/domus/security/advisories/new).
 The report is visible only to you and the maintainer, and you can collaborate
 on a fix privately. If GitHub is unavailable to you, email
-support@domuscloud.cc — no PGP key yet, so don't include live secrets in
+support@domuscloud.cc. Please don't include live secrets in
 the first message; describe the issue and we'll arrange a channel.
 
 Please **don't** open a public issue, PR, or discussion with the details
 before triage.
 
-| Commitment               | Target                                                                                           |
-| ------------------------ | ------------------------------------------------------------------------------------------------ |
-| Triage / acknowledgement | Within 7 days                                                                                    |
-| Fix targeted             | ~30 days for high/critical; timeline agreed with the reporter                                    |
-| Disclosure               | Coordinated: private advisory until the fix ships, or 90 days from report, whichever comes first |
-| Credit                   | Reporter named in the advisory, if they want to be                                               |
+| Commitment | Target |
+|------------|--------|
+| Credit | Reporter named in the advisory, if they want to be. |
+| Acknowledgement | We aim to acknowledge security reports as soon as reasonably possible. |
+| Initial Assessment | Reports will be reviewed based on severity, impact, and available maintainer capacity. |
+| Communication | We will make reasonable efforts to keep the reporter informed of significant developments. |
+| Remediation | Confirmed vulnerabilities will be addressed as appropriate, prioritising severity and impact. |
+| Disclosure | We will coordinate public disclosure with the reporter where practical, taking affected users' safety into account. |
+| Security Advisories | Relevant security fixes and advisories will be published through the repository's established channels. |
+| Supported Versions | Security fixes will be considered for actively maintained versions, subject to maintainer availability. |
 
 ## Scope
 
 **In scope** — findings you can report through the channel above:
 
-- The `domus` CLI itself: command/path traversal, secret material leaking
+- The `domus` CLI itself: commands, secret material leaking
   into logs, shell history, world-readable files, or process listings;
   insecure defaults in the compose/Ansible/Caddy/Caddyfile templates it
   renders.
@@ -45,7 +49,7 @@ before triage.
 **Out of scope**:
 
 - Your deployment after you change it: custom compose overrides, app vulns
-  in upstream services (Immich, Seafile, AFFiNE, Firefly III, …) — report
+  in upstream services (Immich, Seafile, AFFiNE, Firefly III…). Please report
   those to their projects.
 - Attacks that require already-possessing your age private keys, your ops
   machine's shell, or your Backup Key.
@@ -55,7 +59,7 @@ before triage.
 
 ## The Threat Model (how domus is designed to protect you)
 
-- **Client-side encryption, always.** Environment secrets live as sops+age
+- **Client-side encryption.** Environment secrets live as sops+age
   vaults (`deploy/env/secrets.<env>.enc.yaml`). The age private keys stay on
   the ops machine under `.sops/` (gitignored, and `.gitignore` + CI secret
   scanning both enforce they never get committed). Plaintext is materialized
@@ -72,10 +76,7 @@ before triage.
 ## Supply Chain
 
 - Releases build only from `main` commits, on GitHub-hosted runners, via
-  GoReleaser. The pipeline stores **no long-lived tokens**: the release tag
-  is pushed with the job's `GITHUB_TOKEN` and the signing run is started
-  with `workflow_dispatch`, so nothing can be exfiltrated from repo secrets
-  that isn't needed, and no PAT can outlive the workflow.
+  GoReleaser.
 - Every release's checksum file is signed **keyless with Sigstore/cosign**,
   binding each artifact set to this repo's `release.yml` workflow run at the
   release tag (identity `release.yml@refs/tags/vX.Y.Z` from v0.55.0 onward).
@@ -91,4 +92,4 @@ before triage.
 
 TruffleHog secret scanning and Trivy run on every PR (`verify.yml`);
 Dependabot opens update PRs for Go modules, Actions, and Docker bases.
-A finding here is a normal bug — open a regular issue, not a private report.
+A finding here is a normal bug, please open a regular issue, not a private report.
