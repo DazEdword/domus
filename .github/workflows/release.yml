@@ -30,7 +30,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+          # -R is required: this step runs before checkout, so gh has no git
+          # remote to infer the repo from, and the silenced failure used to
+          # let queued duplicates rebuild instead of no-opping (run 10)
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "Release ${GITHUB_REF_NAME} already published; skipping." >> "$GITHUB_STEP_SUMMARY"
             echo exists=true >> "$GITHUB_OUTPUT"
           fi
@@ -64,7 +67,9 @@ jobs:
           cosign-release: v3.1.6
 
       - name: Run GoReleaser
+        id: goreleaser
         if: steps.existing.outputs.exists != 'true'
+        continue-on-error: true # a first-attempt flake must not redden the job if the retry publishes
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
@@ -76,11 +81,11 @@ jobs:
       # sigstore's public Rekor log flakes with 5xx under load, and it dies
       # signing before any release is created, so a clean retry is safe
       - name: Wait out a sigstore hiccup
-        if: failure() && steps.existing.outputs.exists != 'true'
+        if: steps.goreleaser.outcome == 'failure' && steps.existing.outputs.exists != 'true'
         run: sleep 120
 
       - name: Run GoReleaser (retry)
-        if: failure() && steps.existing.outputs.exists != 'true'
+        if: steps.goreleaser.outcome == 'failure' && steps.existing.outputs.exists != 'true'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
