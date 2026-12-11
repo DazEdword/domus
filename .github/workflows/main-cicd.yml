@@ -99,10 +99,18 @@ jobs:
           # goreleaser publishes last, so a running build looks the same.
           if gh release view "${NEXT}" > /dev/null 2>&1; then
             echo "Release ${NEXT} already published; nothing to do." >> "$GITHUB_STEP_SUMMARY"
-          elif live="$(gh api "repos/:owner/:repo/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=20" --jq ".workflow_runs[] | select(.head_branch == \"${NEXT}\" and (.status == 'queued' or .status == 'in_progress')) | .id" 2>/dev/null | head -1)" && [ -n "${live}" ]; then
-            echo "Release ${NEXT} not out yet, but dispatch ${live} is alive; not re-dispatching." >> "$GITHUB_STEP_SUMMARY"
           else
-            # dispatch keeps github.ref = the tag, i.e. the per-tag cosign identity
-            gh workflow run release.yml --ref "${NEXT}"
-            echo "Dispatched release.yml on ${NEXT}." >> "$GITHUB_STEP_SUMMARY"
+            # gh's jq rejects single-quoted strings; keep \" here.
+            live="$(gh api "repos/:owner/:repo/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=20" --jq ".workflow_runs[] | select(.head_branch == \"${NEXT}\" and (.status == \"queued\" or .status == \"in_progress\")) | .id" 2>/dev/null | head -1)" || {
+              # fail closed: an unknown state must not risk a double release
+              echo "::warning::couldn't list release.yml runs; not dispatching to avoid a double release. Check whether Release ${NEXT} needs a manual dispatch."
+              exit 0
+            }
+            if [ -n "${live}" ]; then
+              echo "Release ${NEXT} not out yet, but dispatch ${live} is alive; not re-dispatching." >> "$GITHUB_STEP_SUMMARY"
+            else
+              # dispatch keeps github.ref = the tag, i.e. the per-tag cosign identity
+              gh workflow run release.yml --ref "${NEXT}"
+              echo "Dispatched release.yml on ${NEXT}." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
