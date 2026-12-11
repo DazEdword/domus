@@ -94,9 +94,13 @@ jobs:
               -f ref="refs/tags/${NEXT}" -f sha="${GITHUB_SHA}" > /dev/null
           fi
 
-          # a tag is not a release: recover a dispatch that died earlier
+          # a tag is not a release: recover a dispatch that died earlier.
+          # a missing release only means "died" once no dispatch is alive:
+          # goreleaser publishes last, so a running build looks the same.
           if gh release view "${NEXT}" > /dev/null 2>&1; then
             echo "Release ${NEXT} already published; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          elif live="$(gh api "repos/:owner/:repo/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=20" --jq ".workflow_runs[] | select(.head_branch == \"${NEXT}\" and (.status == 'queued' or .status == 'in_progress')) | .id" 2>/dev/null | head -1)" && [ -n "${live}" ]; then
+            echo "Release ${NEXT} not out yet, but dispatch ${live} is alive; not re-dispatching." >> "$GITHUB_STEP_SUMMARY"
           else
             # dispatch keeps github.ref = the tag, i.e. the per-tag cosign identity
             gh workflow run release.yml --ref "${NEXT}"
