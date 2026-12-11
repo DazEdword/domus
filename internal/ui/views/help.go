@@ -12,8 +12,8 @@ func writeLine(w io.Writer, s string) { write(w, s); write(w, "\n") }
 
 func write(w io.Writer, s string) { _, _ = io.WriteString(w, s) }
 
-// Help is one command's help as plain data, built by the CLI from
-// cobra's structured APIs; the view only lays it out.
+// Help is one command's help as plain data, built by the CLI from cobra's
+// structured APIs; the view only lays it out.
 type Help struct {
 	Description string
 	Usage       []string
@@ -30,8 +30,6 @@ type HelpItem struct {
 	Value string
 }
 
-const columnGap = 2
-
 // RenderHelp has one code path for both modes: the plain renderer's role
 // methods are identity, so styling is decided by which ui.Renderer
 // arrives.
@@ -46,35 +44,29 @@ func RenderHelp(r ui.Renderer, h Help) {
 			writeLine(r.Out(), "  "+r.Info(line))
 		}
 	}
-	sections := []struct {
-		title string
-		items []HelpItem
-	}{
-		{"Available Commands:", h.Commands},
-		{"Flags:", h.Flags},
-		{"Global Flags:", h.GlobalFlags},
-	}
-	for _, section := range sections {
-		if len(section.items) == 0 {
-			continue
-		}
-		r.Blank()
-		r.Header(section.title)
-		renderHelpRows(r, section.items)
-	}
+	helpSection(r, "Available Commands:", h.Commands)
+	helpSection(r, "Flags:", h.Flags)
+	helpSection(r, "Global Flags:", h.GlobalFlags)
 	if h.Footer != "" {
 		r.Blank()
 		writeLine(r.Out(), r.Faint(h.Footer))
 	}
 }
 
-func renderHelpRows(r ui.Renderer, items []HelpItem) {
+// helpSection lays out one aligned block: keys padded to the widest item
+// plus a two-column gap, the pflag convention.
+func helpSection(r ui.Renderer, title string, items []HelpItem) {
+	if len(items) == 0 {
+		return
+	}
+	r.Blank()
+	r.Header(title)
 	width := 0
 	for _, item := range items {
 		width = max(width, len(item.Key))
 	}
 	for _, item := range items {
-		gap := strings.Repeat(" ", width-len(item.Key)+columnGap)
+		gap := strings.Repeat(" ", width-len(item.Key)+2)
 		writeLine(r.Out(), r.Info(item.Key)+gap+r.Faint(item.Value))
 	}
 }

@@ -234,57 +234,44 @@ func helpOf(cmd *cobra.Command) views.Help {
 }
 
 // helpFlags mirrors pflag's usage column (FlagUsagesWrapped's layout)
-// from exported fields.
+// for the flag types this CLI registers: bool and string, with or
+// without shorthand.
 func helpFlags(flags *pflag.FlagSet) []views.HelpItem {
 	var items []views.HelpItem
 	flags.VisitAll(func(f *pflag.Flag) {
 		if f.Hidden {
 			return
 		}
-		key := fmt.Sprintf("      --%s", f.Name)
-		if f.Shorthand != "" && f.ShorthandDeprecated == "" {
-			key = fmt.Sprintf("  -%s, --%s", f.Shorthand, f.Name)
+		key := "      --" + f.Name
+		if f.Shorthand != "" {
+			key = "  -" + f.Shorthand + ", --" + f.Name
 		}
 		varname, usage := pflag.UnquoteUsage(f)
 		if varname != "" {
 			key += " " + varname
 		}
-		if f.NoOptDefVal != "" && !boolNoOpt(f) {
-			key += "[=" + f.NoOptDefVal + "]"
-		}
-		value := usage
 		if def := defaultAnnotation(f); def != "" {
-			value += " (default " + def + ")"
+			usage += " (default " + def + ")"
 		}
-		items = append(items, views.HelpItem{Key: key, Value: value})
+		items = append(items, views.HelpItem{Key: key, Value: usage})
 	})
 	return items
 }
 
-func boolNoOpt(f *pflag.Flag) bool {
-	return (f.Value.Type() == "bool" || f.Value.Type() == "boolfunc") && f.NoOptDefVal == "true"
-}
-
-// defaultAnnotation reproduces pflag's "(default ...)": quoted strings,
+// defaultAnnotation mirrors pflag's "(default ...)": quoted for strings,
 // hidden at the type's zero value.
 func defaultAnnotation(f *pflag.Flag) string {
-	switch f.Value.Type() {
-	case "bool", "boolfunc":
-		if f.DefValue == "false" {
-			return ""
-		}
-		return f.DefValue
-	case "string":
+	if f.Value.Type() == "string" {
 		if f.DefValue == "" {
 			return ""
 		}
 		return strconv.Quote(f.DefValue)
-	default:
-		if f.DefValue == "" || f.DefValue == "0" || f.DefValue == "[]" || f.DefValue == "0s" {
-			return ""
-		}
-		return f.DefValue
 	}
+	switch f.DefValue {
+	case "", "0", "false":
+		return ""
+	}
+	return f.DefValue
 }
 
 // uiSettings resolves the renderer settings from Viper; NO_COLOR and
