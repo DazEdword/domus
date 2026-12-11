@@ -438,13 +438,14 @@ CI/CD pipelines:
 - **`pr-lint.yml`** — PR title and label validation
 - **`pr-pipeline.yml`** — Full PR CI pipeline
 - **`main-cicd.yml`** — Main branch continuous integration and deployment;
-  its `tag` job computes the next version with svu and pushes the release
-  tag using the `RELEASE_TOKEN` repo secret (a fine-grained PAT with
-  `contents: write` — `GITHUB_TOKEN` can't trigger workflows, which is what
-  the tag push must do)
+  its `tag` job computes the next version with svu, pushes the release tag
+  with `GITHUB_TOKEN`, and dispatches `release.yml` on that tag
+  (`workflow_dispatch` is one of the documented trigger exceptions for
+  `GITHUB_TOKEN` events; no PAT secret lives in this repo)
 - **`release.yml`** — Release pipeline using GoReleaser; triggered by the
-  release tag push from the `tag` job in `main-cicd.yml` (tag deletions are
-  skipped), so each artifact's cosign identity is
+  dispatch from the `tag` job in `main-cicd.yml` (or a human tag push; tag
+  deletions are skipped). Dispatched runs carry the tag as `github.ref`, so
+  each artifact's cosign identity stays
   `release.yml@refs/tags/vX.Y.Z` — from v0.55.0 onward; earlier releases
   were signed with the `refs/heads/main` identity
 

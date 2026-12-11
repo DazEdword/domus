@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read # the tag job opts into write below
+
 jobs:
   build-test:
     uses: ./.github/workflows/build-and-test.yml
@@ -37,14 +40,13 @@ jobs:
     runs-on: ubuntu-latest
     concurrency: tag # consecutive pushes must not race on one version
     permissions:
-      contents: read # the tag push itself authenticates with RELEASE_TOKEN, not GITHUB_TOKEN
+      contents: write # push the release tag, authenticated by GITHUB_TOKEN
+      actions: write # dispatch release.yml on that tag
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          # checkout with the PAT so the remote is credentialed for the push
-          token: ${{ secrets.RELEASE_TOKEN }}
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -54,20 +56,21 @@ jobs:
       - name: Install svu
         run: go install github.com/caarlos0/svu/v3@v3.4.1
 
-      - name: Calculate next version
-        id: version
-        run: echo "next=$(svu next)" >> "$GITHUB_OUTPUT"
-
-      - name: Push tag (triggers release.yml)
+      - name: Tag and dispatch release
         env:
-          NEXT: ${{ steps.version.outputs.next }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          NEXT=$(svu next)
           if git tag -l "${NEXT}" | grep -q .; then
             echo "No release needed: \`${NEXT}\` already exists (no feat/fix/breaking commits since last tag)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git tag "${NEXT}"
-          # Must be pushed with a real user token (fine-grained PAT, contents:
-          # write): events created with GITHUB_TOKEN never trigger workflows,
-          # so release.yml's `on: push: tags` would stay silent.
           git push origin "refs/tags/${NEXT}"
+          # The tag push runs as GitHub Actions, so it deliberately starts no
+          # workflow run. workflow_dispatch is one of the documented trigger
+          # exceptions: the dispatched release.yml sees github.ref =
+          # refs/tags/${NEXT}, which keeps the per-tag cosign identity
+          # (release.yml@refs/tags/vX.Y.Z) — and no long-lived PAT lives in
+          # this repo's secrets.
+          gh workflow run release.yml --ref "${NEXT}"
