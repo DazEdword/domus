@@ -12,7 +12,33 @@ jobs:
   verify:
     uses: ./.github/workflows/verify.yml
 
+  # e2e jobs take a while, run them only when strictly necessary (services changes)
+  services-filter:
+    name: Detect service changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists PR files via the API (no checkout)
+    outputs:
+      services: ${{ steps.filter.outputs.services }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            services:
+              - 'internal/assets/**'
+              - 'project.sample.yaml'
+              - 'magefiles/demo.go'
+              - 'tests/e2e/**'
+              - '.github/workflows/e2e.yml'
+              - '.github/workflows/pr-pipeline.yml'
+
   e2e:
+    needs: services-filter
+    if: >
+      needs.services-filter.outputs.services == 'true' ||
+      contains(github.event.pull_request.labels.*.name, 'run-e2e')
     uses: ./.github/workflows/e2e.yml
     secrets: inherit
 
