@@ -67,10 +67,5 @@ jobs:
           fi
           git tag "${NEXT}"
           git push origin "refs/tags/${NEXT}"
-          # The tag push runs as GitHub Actions, so it deliberately starts no
-          # workflow run. workflow_dispatch is one of the documented trigger
-          # exceptions: the dispatched release.yml sees github.ref =
-          # refs/tags/${NEXT}, which keeps the per-tag cosign identity
-          # (release.yml@refs/tags/vX.Y.Z) — and no long-lived PAT lives in
-          # this repo's secrets.
+
           gh workflow run release.yml --ref "${NEXT}"
