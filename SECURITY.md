@@ -16,7 +16,7 @@ Use **private vulnerability reporting** on GitHub: open a report from the
 [security tab](https://github.com/DazEdword/domus/security/advisories/new).
 The report is visible only to you and the maintainer, and you can collaborate
 on a fix privately. If GitHub is unavailable to you, email
-eduardo@gottabegarabi.com — no PGP key yet, so don't include live secrets in
+support@domuscloud.cc — no PGP key yet, so don't include live secrets in
 the first message; describe the issue and we'll arrange a channel.
 
 Please **don't** open a public issue, PR, or discussion with the details
