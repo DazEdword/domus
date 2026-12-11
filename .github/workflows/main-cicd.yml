@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build-test:
     uses: ./.github/workflows/build-and-test.yml
@@ -15,17 +18,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "^1.27.4"
 
       - name: Validate goreleaser config
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
           version: v2.15.4
@@ -35,39 +38,60 @@ jobs:
     name: Tag release
     needs: [build-test, verify, release-dry-run]
     runs-on: ubuntu-latest
-    concurrency: tag # consecutive pushes must not race on one version
+    concurrency:
+      group: tag
+      cancel-in-progress: false
     permissions:
-      contents: read # the tag push itself authenticates with RELEASE_TOKEN, not GITHUB_TOKEN
+      contents: write # create the tag via the refs API
+      actions: write # dispatch release.yml
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-          # checkout with the PAT so the remote is credentialed for the push
-          token: ${{ secrets.RELEASE_TOKEN }}
+          persist-credentials: false # keep the write token out of .git/config
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "^1.27.4"
 
       - name: Install svu
         run: go install github.com/caarlos0/svu/v3@v3.4.1
 
-      - name: Calculate next version
-        id: version
-        run: echo "next=$(svu next)" >> "$GITHUB_OUTPUT"
-
-      - name: Push tag (triggers release.yml)
+      - name: Tag and dispatch release
         env:
-          NEXT: ${{ steps.version.outputs.next }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git tag -l "${NEXT}" | grep -q .; then
-            echo "No release needed: \`${NEXT}\` already exists (no feat/fix/breaking commits since last tag)." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          set -euo pipefail
+
+          # release the commit CI tested, not a later head
+          NEXT="$(svu next)"
+          if [[ ! "$NEXT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::svu produced an unusable version: '${NEXT}'"
+            exit 1
           fi
-          git tag "${NEXT}"
-          # Must be pushed with a real user token (fine-grained PAT, contents:
-          # write): events created with GITHUB_TOKEN never trigger workflows,
-          # so release.yml's `on: push: tags` would stay silent.
-          git push origin "refs/tags/${NEXT}"
+
+          # gh prints 404 bodies on stdout; trust only the exit code
+          if ! tag_sha="$(gh api "repos/:owner/:repo/git/ref/tags/${NEXT}" --jq .object.sha 2>/dev/null)"; then
+            tag_sha=""
+          fi
+          if [ -n "${tag_sha}" ]; then
+            if [ "${tag_sha}" != "${GITHUB_SHA}" ]; then
+              echo "::error::${NEXT} exists at ${tag_sha}, not at the tested commit; refusing to move a release tag"
+              exit 1
+            fi
+            echo "Tag ${NEXT} already at this commit; skipping creation." >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh api repos/:owner/:repo/git/refs \
+              -f ref="refs/tags/${NEXT}" -f sha="${GITHUB_SHA}" > /dev/null
+          fi
+
+          # a tag is not a release: recover a dispatch that died earlier
+          if gh release view "${NEXT}" > /dev/null 2>&1; then
+            echo "Release ${NEXT} already published; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # dispatch keeps github.ref = the tag, i.e. the per-tag cosign identity
+            gh workflow run release.yml --ref "${NEXT}"
+            echo "Dispatched release.yml on ${NEXT}." >> "$GITHUB_STEP_SUMMARY"
+          fi

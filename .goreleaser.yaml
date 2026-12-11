@@ -25,8 +25,9 @@ checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
 
 # keyless Sigstore signing, verifying provenance from the workflow's OIDC token
-# (identity is release.yml@refs/tags/vX.Y.Z: the tag job cuts the release tag
-# from main, and the tag push triggers the signing run)
+# (identity is release.yml@refs/tags/vX.Y.Z: main-cicd's tag job cuts the
+# release tag from main and dispatches release.yml on it — workflow_dispatch
+# runs carry the tag as github.ref, and no long-lived PAT is needed anywhere)
 signs:
   - cmd: cosign
     signature: "${artifact}.sigstore.json"

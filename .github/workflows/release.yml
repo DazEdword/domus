@@ -3,6 +3,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # main-cicd's tag job pushes release tags with GITHUB_TOKEN; that push
+  # starts no workflow run, so the pipeline dispatches this one on the tag.
+  workflow_dispatch: {}
 
 permissions:
   contents: write # create the release and upload assets
@@ -14,12 +17,14 @@ jobs:
     runs-on: ubuntu-latest
     # a push event also fires when a v* tag is *deleted*; the checkout would
     # then die on "reference does not exist". Skip those runs instead.
-    if: github.event.created
+    # Dispatched runs have no github.event.created and must pass through.
+    if: github.event_name != 'push' || github.event.created
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0 # goreleaser changelog needs the full history
+          fetch-tags: true # goreleaser needs the tag sitting on this commit
 
       - name: Verify tag is on main
         run: |
@@ -30,17 +35,17 @@ jobs:
           }
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "^1.27.4" # goreleaser compiles with this toolchain
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.4
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
           version: v2.15.4

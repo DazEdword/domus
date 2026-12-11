@@ -13,6 +13,12 @@
 #
 # The shared block below is also compiled into the CLI (onboard.DefaultBase):
 # a pinned image moved here without its DefaultBase twin fails the drift test.
+#
+# SECURITY NOTE: the user passwords below (dev-admin-2026, parent1dev, ...)
+# are ephemeral demo credentials for the throwaway stack that
+# `mage demo:bootstrap` generates — they protect nothing real. `domus init`
+# prompts for your own, and from there on they live encrypted in sops/age
+# vaults (deploy/env/secrets.<env>.enc.yaml), never in a config file.
 
 shared:
   branding:
