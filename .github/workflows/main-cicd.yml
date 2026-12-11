@@ -78,10 +78,17 @@ jobs:
           fi
           if [ -n "${tag_sha}" ]; then
             if [ "${tag_sha}" != "${GITHUB_SHA}" ]; then
-              echo "::error::${NEXT} exists at ${tag_sha}, not at the tested commit; refusing to move a release tag"
-              exit 1
+              # svu returns the latest tag untouched when this push has no
+              # bump-worthy commit (chore-only merges): nothing to release.
+              # Anything else means a real race, and a release tag never moves.
+              if [ "${NEXT}" != "$(svu current)" ]; then
+                echo "::error::${NEXT} exists at ${tag_sha}, not at the tested commit; refusing to move a release tag"
+                exit 1
+              fi
+              echo "No releasable commits since ${NEXT}; nothing to tag." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Tag ${NEXT} already at this commit; skipping creation." >> "$GITHUB_STEP_SUMMARY"
             fi
-            echo "Tag ${NEXT} already at this commit; skipping creation." >> "$GITHUB_STEP_SUMMARY"
           else
             gh api repos/:owner/:repo/git/refs \
               -f ref="refs/tags/${NEXT}" -f sha="${GITHUB_SHA}" > /dev/null

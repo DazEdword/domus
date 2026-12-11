@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    # module updates change the shipped binary, so they bump the patch
+    # version on merge; actions/docker bumps stay chore (no release)
+    commit-message:
+      prefix: fix
 
   - package-ecosystem: github-actions
     directory: /
