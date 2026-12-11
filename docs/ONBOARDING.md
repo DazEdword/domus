@@ -1,36 +1,30 @@
 # Onboarding Architecture
 
-`domus onboard` walks the user to a working domus setup across their envs,
-from an empty folder or mid-onboarding. It is idempotent: progress is
+`domus onboard` conducts the onboarding journey — the guided path to a
+working domus setup across the user's envs, from an empty folder or
+mid-onboarding. It is idempotent: progress is
 derived from artifacts — files, the vault, live probes — never a state
 file. Verdicts: `done | missing | blocked | unverified` (zero value).
 
 ## The three surfaces
 
-| Surface | Mechanism | Where |
+| Surface | Shape | Commands |
 | --- | --- | --- |
-| **Wizard** — multi-field forms | huh via `internal/forms`, driven from `internal/cli` | `domus init`, `domus config set` |
-| **Walk** — sequence of confirmations | one `Confirm` per open row, same `forms.Session` (`internal/app/walk.go` choreography, `internal/cli/adapter.go` asks) | `domus onboard` only |
-| **Verb** — single-shot command | flags, `--yes`/`--force`, risk gates (`ConfirmYesNo`/`ConfirmText`) | everything else |
+| **Wizard** | multi-field huh forms (`internal/forms`) | `domus init`, `domus config set` |
+| **Onboarding Journey** | one confirm per open checklist row (conducted by `internal/app/walk.go`) | `domus onboard` |
+| **Verb** | flags, risk gates, `--yes` | everything else |
 
-Wizards and walk questions share one mechanism, so a question can never
-look two ways. Offers default to **no**: EOF must decline, never run a
-stage.
-
-Rules that keep the surfaces from diverging:
-
-1. **Every stage has a plain verb.** The row's hint command is the scripted
-   path; the walk conducts, never owns.
-2. **Performers, not copies.** Each verb's body — wiring, risk gate,
-   rendering — lives in one function in `internal/app`. Cobra is flags +
-   the app call; the walk is stage actions over the same app functions. A
-   gate exists in both surfaces or neither.
-3. **`--yes` accepts offers, never gates.** Protected environments and
-   plaintext-exposure prompts always ask; editors open only for humans.
-4. **Capabilities come from one map.** `app.StageActions`
-   (`map[onboard.ID]StageAction`): offered iff registered. `--skip-deploy`
-   just leaves the entry out. Unregistered stages (`config`) are still
-   *reported*, never pretended to run.
+- One performer per stage in `internal/app`; verbs and journey offers call
+  it. A gate exists in both surfaces or neither.
+- Offers default to no (EOF declines). `--yes` accepts offers, never
+  gates or editors.
+- Journey stages are exactly `app.StageActions`: offered iff registered;
+  unregistered ones (`config`) are reported, never run.
+- `domus init` is the project wizard alone: writes project.yaml plus the
+  safety `.gitignore`, hands off in words. It runs no other stage and
+  derives no checklist — `domus onboard` and `domus status` own receipts.
+- The user config is CLI self-management (`skipsUserConfigSeed`,
+  `internal/cli/root.go`), never a step a verb executes.
 
 ## Layering
 
@@ -41,8 +35,9 @@ cmd/domus             main + signal context
 internal/cli          human edge: cobra adapters, the terminal UI
                       implementation (adapter.go), huh wizards, user-config
                       self-management
-internal/app          WORKFLOWS: performers, the walk, risk policy, service
-                      composition — headless, front-end agnostic
+internal/app          WORKFLOWS: performers, the onboarding journey, risk
+                      policy, service composition — headless, front-end
+                      agnostic
 internal/ui           renderer vocabulary (leaf: no domain imports)
 internal/ui/views     domain-aware terminal presentation (typed results →
                       renderer calls; never prompts, never executes)
@@ -73,8 +68,8 @@ internal/project    env    config    compose file command console state assets
 The seam a React (or CI, or JSON-RPC) host uses already exists:
 
 1. Build an `app.Session` (paths, env, settings) and implement `app.UI`
-   (+ `app.WalkUI` for the guided walk) — confirmations answer from the
-   wire, `Show*` methods serialize typed domain results.
+   (+ `app.WalkUI` for the onboarding journey) — confirmations answer from
+   the wire, `Show*` methods serialize typed domain results.
 2. Call the same `app.*` functions. Nothing in `internal/app` knows a
    terminal exists.
 3. Typed outcomes are already the contract: `deploy.UpResult`,
@@ -103,7 +98,7 @@ The **bootstrap** stage is the first-startup step registry
 convergeable steps carry `Done`+`Run` and are automatable (LLDAP seed,
 Immich admin signup, restic init, Seafile first-run restart); the rest
 ship as guidance rows. The runner is onboarding-scoped: it is offered by
-the walk and by its own verb, never hooked into `deploy up`, and every
+the journey and by its own verb, never hooked into `deploy up`, and every
 Run is create-if-not-exists so re-running on a settled stack converges
 nothing.
 
@@ -111,9 +106,10 @@ nothing.
 
 1. Add the row to the table in `internal/onboard/onboard.go` and its
    checker.
-2. To make it walkable, register the action in `stageRunner.actions()`
-   (`internal/cli/onboard.go`); the sequencer never changes.
+2. To make it part of the journey, register the action in
+   `stageRunner.actions()` (`internal/cli/onboard.go`); the sequencer
+   never changes.
 3. Write its question in `stageAsk` (`internal/app/walk.go`) — unlisted
-   stages stay walkable but read like a database field.
+   stages stay offerable but read like a database field.
 4. `--stage`/`--from` derive from `onboard.Order()`; hardcoding the list
    anywhere else is drift.

@@ -127,6 +127,12 @@ func (c *RootCommand) Command() *cobra.Command {
 			if i, ok := c.render.(ui.Interruptible); ok {
 				i.WithContext(cmd.Context())
 			}
+			// CLI self-management: consuming verbs keep their settings home
+			// ready, so no individual command (init included) owes the
+			// user a config-creation step.
+			if !skipsUserConfigSeed(cmd) {
+				c.ensureUserConfig()
+			}
 			return nil
 		},
 	}
@@ -244,6 +250,41 @@ func (c *RootCommand) initConfig(configFile string) error {
 func configIsAbsent(err error) bool {
 	var notFound viper.ConfigFileNotFoundError
 	return errors.As(err, &notFound) || errors.Is(err, fs.ErrNotExist)
+}
+
+// skipsUserConfigSeed names the commands that must see the config file's
+// true state: the `config` verbs (init/edit/remove are that file's whole
+// subject), `version` (prints and leaves), and the checklist surfaces
+// `status`/`onboard` — a command that reports on the settings file must
+// never answer its own question by creating it. Everything else runs
+// under the CLI's self-management: the root command seeds the settings
+// home (documented defaults, absent file only) before the verb works.
+func skipsUserConfigSeed(cmd *cobra.Command) bool {
+	for c := cmd; c != nil && c.HasParent(); c = c.Parent() {
+		switch c.Name() {
+		case "config", "version", "status", "onboard":
+			return true
+		}
+	}
+	return false
+}
+
+// ensureUserConfig creates the CLI config file idempotently; failure
+// warns but never blocks the command's real work.
+func (c *RootCommand) ensureUserConfig() {
+	path, err := c.userConfigPath()
+	if err != nil {
+		c.render.Warn("Could not determine the CLI config path: " + err.Error())
+		return
+	}
+	created, err := c.userCfg.EnsureAt(path)
+	if err != nil {
+		c.render.Warn("Could not create the CLI config: " + err.Error())
+		return
+	}
+	if created {
+		c.render.Note("Created CLI config: " + path)
+	}
 }
 
 // envName resolves the target environment: explicit flag/env > project

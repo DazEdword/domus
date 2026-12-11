@@ -311,7 +311,12 @@ func TestEnvActivatePersistsDefaultEnv(t *testing.T) {
 	assert.Contains(t, out, "OK: Active environment set to: prod")
 	assert.Contains(t, out, "Stored in: "+wsFile)
 
-	assert.NoFileExists(t, cfgFile, "activation writes only the workspaces file, never the config")
+	assert.FileExists(t, cfgFile)
+
+	cfgData, err := os.ReadFile(cfgFile)
+	require.NoError(t, err)
+	assert.NotContains(t, string(cfgData), "prod",
+		"activation writes only the workspaces file, never the config")
 	data, err := os.ReadFile(wsFile)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "env: prod")

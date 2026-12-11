@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
-	"github.com/dazedword/domus/internal/ui/views"
 	"github.com/spf13/cobra"
 )
 
@@ -32,8 +30,6 @@ defaults (image pins + shared infrastructure), and re-running edits the
 existing file idempotently.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ensureUserConfig(root)
-
 			paths, err := root.initPaths()
 			if err != nil {
 				return err
@@ -44,9 +40,9 @@ existing file idempotently.`,
 			if !root.wizardAvailable(opts) {
 				root.render.Warn("init needs an interactive terminal — nothing was written.")
 				root.render.Note("Without one, create project.yaml by hand (see the README example or a")
-				root.render.Note("previous project), then work the checklist it unlocks:")
+				root.render.Note("previous project), then continue the walk:")
 				root.render.Blank()
-				renderDerivedChecklist(cmd.Context(), root, paths)
+				renderHandoff(root)
 				return nil
 			}
 
@@ -60,13 +56,11 @@ existing file idempotently.`,
 				return err
 			}
 
-			// The receipt is the derived checklist; fast=true: init must
-			// never SSH-dial to answer "what next".
+			// The receipt is the handoff, never a derivation: init writes
+			// project.yaml and points at the surfaces that answer "what is
+			// true now" — the walk and the status report.
 			root.render.Blank()
-			root.render.Note("Onboarding stages, derived from this project's files:")
-			renderDerivedChecklist(cmd.Context(), root, paths)
-			root.render.Blank()
-			root.render.Note("Continue the walk:  domus onboard")
+			renderHandoff(root)
 			root.render.Note("Track this project in git — 'domus upgrade' refreshes managed")
 			root.render.Note("files, and version control is how you review or revert that:")
 			root.render.Note("  git init && git add -A && git commit")
@@ -77,29 +71,14 @@ existing file idempotently.`,
 	return cmd
 }
 
-// ensureUserConfig creates the CLI config file idempotently before init's
-// real work; failure warns but never blocks.
-func ensureUserConfig(root *RootCommand) {
-	path, err := root.userConfigPath()
-	if err != nil {
-		root.render.Warn("Could not determine the CLI config path: " + err.Error())
-		return
-	}
-	created, err := root.userCfg.EnsureAt(path)
-	if err != nil {
-		root.render.Warn("Could not create the CLI config: " + err.Error())
-		return
-	}
-	if created {
-		root.render.Note("Created CLI config: " + path)
-	}
-}
-
-// renderDerivedChecklist draws the fast-derived checklist — shared by
-// init's no-TTY guidance path and the post-wizard receipt: the same
-// question ("what is true now?") answered and rendered the same way.
-func renderDerivedChecklist(ctx context.Context, root *RootCommand, paths project.Paths) {
-	views.RenderChecklist(root.render, app.NewResolver(root.session(paths), true).Check(ctx))
+// renderHandoff is init's closing guidance: the commands that own the
+// checklist, named in their own words. No derivation runs here — stage
+// verdicts belong to 'domus onboard' and 'domus status', never to the
+// wizard that feeds them.
+func renderHandoff(root *RootCommand) {
+	root.render.Note("Continue the walk:  domus onboard")
+	root.render.Note("Read the derived checklist without walking:  domus status")
+	root.render.Blank()
 }
 
 // runInitWizard drives the form, writes project.yaml, seeds the safety

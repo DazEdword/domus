@@ -16,10 +16,10 @@ import (
 // wizard (internal/cli/config_wizard.go) so both flows look and behave
 // identically.
 
-// Result reports what init wrote so the CLI can render next steps.
+// Result reports what init wrote so the CLI can name the file in its
+// receipt.
 type wizardResult struct {
-	Path         string
-	Environments []string
+	Path string
 }
 
 // runProjectWizard drives the init wizard and writes project.yaml under paths.
@@ -66,11 +66,10 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 		return nil, forms.ErrAborted
 	}
 
-	proj, err := project.WriteSpec(cfg, paths, data)
-	if err != nil {
+	if _, err := project.WriteSpec(cfg, paths, data); err != nil {
 		return nil, err
 	}
-	return &wizardResult{Path: paths.ProjectFile, Environments: proj.SortedEnvironmentNames()}, nil
+	return &wizardResult{Path: paths.ProjectFile}, nil
 }
 
 // projectWizard binds the shared form session to the project prompts: every
