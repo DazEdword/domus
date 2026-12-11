@@ -1,5 +1,11 @@
 # Domus
 
+[![Release](https://img.shields.io/github/v/release/DazEdword/domus)](https://github.com/DazEdword/domus/releases/latest)
+[![CI](https://github.com/DazEdword/domus/actions/workflows/main-cicd.yml/badge.svg)](https://github.com/DazEdword/domus/actions/workflows/main-cicd.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/dazedword/domus)](https://goreportcard.com/report/github.com/dazedword/domus)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/DazEdword/domus/badge)](https://scorecard.dev/viewer/?uri=github.com/DazEdword/domus)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+
 A complete, self-hosted family cloud: docs, photos, calendar, files,
 finance, and more! Built on open-source software, deployed as a single Docker
 Compose stack on one machine, either a rented VPS or a box you own at home.
@@ -25,6 +31,31 @@ never puts them behind Authelia.
 > **User documentation.** This readme contains valuable information about developing domus.
 > _Using_ it (setup guides, operations, references, explanations)
 > is covered by **[domuscloud.cc/docs](https://domuscloud.cc/docs)**.
+
+## Security Model
+
+Domus holds the keys to your cloud, so the guarantees are stated up front
+rather than buried in code:
+
+- **Encryption is client-side and always on.** App secrets live in sops+age
+  vaults (`deploy/env/secrets.<env>.enc.yaml`); private keys stay under
+  `.sops/` on the ops machine and are never committed. For remote deploys,
+  domus decrypts locally and injects values over the SSH control channel —
+  the target host never receives an age key or a plaintext vault file.
+- **Backups never leave your machine unencrypted** (restic, before B2 or the
+  local backup disk sees them).
+- **Releases are verifiable.** Built only from `main` on GitHub-hosted
+  runners by a pipeline that stores no long-lived tokens; every release's
+  checksum file is signed keyless via Sigstore, bound to the exact tag.
+  See [Verifying a Release](#verifying-a-release) and
+  [SECURITY.md](SECURITY.md) for the supply-chain details.
+- **Vulnerabilities have a private path.** Report through
+  [private vulnerability reporting](https://github.com/DazEdword/domus/security/advisories/new);
+  triage within 7 days. Don't file public issues with live details.
+- **Passwords you see in this repo are fake.** `project.sample.yaml` and the
+  test fixtures carry ephemeral demo credentials for the throwaway
+  `mage demo:bootstrap` stack; real secrets exist only in your own
+  sops/age vaults.
 
 ## Architecture
 
