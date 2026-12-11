@@ -1,6 +1,9 @@
 name: E2E Tests
 
 on:
+  # Called from pr-pipeline.yml, which gates this on service-definition
+  # changes; dispatch manually to run the suite against any branch.
+  workflow_dispatch:
   workflow_call:
     secrets:
       # Optional: authenticated Docker Hub pulls tu guard against anonymous pull rate limits (429).
