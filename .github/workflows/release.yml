@@ -11,6 +11,11 @@ permissions:
   contents: write # create the release and upload assets
   id-token: write # required for keyless cosign
 
+concurrency:
+  # dispatches on the same tag must not race goreleaser on one release
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Create Release
@@ -20,13 +25,25 @@ jobs:
     # Dispatched runs have no github.event.created and must pass through.
     if: github.event_name != 'push' || github.event.created
     steps:
+      - name: Check for an existing release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already published; skipping." >> "$GITHUB_STEP_SUMMARY"
+            echo exists=true >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout code
+        if: steps.existing.outputs.exists != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0 # goreleaser changelog needs the full history
           fetch-tags: true # goreleaser needs the tag sitting on this commit
 
       - name: Verify tag is on main
+        if: steps.existing.outputs.exists != 'true'
         run: |
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
@@ -35,16 +52,35 @@ jobs:
           }
 
       - name: Setup Go
+        if: steps.existing.outputs.exists != 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "^1.27.4" # goreleaser compiles with this toolchain
 
       - name: Install cosign
+        if: steps.existing.outputs.exists != 'true'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
 
       - name: Run GoReleaser
+        if: steps.existing.outputs.exists != 'true'
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser
+          version: v2.15.4
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # sigstore's public Rekor log flakes with 5xx under load, and it dies
+      # signing before any release is created, so a clean retry is safe
+      - name: Wait out a sigstore hiccup
+        if: failure() && steps.existing.outputs.exists != 'true'
+        run: sleep 120
+
+      - name: Run GoReleaser (retry)
+        if: failure() && steps.existing.outputs.exists != 'true'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
