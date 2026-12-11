@@ -1,0 +1,85 @@
+name: Go Toolchain Watch
+
+# Dependabot never touches the `go` directive in go.mod (nor setup-go
+# inputs), so this watcher keeps the pinned toolchain honest against
+# releases on go.dev. Version resolution itself is delegated to go.mod:
+# every workflow installs Go via `go-version-file: go.mod`.
+
+on:
+  schedule:
+    # Mondays, after the weekly dependabot batch has landed
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  new-release:
+    name: New Go Release?
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare go.mod with the releases on go.dev
+        run: |
+          set -euo pipefail
+
+          current=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          minor=$(cut -d. -f1,2 <<<"${current}")
+          json=$(curl -fsSL 'https://go.dev/dl/?mode=json')
+
+          # go.dev lists the active series newest first; each entry is that
+          # series' latest patch (e.g. go1.28.0, go1.27.6)
+          newest=$(jq -r '.[0].version' <<<"${json}" | sed 's/^go//')
+          in_minor=$(jq -r --arg m "${minor}." '.[]
+            | select(.version | ltrimstr("go") | startswith($m))
+            | .version' <<<"${json}" | head -n1 | sed 's/^go//')
+
+          # a feature release ahead is the interesting bump; otherwise track
+          # patches of the series we are on
+          newest_minor=$(cut -d. -f1,2 <<<"${newest}")
+          if [ "$(printf '%s\n%s\n' "${minor}" "${newest_minor}" | sort -V | tail -n1)" != "${minor}" ]; then
+            target="${newest}"
+          else
+            target="${in_minor:-${newest}}"
+          fi
+
+          oldest=$(printf '%s\n%s\n' "${current}" "${target}" | sort -V | head -n1)
+          if [ "${oldest}" = "${target}" ]; then
+            echo "go.mod pins ${current}, which already tracks the newest release."
+            exit 0
+          fi
+
+          label=go-toolchain
+          gh api "repos/${GITHUB_REPOSITORY}/labels/${label}" --method PATCH \
+            -f color=0e8a16 --silent \
+            || gh api "repos/${GITHUB_REPOSITORY}/labels" \
+              -f name="${label}" -f color=0e8a16 \
+              -f description="A newer Go toolchain release is available" --silent
+
+          dupes=$(gh api search/issues \
+            -f q="repo:${GITHUB_REPOSITORY} is:issue is:open label:${label} \"${target}\"" \
+            -q .total_count)
+          if [ "${dupes}" != "0" ]; then
+            echo "An issue for Go ${target} is already open."
+            exit 0
+          fi
+
+          url=$(gh issue create \
+            --title "Go ${target} available (go.mod pins ${current})" \
+            --body "$(cat <<EOF
+          [Go ${target}](https://go.dev/doc/devel/release) is out; \`go.mod\` currently pins \`${current}\`.
+
+          ## Update checklist
+          - [ ] bump the \`go\` line in \`go.mod\` — it is the single source of truth, every workflow resolves the toolchain via \`go-version-file: go.mod\`
+          - [ ] the devcontainer base image (\`devcontainers/go\`) needs no manual change, Dependabot's docker ecosystem covers it
+
+          *Opened automatically by Go Toolchain Watch.*
+          EOF
+          )")
+          echo "Opened ${url}" | tee -a "${GITHUB_STEP_SUMMARY}"
