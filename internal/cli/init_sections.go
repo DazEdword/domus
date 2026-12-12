@@ -7,6 +7,7 @@ import (
 
 	"charm.land/huh/v2"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/project"
 )
@@ -61,7 +62,10 @@ func (w *projectWizard) start(a *project.Answers, existing *config.Project) erro
 	// along as a note under the hosting choice instead of a screen of its
 	// own — the note is informational, the select is the only interaction.
 	if err := w.Group("project.Hosting and existing configuration",
-		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value(&hosting),
+		huh.NewSelect[string]().
+			Title("Where will this family cloud live?").
+			Description("The choice decides DNS, TLS, and backups — the comparison is here:\n→ "+app.DocsHosting).
+			Options(hostOptions...).Value(&hosting),
 	); err != nil {
 		return err
 	}
@@ -100,9 +104,13 @@ func (w *projectWizard) yourProject(a *project.Answers) error {
 }
 
 func (w *projectWizard) identity(a *project.Answers) error {
+	domainDesc := "A top-level domain (example.com) or a subdomain (cloud.example.com).\nYou will need access to its DNS: " + app.DocsDomain
+	if a.Hosting == project.HostingHomelab {
+		domainDesc += "\nHomelab certificates answer the deSEC DNS-01 challenge: " + app.DocsDesec
+	}
 	if err := w.Group("Identity and network",
 		w.guardedInput("Primary domain", &a.Domain, project.ValidateDomain).
-			Description("A top-level domain (example.com) or a subdomain (cloud.example.com)."),
+			Description(domainDesc),
 		w.Input("Auth realm", &a.Realm).
 			Description("The name shown on login pages."),
 	); err != nil {
@@ -162,7 +170,9 @@ func (w *projectWizard) hostnames(a *project.Answers) error {
 
 func (w *projectWizard) mail(a *project.Answers) error {
 	if err := w.Group("Outbound mail",
-		huh.NewConfirm().Title("Configure outbound SMTP?").Value(&a.SMTPEnabled),
+		huh.NewConfirm().Title("Configure outbound SMTP?").
+			Description("The relay sends password resets and alerts. What to gather first:\n→ "+app.DocsSMTP).
+			Value(&a.SMTPEnabled),
 	); err != nil {
 		return err
 	}
@@ -247,7 +257,8 @@ func (w *projectWizard) backups(a *project.Answers) error {
 	// homelab/prod environment is the only environment whose backup settings
 	// can be edited here.
 	if err := w.Group("Backups",
-		w.Input("Restic repository (empty disables backups)", &a.ResticRepository),
+		w.Input("Restic repository (empty disables backups)", &a.ResticRepository).
+			Description("A Backblaze B2 bucket keeps the family safe off-site:\n→ "+app.DocsB2),
 	); err != nil {
 		return err
 	}
@@ -261,7 +272,8 @@ func (w *projectWizard) backups(a *project.Answers) error {
 
 func (w *projectWizard) remote(a *project.Answers) error {
 	if err := w.Group("Remote server",
-		w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost),
+		w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost).
+			Description("The machine domus deploys onto. Keys and the ssh_config block:\n→ "+app.DocsSSH),
 		w.Input("SSH user", &a.RemoteUser),
 		w.Input("SSH port", &a.RemotePort),
 		w.Input("Deployment directory", &a.RemoteDir),

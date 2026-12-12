@@ -45,6 +45,7 @@ func TestInitWithoutTerminalPrintsHandEditInstructions(t *testing.T) {
 	assert.Contains(t, out.String(), "by hand")
 	assert.Contains(t, out.String(), "domus onboard")
 	assert.Contains(t, out.String(), "domus status")
+	assert.Contains(t, out.String(), "domuscloud.cc/docs", "the handoff always leaves a trail to the guides")
 	assert.NotContains(t, out.String(), "domus env generate --all",
 		"init hands off to the checklist owners, it does not derive one")
 

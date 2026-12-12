@@ -856,8 +856,10 @@ func TestWalkDeploymentOfferNamesTheTarget(t *testing.T) {
 
 	assert.Equal(t, "Bring up the prod stack?", q.Title)
 	assert.Equal(t, "Pulls the images and starts the services on cloud-admin@203.0.113.7.", q.Purpose)
-	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there",
-		q.Detail, "the row's own verdict rides along")
+	assert.Contains(t, q.Detail, "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there",
+		"the row's own verdict rides along")
+	assert.Contains(t, q.Detail, "What the first deploy should have proven: "+DocsDeploy,
+		"the guide is on the confirm screen")
 }
 
 // A local stack deploys HERE: no endpoint is invented when there is none.
@@ -1049,7 +1051,8 @@ func TestWalkQuestionNamesTheEnvironment(t *testing.T) {
 
 	assert.Equal(t, "Bring up the dev stack?", q.Title)
 	assert.Equal(t, "Pulls the images and starts the services.", q.Purpose)
-	assert.Equal(t, "stack is not running", q.Detail, "the derived verdict is shown, not paraphrased")
+	assert.Equal(t, "stack is not running\nWhat the first deploy should have proven: "+DocsDeploy,
+		q.Detail, "the derived verdict is shown, not paraphrased, above the guide line")
 	assert.Equal(t, "Run", q.Affirm)
 	assert.NotContains(t, q.Purpose, "%!", "no stray format verb survives the substitution")
 }
@@ -1165,7 +1168,7 @@ func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
 	assert.Equal(t, "Provision the homelab host?", q.Title)
 	assert.True(t, strings.HasSuffix(q.Purpose, "root SSH on port 22 on cloud-admin@203.0.113.7."),
 		"the WHERE lands in the sentence, not stacked punctuation: %q", q.Purpose)
-	assert.Contains(t, q.Description(), "Prerequisites and proofs: "+provisionDocsURL)
+	assert.Contains(t, q.Description(), "Prerequisites and proofs: "+DocsProvision)
 	assert.Contains(t, q.Description(), "no docker on cloud-admin@203.0.113.7",
 		"the derived verdict rides untouched")
 }

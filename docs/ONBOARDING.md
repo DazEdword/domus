@@ -26,6 +26,25 @@ file. Verdicts: `done | missing | blocked | unverified` (zero value).
 - The user config is CLI self-management (`skipsUserConfigSeed`,
   `internal/cli/root.go`), never a step a verb executes.
 
+## Documentation links
+
+User-facing documentation lives on domuscloud.cc (the `domus-website`
+repo, `content/docs/`). Every URL that interactive flows quote is written
+exactly once in `internal/app/doclinks.go` (`DocsBase`, `DocsHosting`,
+`DocsProvision`, …): walk offers via `askShape.docs`, connectivity-fault
+sentences, the wizard's step hints, and the non-TTY handoff all read from
+there, so adding or moving a page is a one-file edit — and no surface
+can invent a drifting URL.
+
+`domus onboard` opens with a welcome panel (`views.RenderWelcome`, content
+from `onboardWelcome()` in the CLI): the journey's framing — a derived
+walk, safe to stop and resume — plus the preparation rows no command can
+do for the human: the hosting decision, the domain and its DNS, root SSH
+to the target machine, the SMTP relay's four values, and the backup
+bucket, each with its guide link. The panel is skipped for targeted runs
+(`--stage`/`--from`), and its "Begin the guided setup?" ask obeys the
+same offer law as every stage: default no, `--yes` waives it.
+
 ## Layering
 
 Arrows point down; depguard enforces the laws.

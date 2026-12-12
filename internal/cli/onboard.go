@@ -60,15 +60,37 @@ probes on every pass idempotently.`,
 				views.RenderChecklist(root.render, rep)
 				root.render.Blank()
 				root.render.Note("Each open row lists the command that completes it; domus onboard walks them when you have a TTY.")
+				root.render.Note("The journey and its preparation guides: " + app.DocsBase)
 				return nil
 			}
 
 			// The session carries the command context: Ctrl+C ends the
 			// walk softly, receipt included.
 			runner := stageRunner{root: root, sess: sess, paths: paths}
-			return app.Walk(cmd.Context(),
-				terminalWalk{render: root.render, forms: forms.New(cmd.Context(), root.wizardOptions())},
-				res, runner.actions(skipDeploy), opts)
+			walkUI := terminalWalk{render: root.render, forms: forms.New(cmd.Context(), root.wizardOptions())}
+
+			// The journey opens with its own map and a preparation list.
+			// Targeted runs (--stage/--from) already know why they are
+			// here and skip the door.
+			if opts.Only == "" && opts.From == "" {
+				views.RenderWelcome(root.render, onboardWelcome())
+				if !yes {
+					run, err := walkUI.Ask(app.Offer{
+						Title:   "Begin the guided setup?",
+						Purpose: "Every later stage asks before it runs; stopping now costs nothing.",
+						Affirm:  "Continue",
+					})
+					if err != nil {
+						return nil // Ctrl+C at the door: nothing has run
+					}
+					if !run {
+						root.render.Note("Standing by — 'domus onboard' walks these stages whenever you're ready.")
+						return nil
+					}
+				}
+			}
+
+			return app.Walk(cmd.Context(), walkUI, res, runner.actions(skipDeploy), opts)
 		},
 	}
 
@@ -86,6 +108,27 @@ func stageIDs() []string {
 		out = append(out, string(id))
 	}
 	return out
+}
+
+// onboardWelcome is the journey's opening panel: what the walk is — the
+// site's framing, a walk not a waypoint — and the human-side preparation
+// no command can do for anyone. Content as typed data; views draw it.
+func onboardWelcome() views.Welcome {
+	return views.Welcome{
+		Title: "Welcome to Domus",
+		Intro: []string{
+			"This onboarding command takes you from an empty folder to a running domus cloud instance.",
+			"",
+			"Learn more about the full journey: " + app.DocsJourney,
+		},
+		Rows: []views.WelcomeRow{
+			{Item: "Choose a hosting model", Note: "homelab (own machine in your local network) or VPS (remote server)", Guide: app.DocsHosting},
+			{Item: "Prepare your domain and ensure DNS access", Note: "you will point the domain at the host's address", Guide: app.DocsDomain},
+			{Item: "Gain SSH access to the target machine", Note: "a fresh host must answer root SSH on port 22", Guide: app.DocsSSH},
+			{Item: "Configure outbound mail relay", Note: "host, port, user, and an app password", Guide: app.DocsSMTP},
+			{Item: "Create a backup bucket (recommended)", Note: "Backblaze B2: bucket name, key id, and application key", Guide: app.DocsB2},
+		},
+	}
 }
 
 // walkSelection translates the flags into the walk's vocabulary; unknown

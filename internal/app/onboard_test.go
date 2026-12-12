@@ -127,7 +127,7 @@ func TestDialTargetSentences(t *testing.T) {
 		err := dialTarget(context.Background(), dsvc, "prod", cfg)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "testuser@2001:db8::1 did not answer over ssh")
-		assert.Contains(t, err.Error(), deployDocsURL)
+		assert.Contains(t, err.Error(), DocsDeploy)
 	})
 
 	t.Run("a reachable host without docker names the playbook", func(t *testing.T) {
@@ -136,7 +136,7 @@ func TestDialTargetSentences(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "answers over ssh but has no docker")
 		assert.Contains(t, err.Error(), "domus onboard -e prod")
-		assert.Contains(t, err.Error(), provisionDocsURL,
+		assert.Contains(t, err.Error(), DocsProvision,
 			"the fix, the verb, and the guide all ride in the sentence")
 	})
 
@@ -162,7 +162,7 @@ func TestDialAccessProvesSshAlone(t *testing.T) {
 	err = dialAccess(context.Background(), dsvc, "prod", cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "testuser@2001:db8::1 does not answer over ssh")
-	assert.Contains(t, err.Error(), sshDocsURL)
+	assert.Contains(t, err.Error(), DocsSSH)
 }
 
 func TestProvisionProbePolicy(t *testing.T) {

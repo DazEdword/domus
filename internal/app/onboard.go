@@ -21,13 +21,6 @@ const (
 	// row in seconds, never a silent hang.
 	deploymentTimeout = 10 * time.Second
 	stepsTimeout      = 25 * time.Second
-
-	// deployDocsURL: the link every connectivity fault names.
-	deployDocsURL = "https://domuscloud.cc/docs/how-to/deploy-an-environment/"
-	// sshDocsURL: access faults (the walk's entry proof) name this.
-	sshDocsURL = "https://domuscloud.cc/docs/how-to/prepare-ssh/"
-	// provisionDocsURL: what the playbook does, and its prerequisites.
-	provisionDocsURL = "https://domuscloud.cc/docs/how-to/provision-a-host/"
 )
 
 // NewResolver assembles the derivation for a session; fast skips probes
@@ -102,7 +95,7 @@ func dialAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *c
 	}
 	if !facts.SSH {
 		return fmt.Errorf("%s does not answer over ssh — %s needs working ssh access before domus can provision or deploy it. Verify with 'ssh %s true'; prepare access: %s",
-			target, envName, target, sshDocsURL)
+			target, envName, target, DocsSSH)
 	}
 	return nil
 }
@@ -127,11 +120,11 @@ func dialTarget(ctx context.Context, svc *deploy.Service, envName string, cfg *c
 	}
 	if !facts.SSH {
 		return fmt.Errorf("%s did not answer over ssh within %s — deploying %s needs working ssh access (and docker on the far side). Verify with 'ssh %s docker info'; the proofs before the first deploy: %s",
-			target, deploymentTimeout, envName, target, deployDocsURL)
+			target, deploymentTimeout, envName, target, DocsDeploy)
 	}
 	if !facts.Docker {
 		return fmt.Errorf("%s answers over ssh but has no docker — deploy %s needs a provisioned machine. Run 'domus onboard -e %s', or the playbook directly: what it does and its root-SSH prerequisite: %s",
-			target, envName, envName, provisionDocsURL)
+			target, envName, envName, DocsProvision)
 	}
 	return nil
 }
