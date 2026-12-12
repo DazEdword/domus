@@ -119,8 +119,23 @@ func TestNewResolverCarriesSessionPrefs(t *testing.T) {
 	// probes all of them: nothing "fails" with the skip message.
 	rep := res.Check(context.Background())
 	for _, row := range rep {
-		if row.Stage == onboard.Deployment {
+		if row.Stage == onboard.Deployment || row.Stage == onboard.Bootstrap {
 			assert.NotContains(t, row.Detail, "not probed")
 		}
 	}
+}
+
+// fast means "no dials out": the bootstrap step probes ARE ssh/HTTPS
+// calls, so they skip for remote environments too, with the same
+// unverified sentence the listing uses.
+func TestNewResolverFastSkipsRemoteStepProbes(t *testing.T) {
+	root := fakeProject(t) // dev local; prod remote; no vault anywhere
+	sess := &Session{Paths: project.At(root), UI: &recordingUI{}, UserConfigPath: "nowhere.yaml"}
+	res := NewResolver(sess, true)
+	res.Control = scriptedControl{rep: readyControl}
+
+	rep := res.Check(context.Background())
+	assert.Contains(t, rowFor(rep, onboard.Bootstrap, "prod").Detail, "not probed (fast)")
+	assert.NotContains(t, rowFor(rep, onboard.Bootstrap, "dev").Detail, "not probed",
+		"local environments still get a real attempt")
 }

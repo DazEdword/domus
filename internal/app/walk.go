@@ -180,18 +180,12 @@ func (w *walk) run(ctx context.Context, opts WalkOptions) error {
 	return err
 }
 
-// check derives the report under the spinner unless it is fresh. The
-// resolver's Progress seam feeds the spinner: every slow probe relabels
-// the live line.
+// check derives the report under the spinner unless it is still fresh.
 func (w *walk) check(ctx context.Context) onboard.Report {
 	if !w.stale && w.last != nil {
 		return w.last
 	}
-	w.ui.Work("Checking project status…", func(step func(string)) {
-		w.resolver.Progress = func(phase string) { step("Checking " + phase + "…") }
-		defer func() { w.resolver.Progress = nil }()
-		w.last = w.resolver.Check(ctx)
-	})
+	w.last = derive(ctx, w.ui, w.resolver)
 	w.stale = false
 	w.derived++
 	return w.last

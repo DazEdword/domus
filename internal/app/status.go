@@ -24,7 +24,7 @@ func Status(ctx context.Context, s *Session, opts StatusOptions) error {
 	if err := ValidateEnvSelection(s, res); err != nil {
 		return err
 	}
-	rep := res.Check(ctx)
+	rep := derive(ctx, s.UI, res)
 	if s.EnvPinned {
 		rep = rep.ForEnv(s.EnvName)
 	}

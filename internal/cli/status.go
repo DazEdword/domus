@@ -38,6 +38,6 @@ daemon over SSH; local listings are cheap and always run.`,
 		},
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit non-zero when a required stage is missing or blocked")
-	cmd.Flags().BoolVar(&fast, "fast", false, "skip deployment probes for remote environments (local listings always run)")
+	cmd.Flags().BoolVar(&fast, "fast", false, "skip probes that dial remote environments (deployment listing and bootstrap steps; local checks always run)")
 	return cmd
 }

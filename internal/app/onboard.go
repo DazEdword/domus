@@ -48,8 +48,24 @@ func NewResolver(s *Session, fast bool) *onboard.Resolver {
 		return dialTarget(ctx, dsvc, envName, cfg)
 	}
 	res.PsProbe = deploymentProbe(dsvc, fast)
-	res.StepsProbe = stepsProbe(s)
+	res.StepsProbe = stepsProbe(s, dsvc, fast)
 	return res
+}
+
+func derive(ctx context.Context, w worker, res *onboard.Resolver) onboard.Report {
+	var rep onboard.Report
+	w.Work("Checking project status…", func(step func(string)) {
+		res.Progress = func(phase string) { step("Checking " + phase + "…") }
+		defer func() { res.Progress = nil }()
+		rep = res.Check(ctx)
+	})
+	return rep
+}
+
+// worker is the minimal port derive needs; both app.UI and app.WalkUI
+// satisfy it.
+type worker interface {
+	Work(text string, fn func(step func(string)))
 }
 
 // remoteTarget is the endpoint an environment deploys to; "" means this
@@ -83,8 +99,16 @@ func dialTarget(ctx context.Context, svc *deploy.Service, envName string, cfg *c
 	return nil
 }
 
-func stepsProbe(s *Session) onboard.StepsProbe {
+func stepsProbe(s *Session, dsvc *deploy.Service, fast bool) onboard.StepsProbe {
 	return func(ctx context.Context, envName string) ([]onboard.FirstStartStep, error) {
+		// The step probes ARE remote dials (exec over ssh, HTTPS to the
+		// env's domains): fast skips them exactly like the listing.
+		if fast {
+			if cfg, err := dsvc.ConfigFor(envName); err == nil && deploy.UsesRemote(cfg, dsvc.PreferLocal) {
+				return nil, errors.New("remote environment — not probed (fast)")
+			}
+		}
+
 		// One timeout per environment: the vault decrypt and every step
 		// probe must answer inside it, or the row says that explicitly.
 		probeCtx, cancel := context.WithTimeout(ctx, stepsTimeout)
