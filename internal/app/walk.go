@@ -76,7 +76,7 @@ type askShape struct {
 var stageAsk = map[onboard.ID]askShape{
 	onboard.Project: {
 		title:   "Run the project wizard?",
-		purpose: "Writes the project file every stage under it reads.",
+		purpose: "Writes the project manifest file (source of truth).",
 	},
 	onboard.Generation: {
 		title:   "Run project generation?",

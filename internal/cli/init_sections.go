@@ -62,7 +62,6 @@ func (w *projectWizard) start(a *project.Answers, existing *config.Project) erro
 	// own — the note is informational, the select is the only interaction.
 	if err := w.Group("project.Hosting and existing configuration",
 		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value(&hosting),
-		huh.NewNote().Title("dev will be configured automatically with local TLS, Mailpit, and test users."),
 	); err != nil {
 		return err
 	}
@@ -177,7 +176,7 @@ func (w *projectWizard) mail(a *project.Answers) error {
 	a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 	if err := w.Group("SMTP settings",
 		w.guardedInput("SMTP host", &a.SMTPHost, project.ValidateHost).
-			Description("The relay that sends your mail — hostname (smtp.gmail.com) or IP. The port has its own answer."),
+			Description("Your email server's hostname (e.g. smtp.fastmail.com) or IP."),
 		w.Input("SMTP port", &a.SMTPPort),
 		w.Input("SMTP user / from address", &a.SMTPUser).Placeholder(a.DefaultSMTPUser()),
 	); err != nil {

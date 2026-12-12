@@ -21,8 +21,8 @@ var HostingOptions = []struct {
 	Hosting Hosting
 	Label   string
 }{
-	{HostingHomelab, "homelab — hardware you own at home"},
-	{HostingVPS, "vps — public cloud server"},
+	{HostingHomelab, "homelab: your own hardware in your local network"},
+	{HostingVPS, "vps: remote cloud server"},
 }
 
 // UserAnswer is one family member collected by the wizard.
