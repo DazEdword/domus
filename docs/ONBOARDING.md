@@ -30,7 +30,7 @@ file. Verdicts: `done | missing | blocked | unverified` (zero value).
 
 User-facing documentation lives on domuscloud.cc (the `domus-website`
 repo, `content/docs/`). Every URL that interactive flows quote is written
-exactly once in `internal/app/doclinks.go` (`DocsBase`, `DocsHosting`,
+exactly once in `internal/app/userdocs.go` (`DocsBase`, `DocsHosting`,
 `DocsProvision`, …): walk offers via `askShape.docs`, connectivity-fault
 sentences, the wizard's step hints, and the non-TTY handoff all read from
 there, so adding or moving a page is a one-file edit — and no surface
@@ -133,7 +133,14 @@ Immich admin signup, restic init, Seafile first-run restart); the rest
 ship as guidance rows. The runner is onboarding-scoped: it is offered by
 the journey and by its own verb, never hooked into `deploy up`, and every
 Run is create-if-not-exists so re-running on a settled stack converges
-nothing.
+nothing. The checklist row judges only the automatable steps.
+
+## Sign-off: the outro
+
+The registry's guidance steps (`auth-portal`, `calendar-check`,
+`smtp-proof`…) are distinct checks. They are work that belongs to the domus instance administrator, according to their instance's needs.
+
+The `how-to/sign-off-the-stack` page links to common next steps and hints to ensure non-automatable steps don't get in the way of a functioning instance.
 
 ## Adding a stage
 

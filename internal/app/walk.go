@@ -191,6 +191,9 @@ func (w *walk) run(ctx context.Context, opts WalkOptions) error {
 	if !w.current() {
 		w.show(w.check(ctx))
 	}
+	if err == nil {
+		w.signOff()
+	}
 	return err
 }
 
@@ -607,6 +610,33 @@ func (w *walk) skipEnv(rep onboard.Report, envName string) {
 			w.tried[rowKey(res)] = true
 		}
 	}
+}
+
+func (w *walk) signOff() {
+	if w.last == nil {
+		return
+	}
+	var up []string
+	for _, res := range w.last {
+		if onboard.Failed(res) {
+			return // something is still missing or blocked: no outro yet
+		}
+		if res.Stage == onboard.Deployment && res.Status == onboard.Done && res.Env != "" {
+			up = append(up, res.Env)
+		}
+	}
+	if len(up) == 0 {
+		return // a stack that never came up is nobody's sign-off
+	}
+	env := up[0]
+	if len(up) > 1 {
+		env = "<env>"
+	}
+	w.note("Domus has proven everything it can. What remains it can neither do nor verify — the human half, your sign-off:")
+	w.note("confirm the portal and first admins, prove the calendar and contact round trips on a second device, send a mail, watch one restore land.")
+	w.note("The guide walks every step: " + DocsSignOff)
+	w.note("The same table, any time: domus deploy bootstrap -e " + env + " --check")
+	w.note("And when the stack is signed: invite the family — " + DocsInvite)
 }
 
 // reportRow finds one derived row by stage and environment.

@@ -24,9 +24,10 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 		Long: `The guided path from empty directory to running stack. Onboard shows
 the operational checklist, then offers to run every pending stage, such as the wizard for
 project.yaml when it is missing, env generate, deploy setup, secret audit, provisioning the
-host (the Ansible playbook that prepares a remote machine), deploy up, and the first-startup
-bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
-homelab).
+host (the Ansible playbook that prepares a remote machine), deploy up, and the automated
+first-startup bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
+homelab). When the checklist runs out of machine work, the journey closes with a sign-off:
+the guide to hand over to the instance admin.
 Progress is derived programmatically from files and
 probes on every pass idempotently.`,
 		Args: cobra.NoArgs,
@@ -118,6 +119,7 @@ func onboardWelcome() views.Welcome {
 		Title: "Welcome to Domus",
 		Intro: []string{
 			"This onboarding command takes you from an empty folder to a running domus cloud instance.",
+			"Progress is derived on every pass — from files and live probes, never recorded — so stopping anywhere is safe, and resuming is just running this again.",
 			"",
 			"Learn more about the full journey: " + app.DocsJourney,
 		},
@@ -161,10 +163,6 @@ type stageRunner struct {
 	paths project.Paths
 }
 
-// actions registers this walk's capabilities. --skip-deploy leaves the
-// deployment entry out; the Bootstrap action runs the automatable
-// first-startup steps (Run: true — this walk already posed the offer,
-// and the protected-environment gate still fires inside).
 func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 	r := app.StageActions{
 		onboard.Project:      a.Wizard,

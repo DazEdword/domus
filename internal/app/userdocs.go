@@ -30,4 +30,6 @@ const (
 	DocsKeys         = DocsBase + "how-to/back-up-your-keys/"
 	DocsSecrets      = DocsBase + "how-to/manage-secrets/"
 	DocsBootstrap    = DocsBase + "how-to/bootstrap-apps/"
+	DocsSignOff      = DocsBase + "how-to/sign-off-the-stack/"
+	DocsInvite       = DocsBase + "how-to/invite-your-family/"
 )

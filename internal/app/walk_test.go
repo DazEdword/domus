@@ -1172,3 +1172,61 @@ func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
 	assert.Contains(t, q.Description(), "no docker on cloud-admin@203.0.113.7",
 		"the derived verdict rides untouched")
 }
+
+func TestSignOff(t *testing.T) {
+	doneDeploy := func(envName string) onboard.Result {
+		return onboard.Result{Stage: onboard.Deployment, Env: envName, Status: onboard.Done}
+	}
+
+	t.Run("fires once the machine work is proven done", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			{Stage: onboard.Generation, Status: onboard.Done},
+			doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Done},
+			// A vacuous bootstrap (unwired elsewhere) still reads Done.
+		}
+		w.signOff()
+
+		joined := strings.Join(ui.notes, "\n")
+		assert.Contains(t, joined, DocsSignOff, "the guide is the handoff")
+		assert.Contains(t, joined, "domus deploy bootstrap -e homelab --check",
+			"the table command names the walked environment")
+		assert.Contains(t, joined, DocsInvite)
+	})
+
+	t.Run("stays silent while anything is open", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Missing, Detail: "1 of 4 automatable steps open"},
+		}
+		w.signOff()
+		assert.Empty(t, ui.notes, "an open required stage is not the outro moment")
+	})
+
+	t.Run("a stack that never came up is nobody's sign-off", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Unverified, Detail: "probe unavailable"},
+		}
+		w.signOff()
+		assert.Empty(t, ui.notes, "no Done deployment, no outro")
+	})
+
+	t.Run("multiple environments fall back to the generic command", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			doneDeploy("dev"), doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "dev", Status: onboard.Done},
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Done},
+		}
+		w.signOff()
+		joined := strings.Join(ui.notes, "\n")
+		assert.Contains(t, joined, "domus deploy bootstrap -e <env> --check")
+	})
+}

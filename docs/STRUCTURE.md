@@ -122,7 +122,7 @@ domus/
 │   │   ├── onboard.go                 # stage table, scopes, verdicts; the Resolver that derives them
 │   │   ├── audit.go                   # secrets row (views env.Auditor through a per-run decrypt cache)
 │   │   ├── deployment.go              # deployment row (compose ps probe through PsProbe)
-│   │   ├── bootstrap.go               # first-startup row (registry through StepsProbe)
+│   │   ├── bootstrap.go               # first-startup automated steps
 │   │   └── *_test.go
 │   ├── forms/
 │   │   ├── forms.go                   # Shared huh wizard machinery (init + config set): theme, keymap, a11y

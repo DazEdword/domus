@@ -210,10 +210,20 @@ func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd 
 		Environment: toEnvSlice(envVars),
 	})
 	if err != nil {
-		return stdout.String(), fmt.Errorf("%w: %s", err, stderr.String())
+		return stdout.String(), execError(err, stderr.String())
 	}
 
 	return stdout.String(), nil
+}
+
+func execError(err error, stderr string) error {
+	if api.IsErrNotRunning(err) {
+		return fmt.Errorf("%w — is the stack up? (domus deploy ps)", err)
+	}
+	if msg := strings.TrimSpace(stderr); msg != "" {
+		return fmt.Errorf("%w: %s", err, msg)
+	}
+	return err
 }
 
 func (m *Manager) Pull(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {

@@ -214,13 +214,10 @@ func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 	bootstrap := &cobra.Command{
 		Use:   "bootstrap",
 		Short: "First-startup app initialization for a running stack (setup is before; bootstrap is after)",
-		Long: `A healthy 'deploy up' leaves the stack started but not usable: the directory must be
-seeded, the backup repository created, the photos admin signed up, and the mail promise
-unproven. This registry lists those steps in order and automates the mechanical ones —
-every Run is create-if-not-exists, so re-running converges and never rewrites state.
-The stage is onboarding-scoped: 'deploy up' never invokes it, and on a settled stack
-probes read done and a run converges nothing. Guidance steps (SSO portals, restore
-proofs) stay human rows until their probes exist.
+		Long: `A healthy first 'deploy up' leaves the stack started but not fully usable: the directory must be
+seeded, the backup repository created, the photos admin signed up, among other steps. This registry lists and automates them.
+Every Run is create-if-not-exists, so re-running converges and never rewrites state.
+The stage is onboarding-scoped: 'deploy up' never invokes it.
 --check prints the same table for scripts; guidance-only rows never fail it
 (no verdict exists to fail on). --step narrows to one step. --yes runs the open
 automatable steps without the offer; protected environments still gate --yes.
