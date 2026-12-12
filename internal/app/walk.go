@@ -36,7 +36,9 @@ type WalkUI interface {
 	// Note writes a single line of walk commentary.
 	Note(text string)
 	// Work runs fn — a blocking derivation — under an animated spinner.
-	Work(text string, fn func())
+	// fn's step func relabels the live line: long operations announce
+	// their phase instead of hanging on one generic phrase.
+	Work(text string, fn func(step func(string)))
 }
 
 // Offer is one ask: the question, what saying yes does, and the derived
@@ -125,9 +127,11 @@ type walk struct {
 	opts     WalkOptions
 	tried    map[string]bool // "stage/env" rows already offered or attempted
 
-	// trialAsked records the environments whose local-trial question has
-	// already been posed this walk — asked once, never nagged.
+	// trialAsked: the trial question, once per env per walk, never
+	// nagged. entered: the environments whose live probes may run —
+	// marked only by enter (see entryEnv).
 	trialAsked map[string]bool
+	entered    map[string]bool
 
 	// Probes are expensive (decrypts, SSH dials), so the last derivation
 	// is reused until something runs: stale is set by execute, starts
@@ -143,7 +147,8 @@ type walk struct {
 
 func newWalk(u WalkUI, actions StageActions, resolver *onboard.Resolver) *walk {
 	return &walk{ui: u, actions: actions, resolver: resolver,
-		tried: map[string]bool{}, trialAsked: map[string]bool{}, stale: true}
+		tried: map[string]bool{}, trialAsked: map[string]bool{}, entered: map[string]bool{},
+		stale: true}
 }
 
 // Walk runs the checklist. Nil means every human outcome (finished,
@@ -155,6 +160,19 @@ func Walk(ctx context.Context, u WalkUI, resolver *onboard.Resolver, actions Sta
 
 func (w *walk) run(ctx context.Context, opts WalkOptions) error {
 	w.opts = opts
+	// Live dials run only for ENTERED environments (see entryEnv). Dev is
+	// entered from the start: its probes are local and frame the trial
+	// question. -e selects its own frontier; --stage derives everything.
+	if w.resolver != nil && opts.Only == "" {
+		if len(opts.Envs) > 0 {
+			for _, e := range opts.Envs {
+				w.entered[e] = true
+			}
+		} else {
+			w.entered[project.EnvDev] = true
+		}
+		w.resolver.Active = func(envName string) bool { return w.entered[envName] }
+	}
 	err := w.loop(ctx)
 	if !w.current() {
 		w.show(w.check(ctx))
@@ -162,12 +180,16 @@ func (w *walk) run(ctx context.Context, opts WalkOptions) error {
 	return err
 }
 
-// check derives the report under the spinner, unless it is still fresh.
+// check derives the report under the spinner unless it is fresh. The
+// resolver's Progress seam feeds the spinner: every slow probe relabels
+// the live line.
 func (w *walk) check(ctx context.Context) onboard.Report {
 	if !w.stale && w.last != nil {
 		return w.last
 	}
-	w.ui.Work("Checking project status…", func() {
+	w.ui.Work("Checking project status…", func(step func(string)) {
+		w.resolver.Progress = func(phase string) { step("Checking " + phase + "…") }
+		defer func() { w.resolver.Progress = nil }()
 		w.last = w.resolver.Check(ctx)
 	})
 	w.stale = false
@@ -240,17 +262,35 @@ func (w *walk) loop(ctx context.Context) error {
 
 	for {
 		rep := w.check(ctx)
+
+		// One environment at a time: the front un-entered environment is
+		// asked, proven, and entered before anything behind it is dialled.
+		// Its rows read Deferred until then.
+		if envName := w.entryEnv(rep); envName != "" {
+			stop, err := w.enter(ctx, rep, envName)
+			if err != nil || stop {
+				return err
+			}
+			continue
+		}
+
 		next, ok := w.firstOpen(rep)
 		if !ok {
 			return nil
 		}
 
-		// Dev is a local trial, not a milestone: before its first open
-		// row the walk asks once whether to bring the stack up on this
-		// control node. A "no" skips every dev row and walks straight on
-		// to the environments the user actually deploys.
+		// Dev is a trial, not a milestone: asked once before its first
+		// open row. "No" retires every dev row for this run.
 		if w.offersTrial(next, rep) {
 			w.trialAsked[next.Env] = true
+			if realDeployStarted(rep) {
+				// The fork is behind them: the journey promised dev
+				// first, so it is neither asked nor walked after prod.
+				w.skipEnv(rep, next.Env)
+				w.note("A real deployment has already started — the " + next.Env +
+					" trial moment has passed. To walk it anyway: domus onboard -e " + next.Env)
+				continue
+			}
 			run, err := w.ask(trialOffer(next, rep))
 			if err != nil {
 				return nil
@@ -375,6 +415,11 @@ func (w *walk) questionFor(res onboard.Result) Offer {
 		shape.title = strings.ReplaceAll(shape.title, "%s", res.Env)
 		shape.purpose = strings.ReplaceAll(shape.purpose, "%s", res.Env)
 	}
+	// A deploy offer says WHERE it lands: the human confirms a remote
+	// deployment with the endpoint on screen, not two rsync steps later.
+	if res.Stage == onboard.Deployment && w.resolver != nil {
+		shape.purpose = attachTarget(shape.purpose, w.resolver.Target(res.Env))
+	}
 	return Offer{
 		Title:   shape.title,
 		Purpose: shape.purpose,
@@ -383,29 +428,35 @@ func (w *walk) questionFor(res onboard.Result) Offer {
 	}
 }
 
-// localTrials names the environments the journey offers as a playground
-// rather than assumes: dev runs on the control node to try the stack, but
-// nobody onboards FOR it — the deployment that matters is the user's own
-// (prod or homelab).
+// attachTarget grafts " on <target>" onto the deploy offer's sentence
+// instead of stacking punctuation. An empty target leaves it alone.
+func attachTarget(purpose, target string) string {
+	if target == "" {
+		return purpose
+	}
+	if rest, ok := strings.CutSuffix(purpose, "."); ok {
+		return rest + " on " + target + "."
+	}
+	return purpose + " on " + target
+}
+
+// localTrials are offered as a playground, never assumed: nobody
+// onboards FOR dev — the real deployment is the user's own.
 var localTrials = map[string]bool{project.EnvDev: true}
 
-// offersTrial reports whether the walk must pose the local-trial question
-// before the given row. Selections that already answer it (--stage, -e)
-// bypass the gate; so does a trial the files show already running, and a
-// project with nowhere else to walk on to.
+// offersTrial: the local-trial fork is due while dev is demonstrably not
+// up (Missing/Blocked deployment row) and other environments remain to
+// walk on to. --stage and -e already answer it; once per walk, never
+// nagged.
 func (w *walk) offersTrial(res onboard.Result, rep onboard.Report) bool {
 	if w.opts.Only != "" || len(w.opts.Envs) > 0 {
 		return false
 	}
-	// Asked once per walk: nothing is recorded between runs, so the
-	// question may not nag across the re-checks of this one either.
 	if !localTrials[res.Env] || w.trialAsked[res.Env] {
 		return false
 	}
-	// Neither a running trial (Done) nor an unknown verdict is an offer:
-	// the question exists only while dev is demonstrably not up — a
-	// Missing deployment row, or one still Blocked behind dev's own open
-	// rows above it.
+	// Only a demonstrably-down trial is askable: Missing, or Blocked
+	// behind the env's own open rows. Done or unknown is not an offer.
 	if dep, ok := reportRow(rep, onboard.Deployment, res.Env); !ok ||
 		(dep.Status != onboard.Missing && dep.Status != onboard.Blocked) {
 		return false
@@ -413,9 +464,9 @@ func (w *walk) offersTrial(res onboard.Result, rep onboard.Report) bool {
 	return len(otherEnvs(rep, res.Env)) > 0
 }
 
-// trialOffer phrases the local-trial question. The detail is the derived
-// deployment verdict, shown as-is when it exists: it is the reason the
-// rows are open and the reason trying them is even on the table.
+// trialOffer phrases the fork. Detail is the derived deployment verdict,
+// shown as-is: it is why the rows are open and why trying them is on the
+// table.
 func trialOffer(res onboard.Result, rep onboard.Report) Offer {
 	offer := Offer{
 		Title: "Try the " + res.Env + " stack locally first?",
@@ -429,9 +480,110 @@ func trialOffer(res onboard.Result, rep onboard.Report) Offer {
 	return offer
 }
 
-// skipEnv retires one environment's rows for this walk: the derived
-// report keeps calling them open — skipped is not done — the walk just
-// stops offering them.
+// realDeployStarted: a non-trial env with its vault scaffolded has begun
+// its real deployment. Past that point the dev trial is hindsight, not a
+// fork.
+func realDeployStarted(rep onboard.Report) bool {
+	for _, res := range rep {
+		if res.Stage == onboard.Keys && res.Status == onboard.Done && !localTrials[res.Env] {
+			return true
+		}
+	}
+	return false
+}
+
+// entryEnv reports the environment awaiting entry: the FRONT one — first
+// in report order whose first unresolved row is Missing or Deferred. A
+// Blocked-headed chain is stuck upstream, not workable, and must never
+// jump the order. "" when the front is entered or idle.
+func (w *walk) entryEnv(rep onboard.Report) string {
+	seen := map[string]bool{}
+	for _, res := range rep {
+		if res.Env == "" || !w.visible(res) || seen[res.Env] {
+			continue
+		}
+		seen[res.Env] = true
+		for _, row := range rep {
+			if row.Env != res.Env || !w.visible(row) || row.Status == onboard.Done || w.tried[rowKey(row)] {
+				continue
+			}
+			if row.Status != onboard.Missing && row.Status != onboard.Deferred {
+				break // blocked or verdict-less first row: no work here yet
+			}
+			if !w.entered[row.Env] {
+				return row.Env // entry pending
+			}
+			return "" // the front is entered: walk it out before any entry
+		}
+	}
+	return ""
+}
+
+// enter performs an environment's entry ritual: remote entries are
+// announced (destination, docs link) and PROVEN — a refused dial ends
+// the walk with a hard error; a no retires the environment, never
+// dialled. Then the environment is entered and its rows dial live.
+func (w *walk) enter(ctx context.Context, rep onboard.Report, envName string) (stop bool, err error) {
+	if w.needsPermission(envName) {
+		target := w.resolver.Target(envName)
+		keep, askErr := w.ask(entryOffer(envName, target))
+		if askErr != nil {
+			return true, nil // Ctrl+C at the question ends the walk like any ask
+		}
+		if !keep {
+			w.skipEnv(rep, envName)
+			w.note("Skipping " + envName + " — its rows stay open; 'domus onboard -e " + envName + "' walks them later.")
+			return false, nil
+		}
+		// The dial is a blocking remote action: it runs under the
+		// spinner, not in silence.
+		dialErr := error(nil)
+		w.ui.Work("Checking ssh access to "+target+"…", func(step func(string)) {
+			step("Dialling " + target + " (up to " + deploymentTimeout.String() + ")…")
+			dialErr = w.resolver.Dial(ctx, envName)
+		})
+		if dialErr != nil {
+			return true, dialErr
+		}
+		w.note(target + " answers — walking " + envName + "'s rows.")
+	}
+	w.markEntered(envName)
+	return false, nil
+}
+
+// markEntered is the entry proper: from here on, this environment's
+// live probes run and its rows re-derive.
+func (w *walk) markEntered(envName string) {
+	w.entered[envName] = true
+	w.stale = true
+}
+
+// needsPermission: entry must ask and prove — a remote endpoint this
+// build can dial. Local envs and explicit selections (--stage, -e) have
+// already answered.
+func (w *walk) needsPermission(envName string) bool {
+	if w.opts.Only != "" || len(w.opts.Envs) > 0 {
+		return false
+	}
+	if w.resolver == nil || w.resolver.Dial == nil {
+		return false
+	}
+	return w.resolver.Target(envName) != ""
+}
+
+// entryOffer is the permission question: destination, commitment, proofs
+// link. The dial runs only after a yes.
+func entryOffer(envName, target string) Offer {
+	return Offer{
+		Title:   "Getting ready to deploy " + envName + " on " + target + " — continue?",
+		Purpose: "Every remaining " + envName + " row targets that host: the vault it gets sealed for, the daemon docker is dialed through, the stack that runs there. Domus will first prove " + target + " answers over ssh.",
+		Detail:  "Deployment requirements and pre-flight proofs: " + deployDocsURL,
+		Affirm:  "Continue",
+	}
+}
+
+// skipEnv retires one environment's rows for this walk. Skipped is not
+// done: the report keeps them open, the walk stops offering them.
 func (w *walk) skipEnv(rep onboard.Report, envName string) {
 	for _, res := range rep {
 		if res.Env == envName {

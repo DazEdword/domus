@@ -109,8 +109,10 @@ type terminalWalk struct {
 }
 
 func (s terminalWalk) Show(rep onboard.Report) {
+	// The map is a block: blank lines frame the offers that follow it.
 	s.render.Blank()
 	views.RenderChecklist(s.render, rep)
+	s.render.Blank()
 }
 
 func (s terminalWalk) Note(text string) {
@@ -140,10 +142,15 @@ func (s terminalWalk) Ask(q app.Offer) (bool, error) {
 }
 
 // Work animates the spinner around a blocking derivation; plain output
-// never animates.
-func (s terminalWalk) Work(text string, fn func()) {
+// never animates, so the phases arrive as ordinary note lines instead.
+func (s terminalWalk) Work(text string, fn func(step func(string))) {
 	if s.render.Plain() {
-		fn()
+		s.render.Note(text)
+		fn(func(phase string) {
+			if phase != "" {
+				s.render.Note(phase)
+			}
+		})
 		return
 	}
 	ui.Spin(s.render.Out(), text, fn)

@@ -44,6 +44,10 @@ func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName str
 	if r.StepsProbe == nil {
 		return unwiredRow(def, envName)
 	}
+	if !r.worksOn(envName) {
+		return deferredRow(def, envName)
+	}
+	r.report(Bootstrap, envName) // HTTPS/exec probes against the live stack
 	steps, err := r.StepsProbe(ctx, envName)
 	if err != nil {
 		return Result{Stage: def.id, Env: envName,

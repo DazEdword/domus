@@ -76,10 +76,35 @@ func (s *SetupService) prog() console.Progress {
 	return console.Nop
 }
 
-// Setup scaffolds a new environment: directories, age keys, encrypted secrets,
-// and the env file.
+// Setup scaffolds a new environment: the env file is the render manifest's
+// artifact — a precondition checked, and produced, before anything else is
+// written — then directories, age keys, and encrypted secrets.
 func (s *SetupService) Setup(ctx context.Context, envName string) (*SetupResult, error) {
 	s.prog().Step("Setting up environment: " + envName)
+
+	// Env file first — checked and produced before anything is written:
+	// it is the render manifest's artifact (non-dev copies dev's), so an
+	// unrendered tree cannot be set up at all. Running this last once
+	// left half-scaffolded vaults behind a failed stage.
+	envFile := s.Paths.EnvFile(envName)
+	if _, err := s.FS.Stat(envFile); err == nil {
+		s.prog().Warn("Env file already exists: " + envFile)
+	} else if envName == "dev" {
+		// .env.dev is a generated artifact: the render manifest produces
+		// it from project.yaml, and setup has no template of its own.
+		// Copying dev onto itself is worse than useless — say what to run.
+		return nil, fmt.Errorf("env file %s not found — render the deploy/ tree first: domus env generate --all", envFile)
+	} else {
+		devEnvFile := s.Paths.EnvFile("dev")
+		if _, err := s.FS.Stat(devEnvFile); err != nil {
+			return nil, fmt.Errorf("dev env file %s not found — render the deploy/ tree first: domus env generate --all", devEnvFile)
+		}
+		if err := s.FS.CopyFile(devEnvFile, envFile); err != nil {
+			return nil, fmt.Errorf("failed to create env file from dev template: %w", err)
+		}
+		s.prog().Success("Created env file from dev template: " + envFile)
+		s.prog().Note("  Edit this file to configure your environment")
+	}
 
 	keyFile := s.Paths.SopsKeysFile(envName)
 	sopsDir := filepath.Dir(keyFile)
@@ -132,26 +157,6 @@ func (s *SetupService) Setup(ctx context.Context, envName string) (*SetupResult,
 		s.prog().Warn("Encrypted secrets already exist: " + encFile)
 	} else if err := s.Secrets.Encrypt(ctx, envName); err != nil {
 		return nil, fmt.Errorf("failed to bootstrap encrypted secrets: %w", err)
-	}
-
-	envFile := s.Paths.EnvFile(envName)
-	if _, err := s.FS.Stat(envFile); err == nil {
-		s.prog().Warn("Env file already exists: " + envFile)
-	} else if envName == "dev" {
-		// .env.dev is a generated artifact: the render manifest produces
-		// it from project.yaml, and setup has no template of its own.
-		// Copying dev onto itself is worse than useless — say what to run.
-		return nil, fmt.Errorf("env file %s not found — render the deploy/ tree first: domus env generate --all", envFile)
-	} else {
-		devEnvFile := s.Paths.EnvFile("dev")
-		if _, err := s.FS.Stat(devEnvFile); err != nil {
-			return nil, fmt.Errorf("dev env file %s not found — render the deploy/ tree first: domus env generate --all", devEnvFile)
-		}
-		if err := s.FS.CopyFile(devEnvFile, envFile); err != nil {
-			return nil, fmt.Errorf("failed to create env file from dev template: %w", err)
-		}
-		s.prog().Success("Created env file from dev template: " + envFile)
-		s.prog().Note("  Edit this file to configure your environment")
 	}
 
 	return &SetupResult{EnvName: envName, EnvFile: envFile}, nil

@@ -24,7 +24,7 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 		Long: `The guided path from empty directory to running stack. Onboard shows
 the operational checklist, then offers to run every pending stage, such as the wizard for
 project.yaml when it is missing, env generate, deploy setup, secret audit, deploy up, and the first-startup
-bootstrap steps. A dev deploment in the control node is offered optionally before you actually deploy (prod or
+bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
 homelab).
 Progress is derived programmatically from files and
 probes on every pass idempotently.`,
