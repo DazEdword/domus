@@ -216,12 +216,6 @@ func (a *Answers) DefaultAdminEmail() string {
 	return orDefault(a.AdminEmail, "admin@"+a.Domain)
 }
 
-// DefaultAcmeEmail follows the admin email: Let's Encrypt wants a
-// reachable contact and the admin mailbox is the obvious one.
-func (a *Answers) DefaultAcmeEmail() string {
-	return orDefault(a.AcmeEmail, a.DefaultAdminEmail())
-}
-
 // DefaultSMTPUser falls back to a hello@ mailbox on the project domain.
 func (a *Answers) DefaultSMTPUser() string {
 	return orDefault(a.SMTPUser, "hello@"+a.Domain)
