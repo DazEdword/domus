@@ -23,7 +23,8 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 		Short: "Run the project's onboarding that leads toward a working stack.",
 		Long: `The guided path from empty directory to running stack. Onboard shows
 the operational checklist, then offers to run every pending stage, such as the wizard for
-project.yaml when it is missing, env generate, deploy setup, secret audit, deploy up, and the first-startup
+project.yaml when it is missing, env generate, deploy setup, secret audit, provisioning the
+host (the Ansible playbook that prepares a remote machine), deploy up, and the first-startup
 bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
 homelab).
 Progress is derived programmatically from files and
@@ -131,6 +132,10 @@ func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 		onboard.Bootstrap:    a.Bootstrap,
 	}
 	if !skipDeploy {
+		// --skip-deploy stops at this machine's edge: the rows that touch
+		// a remote host are left out together, and both stay open in the
+		// checklist for a later walk.
+		r[onboard.Provision] = a.Provision
 		r[onboard.Deployment] = a.Deploy
 	}
 	return r
@@ -170,6 +175,18 @@ func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 		return app.ErrDeclined
 	}
 	return nil
+}
+
+// Provision runs the same performer as the verb: the plan, its root-SSH
+// warning, and the confirmation all live inside app.ProvisionRun. The
+// walk only offers this row for an unprovisioned machine, so this is
+// first-run (bootstrap) mode — the row cannot ask for anything else.
+func (a stageRunner) Provision(ctx context.Context, envName string) error {
+	profile := onboard.ProvisionProfile(envName)
+	if profile == "" {
+		return nil // no playbook for this environment: nothing to run
+	}
+	return app.ProvisionRun(ctx, a.sess, profile, app.ProvisionOptions{Bootstrap: true})
 }
 
 func (a stageRunner) Deploy(ctx context.Context, envName string) error {

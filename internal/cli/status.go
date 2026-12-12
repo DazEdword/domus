@@ -13,7 +13,7 @@ func newStatusCommand(root *RootCommand) *cobra.Command {
 		Short: "Report onboarding progress, derived from the artifacts themselves",
 		Long: `Where was I? One checklist row per onboarding stage — config, project,
 generation (the deploy/ tree), and per environment keys, secrets,
-deployment and first-startup bootstrap — computed
+host provisioning, deployment and first-startup bootstrap — computed
 fresh on every run from files and probes. Nothing about progress is
 recorded anywhere, so the answer is true in any clone, at any
 interruption point, under any binary, and 'starting over' is just

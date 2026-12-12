@@ -209,7 +209,7 @@ CLI is its own reference. The groups:
 | `domus deploy`                         | `up` / `down` / `restart` / `destroy` / `setup` / `bootstrap` / `ps` / `health` / `logs` / `shell` / `validate` / `otel` |
 | `domus secrets`                        | SOPS vaults: `edit` / `encrypt` / `decrypt` / `check` / `backup`                                                         |
 | `domus backup` / `domus restore`       | restic runs, snapshots, restores, `restore verify`                                                                       |
-| `domus provision`                      | Ansible playbooks: `vps` / `homelab` (`--bootstrap`)                                                                     |
+| `domus provision`                      | Ansible playbooks: `vps` / `homelab` (`--bootstrap`) — also offered by the onboarding walk                                |
 | `domus control`                        | control-node toolchain: `check` / `install` / `uninstall`                                                                |
 | `domus onboard` / `status` / `upgrade` | guided setup walk, derived report, payload re-sync                                                                       |
 

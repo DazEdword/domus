@@ -38,6 +38,7 @@ const (
 	ControlTools ID = "control-tools"
 	Keys         ID = "keys"       // per env: age key + creation rule + encrypted secrets
 	Secrets      ID = "secrets"    // per env: decrypts, and every required key is set
+	Provision    ID = "provision"  // per env: the remote machine is ready (docker answers over ssh)
 	Deployment   ID = "deployment" // per env: stack up and running
 	Bootstrap    ID = "bootstrap"  // per env: first-startup app initialization
 )
@@ -161,7 +162,15 @@ var table = []stageDef{
 	// does NOT block Deployment — a stack can be up with empty keys, and
 	// the checklist reports both truths side by side.
 	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys, ControlTools}},
-	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys}},
+	// Provisioning is the remote machine's own row: a deploy target must
+	// be able to RUN docker before a stack can land on it. Local
+	// environments answer trivially (this machine is the host); remote
+	// ones are judged by live ssh/docker facts, never by a marker file.
+	{id: Provision, scope: EnvScope, upstream: []ID{Project, Generation, ControlTools}},
+	// Provision sits upstream of Deployment on purpose: a fresh VPS with
+	// no docker must read "blocked — waiting on provision", not a failed
+	// deployment probe and not an offer that dies mid-rsync.
+	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys, Provision}},
 	{id: Bootstrap, scope: EnvScope, hint: "domus deploy bootstrap -e %s", upstream: []ID{Deployment}},
 }
 
@@ -248,6 +257,13 @@ type Resolver struct {
 	// in internal/deploy; this package adapts it through StepsProbe so
 	// the model stays free of the deploy service's execution machinery.
 	StepsProbe StepsProbe
+
+	// ProvisionProbe answers what an environment's deployment target
+	// says about itself — ssh, docker (see provision.go). The CLI wires
+	// it to deploy.Service with the --fast policy, like the other live
+	// probes; nil means this build cannot check hosts (an unverified
+	// row, never a guessed one).
+	ProvisionProbe ProvisionProbe
 
 	// Targets names where an environment deploys ("root@203.0.113.7");
 	// "" means this machine. Rows and offers name the WHERE; nil speaks
@@ -371,6 +387,8 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, r.checkKeys(def, name))
 			case Secrets:
 				rep = append(rep, r.checkSecrets(ctx, def, name))
+			case Provision:
+				rep = append(rep, r.checkProvision(ctx, def, name))
 			case Deployment:
 				rep = append(rep, r.checkDeployment(ctx, def, name))
 			case Bootstrap:

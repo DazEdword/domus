@@ -24,6 +24,10 @@ const (
 
 	// deployDocsURL: the link every connectivity fault names.
 	deployDocsURL = "https://domuscloud.cc/docs/how-to/deploy-an-environment/"
+	// sshDocsURL: access faults (the walk's entry proof) name this.
+	sshDocsURL = "https://domuscloud.cc/docs/how-to/prepare-ssh/"
+	// provisionDocsURL: what the playbook does, and its prerequisites.
+	provisionDocsURL = "https://domuscloud.cc/docs/how-to/provision-a-host/"
 )
 
 // NewResolver assembles the derivation for a session; fast skips probes
@@ -45,10 +49,11 @@ func NewResolver(s *Session, fast bool) *onboard.Resolver {
 		if err != nil {
 			return err
 		}
-		return dialTarget(ctx, dsvc, envName, cfg)
+		return dialAccess(ctx, dsvc, envName, cfg)
 	}
 	res.PsProbe = deploymentProbe(dsvc, fast)
 	res.StepsProbe = stepsProbe(s, dsvc, fast)
+	res.ProvisionProbe = provisionProbe(dsvc, fast)
 	return res
 }
 
@@ -77,10 +82,37 @@ func remoteTarget(dsvc *deploy.Service, cfg *config.Deployment) string {
 	return cfg.RemoteUser + "@" + cfg.RemoteHost
 }
 
-// dialTarget proves a remote endpoint answers within deploymentTimeout;
-// local deployments always pass. The walk's entry and deploy up's
-// preflight share it, so the same fault gets the same loud sentence
-// wherever it meets the user.
+// dialAccess is the walk's entry proof: ssh must answer, because
+// everything ahead of it — provisioning included — reaches the machine
+// through that channel. Docker's absence is deliberately NOT a fault
+// here: it is the environment's provision row, with the completing
+// command on it, so a fresh VPS walks to provisioning instead of
+// ending the journey on a dial error.
+func dialAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *config.Deployment) error {
+	target := remoteTarget(svc, cfg)
+	if target == "" {
+		return nil
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
+	defer cancel()
+
+	facts, err := svc.HostFacts(dialCtx, envName)
+	if err != nil {
+		return fmt.Errorf("cannot reach %s for %s yet: %w", target, envName, err)
+	}
+	if !facts.SSH {
+		return fmt.Errorf("%s does not answer over ssh — %s needs working ssh access before domus can provision or deploy it. Verify with 'ssh %s true'; prepare access: %s",
+			target, envName, target, sshDocsURL)
+	}
+	return nil
+}
+
+// dialTarget proves a remote endpoint can RECEIVE a deployment within
+// deploymentTimeout: ssh dials AND docker answers over it. Local
+// deployments always pass. deploy up's preflight runs it, so the same
+// fault gets the same loud sentence wherever it meets the user — and a
+// reachable-but-unprovisioned host names the fix (provision), not just
+// the failure.
 func dialTarget(ctx context.Context, svc *deploy.Service, envName string, cfg *config.Deployment) error {
 	target := remoteTarget(svc, cfg)
 	if target == "" {
@@ -89,14 +121,41 @@ func dialTarget(ctx context.Context, svc *deploy.Service, envName string, cfg *c
 	dialCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 	defer cancel()
 
-	if _, err := svc.Health(dialCtx, envName); err != nil {
-		if errors.Is(dialCtx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%s did not answer over ssh within %s — deploying %s needs working ssh access (and docker on the far side). Verify with 'ssh %s docker info'; the proofs before the first deploy: %s",
-				target, deploymentTimeout, envName, target, deployDocsURL)
-		}
+	facts, err := svc.HostFacts(dialCtx, envName)
+	if err != nil {
 		return fmt.Errorf("cannot deploy %s on %s yet: %w", envName, target, err)
 	}
+	if !facts.SSH {
+		return fmt.Errorf("%s did not answer over ssh within %s — deploying %s needs working ssh access (and docker on the far side). Verify with 'ssh %s docker info'; the proofs before the first deploy: %s",
+			target, deploymentTimeout, envName, target, deployDocsURL)
+	}
+	if !facts.Docker {
+		return fmt.Errorf("%s answers over ssh but has no docker — deploy %s needs a provisioned machine. Run 'domus onboard -e %s', or the playbook directly: what it does and its root-SSH prerequisite: %s",
+			target, envName, envName, provisionDocsURL)
+	}
 	return nil
+}
+
+// provisionProbe answers the provision row's live question through the
+// deploy service's two dials. The --fast policy skips remote machines
+// exactly like the deployment probe: no verdict, never a guessed one.
+func provisionProbe(dsvc *deploy.Service, fast bool) onboard.ProvisionProbe {
+	return func(ctx context.Context, envName string) (onboard.HostFacts, error) {
+		cfg, err := dsvc.ConfigFor(envName)
+		if err != nil {
+			return onboard.HostFacts{}, err
+		}
+		if !deploy.UsesRemote(cfg, dsvc.PreferLocal) {
+			return onboard.HostFacts{}, nil // local — nothing to dial, even in fast
+		}
+		if fast {
+			return onboard.HostFacts{}, errors.New("remote environment — not probed (fast)")
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
+		defer cancel()
+		facts, err := dsvc.HostFacts(probeCtx, envName)
+		return onboard.HostFacts{Remote: true, SSH: facts.SSH, Docker: facts.Docker}, err
+	}
 }
 
 func stepsProbe(s *Session, dsvc *deploy.Service, fast bool) onboard.StepsProbe {

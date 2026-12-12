@@ -96,6 +96,7 @@ func (r *fakeRunner) actions() StageActions {
 		onboard.ControlTools: rec("control"),
 		onboard.Keys:         rec("scaffold"),
 		onboard.Secrets:      rec("edit"),
+		onboard.Provision:    rec("provision"),
 		onboard.Deployment:   rec("deploy"),
 		onboard.Bootstrap:    rec("bootstrap"),
 	}
@@ -189,7 +190,10 @@ type walkFixture struct {
 	dialErr error
 	dials   int // how often the entry proof dialled
 	targets func(envName string) string
-	walk    *walk
+	// scriptProvision wires the resolver's host-answers seam; unwired
+	// builds leave the provision row unverified, as everywhere else.
+	res  *onboard.Resolver
+	walk *walk
 }
 
 func readyControl() control.Report {
@@ -240,8 +244,17 @@ func newWalkFixture(t *testing.T) *walkFixture {
 		f.dials++
 		return f.dialErr
 	}
+	f.res = res
 	f.walk = newWalk(f.ui, f.runner.actions(), res)
 	return f
+}
+
+// scriptProvision answers the provision stage's live question with
+// scripted host facts.
+func (f *walkFixture) scriptProvision(facts func(envName string) onboard.HostFacts) {
+	f.res.ProvisionProbe = func(_ context.Context, envName string) (onboard.HostFacts, error) {
+		return facts(envName), nil
+	}
 }
 
 // advanceAll wires runner mutations to the real artifact producers, so
@@ -1055,4 +1068,104 @@ func TestWalkQuestionFallsBackForAnUnlistedStage(t *testing.T) {
 
 	assert.Equal(t, "Run future for dev?", q.Title)
 	assert.Equal(t, "Runs domus future -e dev.", q.Purpose)
+}
+
+// A fresh VPS that answers ssh must NOT end the walk on a docker fault:
+// provisioning is the open row, it is offered before the deploy, and the
+// deploy row reads "waiting on provision" until the playbook runs.
+func TestWalkProvisionsFreshHostBeforeDeploy(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev") // homelab's vault is still open: the trial fork is live
+	f.vault.cfg = fullVault()
+	f.targets = remoteHomelab
+	f.advanceAll(t)
+
+	docker := false
+	f.scriptProvision(func(e string) onboard.HostFacts {
+		if e == "dev" {
+			return onboard.HostFacts{} // local: nothing to dial
+		}
+		return onboard.HostFacts{Remote: true, SSH: true, Docker: docker}
+	})
+	behind := f.runner.mutate
+	f.runner.mutate = func(stage, e string) {
+		if stage == "provision" {
+			docker = true // the playbook converged the machine
+		}
+		if behind != nil {
+			behind(stage, e)
+		}
+	}
+	f.ui.answers = []bool{false, true, true, true, true} // no trial → entry → vault → provision → deploy
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{
+		"Try the dev stack locally first?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Set up the vault for homelab?",
+		"Provision the homelab host?",
+		"Bring up the homelab stack?",
+	}, f.ui.prompts)
+	assert.Equal(t, []string{"scaffold", "provision", "deploy"}, f.runner.calls,
+		"the machine is prepared before its stack is brought up")
+}
+
+// Declining the playbook leaves both rows honest: the provision row stays
+// Missing (skipped is not done), and the deploy row says WHY it waits.
+func TestWalkProvisionDeclineLeavesDeployBlocked(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.targets = remoteHomelab
+	f.advanceAll(t)
+	f.scriptProvision(func(e string) onboard.HostFacts {
+		if e == "dev" {
+			return onboard.HostFacts{} // local trial: nothing to provision
+		}
+		return onboard.HostFacts{Remote: true, SSH: true}
+	})
+	// no trial → entry → vault → no playbook
+	f.ui.answers = []bool{false, true, true, false}
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{
+		"Try the dev stack locally first?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Set up the vault for homelab?",
+		"Provision the homelab host?",
+	}, f.ui.prompts)
+	assert.Equal(t, []string{"scaffold"}, f.runner.calls, "a declined playbook runs nothing")
+
+	prov := rowFor(f.ui.last, onboard.Provision, "homelab")
+	assert.Equal(t, onboard.Missing, prov.Status)
+	dep := rowFor(f.ui.last, onboard.Deployment, "homelab")
+	assert.Equal(t, onboard.Blocked, dep.Status)
+	assert.Contains(t, dep.Detail, "waiting on provision homelab")
+}
+
+// The provisioning offer says WHERE the playbook runs and links the
+// guide — an informed yes names the endpoint and the sshd rewrite.
+func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
+	f := newWalkFixture(t)
+	f.targets = remoteHomelab
+
+	q := f.walk.questionFor(onboard.Result{
+		Stage:  onboard.Provision,
+		Env:    "homelab",
+		Detail: "no docker on cloud-admin@203.0.113.7 — the machine is not provisioned",
+		Hint:   "domus provision homelab --bootstrap",
+	})
+
+	assert.Equal(t, "Provision the homelab host?", q.Title)
+	assert.True(t, strings.HasSuffix(q.Purpose, "root SSH on port 22 on cloud-admin@203.0.113.7."),
+		"the WHERE lands in the sentence, not stacked punctuation: %q", q.Purpose)
+	assert.Contains(t, q.Description(), "Prerequisites and proofs: "+provisionDocsURL)
+	assert.Contains(t, q.Description(), "no docker on cloud-admin@203.0.113.7",
+		"the derived verdict rides untouched")
 }

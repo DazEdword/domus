@@ -93,6 +93,20 @@ floored against the OS. `internal/control` computes it; `domus control
 check|install|uninstall` and this row are the same computation, and the
 env-scoped rows that shell out to those tools block behind it.
 
+The **provision** stage is the remote machine's own row: the deploy
+target must run docker before a stack lands on it. The verdict is
+derived live — ssh dials, and `docker info` answers over that channel
+(`deploy.Service.HostFacts`) — never from a marker file; a local
+environment is trivially complete. Provisioning sits upstream of
+deployment, so a fresh VPS reads "blocked — waiting on provision"
+instead of dying mid-rsync. The walk's entry proof was split to match:
+`dialAccess` shows ssh only (a reachable-but-unprovisioned host walks
+on to its provision row), while `dialTarget` — the deploy-up preflight —
+still demands ssh AND docker, and its sentence names the playbook fix.
+`app.ProvisionRun` is the single performer (verb and walk alike); the
+walk's offer carries the endpoint, and the plan confirmation (root-SSH
+prerequisite) stays inside it.
+
 The **bootstrap** stage is the first-startup step registry
 (`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Mechanically
 convergeable steps carry `Done`+`Run` and are automatable (LLDAP seed,

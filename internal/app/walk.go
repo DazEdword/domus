@@ -68,6 +68,9 @@ func (q Offer) Description() string {
 type askShape struct {
 	title   string
 	purpose string
+	// docs is the guide that explains the stage's prerequisites and
+	// effects; it rides along under the offer's verdict line.
+	docs string
 	// inside: the stage confirms inside its action, so the walk does not
 	// also offer it (--yes must never mean "type into my editor").
 	inside bool
@@ -96,6 +99,11 @@ var stageAsk = map[onboard.ID]askShape{
 		title:   "Fill in %s's secrets?",
 		purpose: "Names the required keys that are unset, then opens the editor; SOPS re-encrypts on save.",
 		inside:  true,
+	},
+	onboard.Provision: {
+		title:   "Provision the %s host?",
+		purpose: "Runs the first-run Ansible playbook — installs docker, creates the admin user, hardens ssh and the firewall. It assumes root SSH on port 22.",
+		docs:    provisionDocsURL,
 	},
 	onboard.Deployment: {
 		title:   "Bring up the %s stack?",
@@ -409,15 +417,24 @@ func (w *walk) questionFor(res onboard.Result) Offer {
 		shape.title = strings.ReplaceAll(shape.title, "%s", res.Env)
 		shape.purpose = strings.ReplaceAll(shape.purpose, "%s", res.Env)
 	}
-	// A deploy offer says WHERE it lands: the human confirms a remote
-	// deployment with the endpoint on screen, not two rsync steps later.
-	if res.Stage == onboard.Deployment && w.resolver != nil {
+	// An offer that touches a machine says WHERE it lands: the human
+	// confirms a remote deployment or a remote provisioning with the
+	// endpoint on screen, not two rsync steps later.
+	needsTarget := res.Stage == onboard.Deployment || res.Stage == onboard.Provision
+	if needsTarget && w.resolver != nil {
 		shape.purpose = attachTarget(shape.purpose, w.resolver.Target(res.Env))
+	}
+	detail := res.Detail
+	if shape.docs != "" {
+		if detail != "" {
+			detail += "\n"
+		}
+		detail += "Prerequisites and proofs: " + shape.docs
 	}
 	return Offer{
 		Title:   shape.title,
 		Purpose: shape.purpose,
-		Detail:  res.Detail,
+		Detail:  detail,
 		Affirm:  "Run",
 	}
 }
