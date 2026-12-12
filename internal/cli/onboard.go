@@ -20,26 +20,14 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "onboard",
-		Short: "Run the project's onboarding that ensures a working stack.",
-		Long: `The guided path from empty directory to running stack. onboard shows
-the derived checklist, then offers each open stage — wizard for
-project.yaml when it is missing, env generate, deploy setup, the
-secrets check→edit→re-audit loop, deploy up, and the first-startup
-bootstrap steps.
-Nothing here is recorded: progress is derived from files and
-probes on every pass, so interruption, resume, and 'start over'
-are all just walking again. Each stage asks once, in its own
-words: y runs it, n or enter leaves the row open and walks on,
-Ctrl+C stops — and the checklist you are left looking at is the
-honest one. --plain (or DOMUS_PLAIN=1) asks through huh's
-accessibility mode, the same line prompts init uses. --yes
-accepts the walk's offers but never a risk gate: protected
-environments still confirm explicitly, and secrets stay hands-on
-— the editor opens only when a human asked for it. --stage runs
-exactly one stage; --from starts the walk at one; --skip-deploy
-stops before deploy up. Without an
-interactive terminal onboard degrades to the checklist with
-per-row commands — the scripted path is every stage's own verb.`,
+		Short: "Run the project's onboarding that leads toward a working stack.",
+		Long: `The guided path from empty directory to running stack. Onboard shows
+the operational checklist, then offers to run every pending stage, such as the wizard for
+project.yaml when it is missing, env generate, deploy setup, secret audit, deploy up, and the first-startup
+bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
+homelab).
+Progress is derived programmatically from files and
+probes on every pass idempotently.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Like init, onboard may run before project.yaml exists.

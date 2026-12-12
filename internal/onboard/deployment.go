@@ -21,7 +21,12 @@ func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName st
 		return Result{Stage: def.id, Env: envName,
 			Detail: "deployment probe not wired"}
 	}
+	if !r.worksOn(envName) {
+		return deferredRow(def, envName)
+	}
 
+	target := r.Target(envName)
+	r.report(Deployment, envName) // compose ps, possibly dialed over SSH
 	report, err := r.PsProbe(ctx, envName)
 	if err != nil {
 		return Result{Stage: def.id, Env: envName,
@@ -31,11 +36,11 @@ func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName st
 	switch report.Status {
 	case compose.HealthNotDeployed:
 		return Result{Stage: def.id, Env: envName, Status: Missing,
-			Detail: "no containers — the stack has never been deployed here",
+			Detail: "no containers" + onTarget(target) + " — the stack has never been deployed " + thereOrHere(target),
 			Hint:   def.hintFor(envName)}
 	case compose.HealthRunning:
 		return Result{Stage: def.id, Env: envName, Status: Done,
-			Detail: containersWord(report.Total) + " running"}
+			Detail: containersWord(report.Total) + " running" + onTarget(target)}
 	default:
 		var parts []string
 		if len(report.Open) > 0 {
@@ -49,6 +54,23 @@ func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName st
 				" — domus deploy logs <svc> -e " + envName,
 			Hint: def.hintFor(envName)}
 	}
+}
+
+// onTarget qualifies a verdict with the endpoint it was read from; ""
+// (this machine) stays unqualified.
+func onTarget(target string) string {
+	if target == "" {
+		return ""
+	}
+	return " on " + target
+}
+
+// thereOrHere keeps the row's English true for both routings.
+func thereOrHere(target string) string {
+	if target == "" {
+		return "here"
+	}
+	return "there"
 }
 
 // containersWord is the row text for n containers, singular or not.

@@ -43,7 +43,10 @@ func TestInitWithoutTerminalPrintsHandEditInstructions(t *testing.T) {
 
 	assert.Contains(t, out.String(), "interactive terminal")
 	assert.Contains(t, out.String(), "by hand")
-	assert.Contains(t, out.String(), "domus env generate --all")
+	assert.Contains(t, out.String(), "domus onboard")
+	assert.Contains(t, out.String(), "domus status")
+	assert.NotContains(t, out.String(), "domus env generate --all",
+		"init hands off to the checklist owners, it does not derive one")
 
 	after, err := os.ReadFile(filepath.Join(dir, project.MarkerRelPath))
 	require.NoError(t, err)
@@ -66,11 +69,11 @@ func TestInitOutsideCheckoutStillGatesOnTerminal(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "no-tty init must write nothing")
 }
 
-// TestInitCreatesUserConfigFirst pins the phase-4 contract: the very first
-// act of `domus init` is creating the CLI config — before the
-// interactive-terminal gate, so even a scripted no-tty run leaves the
-// settings home ready for later runs.
-func TestInitCreatesUserConfigFirst(t *testing.T) {
+// TestUserConfigIsCLISelfManagement pins the root-level contract: consuming
+// verbs ensure their settings home before running, so init never executes a
+// config step of its own — and the commands that manage or report on the
+// file (`config`, `status`, `onboard`) must still observe its true absence.
+func TestUserConfigIsCLISelfManagement(t *testing.T) {
 	path := testConfigFile(t)
 	dir := t.TempDir()
 
@@ -79,4 +82,10 @@ func TestInitCreatesUserConfigFirst(t *testing.T) {
 	assert.Contains(t, out, "Created CLI config: "+path)
 	assert.FileExists(t, path)
 	require.NoError(t, config.NewStore().Validate(path))
+
+	fresh := testConfigFile(t)
+	out, err = run(t, "", "--config", fresh, "config", "remove", "-y")
+	require.NoError(t, err)
+	assert.Contains(t, out, "nothing to remove")
+	assert.NoFileExists(t, fresh, "config verbs must not seed the file they manage")
 }

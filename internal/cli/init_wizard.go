@@ -7,33 +7,20 @@ import (
 
 	"charm.land/huh/v2"
 
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 )
 
-// The wizard vocabulary — the abort sentinel, the presentation options,
-// and the palette — lives in internal/forms, shared with the config
-// wizard (internal/cli/config_wizard.go) so both flows look and behave
-// identically.
-
-// Result reports what init wrote so the CLI can render next steps.
+// wizardResult names the file the CLI reports in its receipt.
 type wizardResult struct {
-	Path         string
-	Environments []string
+	Path string
 }
 
-// runProjectWizard drives the init wizard and writes project.yaml under paths.
-// ctx cancels every prompt: Ctrl+C (SIGINT cancels the context in main)
-// aborts mid-form, styled and accessible alike — nothing is ever written
-// after a cancellation.
-//
-// An existing project.yaml (the shipped sample on a fresh clone) is an
-// editable source of truth: every user-facing value loads into the answers
-// model, while the generator rebuilds dev plus exactly one selected hosting
-// environment from the resulting spec. Without an existing file the wizard
-// starts from the built-in defaults (see project.DefaultBase), so init can create
-// the template in any directory. cfg reads project.yaml — the CLI passes a
-// *config.Manager.
+// runProjectWizard drives the init wizard and writes project.yaml under
+// paths. An existing project.yaml seeds the answers; without one the
+// wizard starts from project.DefaultBase. A cancelled ctx aborts
+// mid-form with nothing written.
 func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts forms.Options) (*wizardResult, error) {
 	w := &projectWizard{Session: forms.New(ctx, opts)}
 
@@ -43,6 +30,7 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 	}
 
 	answers := project.NewAnswers(existing)
+	seedTimezone(answers, existing)
 	if err := w.collectAnswers(answers, existing); err != nil {
 		return nil, err
 	}
@@ -50,8 +38,8 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 	spec := answers.ToSpec(existing.Shared)
 	data, err := spec.YAML()
 	if err != nil {
-		// Validate before asking anything final: whatever the review
-		// confirms, the writer can produce — one render, checked once.
+		// Render before the review: confirming can only approve what the
+		// writer can produce.
 		return nil, err
 	}
 
@@ -66,25 +54,37 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 		return nil, forms.ErrAborted
 	}
 
-	proj, err := project.WriteSpec(cfg, paths, data)
-	if err != nil {
+	if _, err := project.WriteSpec(cfg, paths, data); err != nil {
 		return nil, err
 	}
-	return &wizardResult{Path: paths.ProjectFile, Environments: proj.SortedEnvironmentNames()}, nil
+	return &wizardResult{Path: paths.ProjectFile}, nil
 }
 
-// projectWizard binds the shared form session to the project prompts: every
-// section builds groups through Session.Group, whose current values
-// double as their defaults.
+// detectTimezone is a seam so tests never depend on the runner's zone.
+var detectTimezone = project.DetectTimezone
+
+// seedTimezone pre-fills a zone-less project's prompt from the machine;
+// nothing detected opens the prompt empty, forcing a real answer. A file
+// that carries app_timezone keeps its word.
+func seedTimezone(a *project.Answers, existing *config.Project) {
+	if existing.Shared.AppTimezone != "" {
+		return
+	}
+	a.Timezone = ""
+	if zone, ok := detectTimezone(); ok {
+		a.Timezone = zone
+	}
+}
+
+// projectWizard binds the shared form session to the project prompts.
 type projectWizard struct {
 	*forms.Session
 }
 
-// slugInput is RequiredInput plus the tight project-slug contract (see
-// projectSlugPattern): the value becomes the docker compose project name
-// and the /opt/<slug> folder, so the wizard refuses on the spot anything
-// the generator would later reject.
-func (w *projectWizard) slugInput(title string, value *string) *huh.Input {
+// guardedInput requires an answer that satisfies check — the same guard
+// the generator applies. In accessible mode a blank keeps the (hidden)
+// pre-fill.
+func (w *projectWizard) guardedInput(title string, value *string, check func(string) error) *huh.Input {
 	return w.Input(title, value).Validate(func(v string) error {
 		if strings.TrimSpace(v) == "" {
 			if w.Accessible() && *value != "" {
@@ -92,6 +92,12 @@ func (w *projectWizard) slugInput(title string, value *string) *huh.Input {
 			}
 			return errors.New("a value is required")
 		}
-		return project.ValidateSlug(v)
+		return check(v)
 	})
+}
+
+// slugInput guards the project slug: compose project name, /opt/<slug>,
+// volume prefix.
+func (w *projectWizard) slugInput(title string, value *string) *huh.Input {
+	return w.guardedInput(title, value, project.ValidateSlug)
 }

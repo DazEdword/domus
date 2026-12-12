@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,20 +57,24 @@ func TestAwaitReturnsAbortOnCancel(t *testing.T) {
 }
 
 // TestThemeAppliesCLIPalette pins the shared-presentation contract: the
-// forms carry the exact role colors the CLI renderer resolved (here an
-// explicit light palette), not just the dark defaults.
+// forms carry the exact role colors the CLI renderer resolved (here a
+// synthetic palette, deliberately unlike the brand), not just the scheme
+// defaults.
 func TestThemeAppliesCLIPalette(t *testing.T) {
 	s := New(context.Background(), Options{Palette: Palette{
-		Header: "#0B6E99", Info: "#0E7C9E", Success: "#1E8A45", Error: "#C21E2E", Dim: "#526080",
+		Header: "#AA0000", Info: "#00AA00", Success: "#0000AA",
+		Error: "#AAAA00", Dim: "#AA00AA", Highlight: "#00AAAA", OnHighlight: "#AAAAAA",
 	}})
 	st := s.theme().Theme(true)
 
-	assertStyleColor(t, st.Group.Title, "#0B6E99", "group title")
-	assertStyleColor(t, st.Focused.Title, "#0B6E99", "focused title")
-	assertStyleColor(t, st.Focused.SelectSelector, "#0E7C9E", "select selector")
-	assertStyleColor(t, st.Focused.SelectedOption, "#1E8A45", "selected option")
-	assertStyleColor(t, st.Focused.ErrorMessage, "#C21E2E", "error message")
-	assertStyleColor(t, st.Focused.Description, "#526080", "description")
+	assertStyleColor(t, st.Group.Title, "#AA0000", "group title")
+	assertStyleColor(t, st.Focused.Title, "#AA0000", "focused title")
+	assertStyleColor(t, st.Focused.SelectSelector, "#00AA00", "select selector")
+	assertStyleColor(t, st.Focused.SelectedOption, "#0000AA", "selected option")
+	assertStyleColor(t, st.Focused.ErrorMessage, "#AAAA00", "error message")
+	assertStyleColor(t, st.Focused.Description, "#AA00AA", "description")
+	assert.Equal(t, "#00AAAA", fmtColor(st.Focused.FocusedButton.GetBackground()), "chosen confirm button")
+	assertStyleColor(t, st.Focused.FocusedButton, "#AAAAAA", "chosen confirm ink")
 }
 
 // TestThemeAccessibleIsDecorationFree pins the --plain contract: line
@@ -78,7 +83,7 @@ func TestThemeAppliesCLIPalette(t *testing.T) {
 func TestThemeAccessibleIsDecorationFree(t *testing.T) {
 	s := New(context.Background(), Options{
 		Accessible: true,
-		Palette:    Palette{Header: "#5CDBFF"}, // even a passed palette must not leak in
+		Palette:    Palette{Header: "#FF8800"}, // even a passed palette must not leak in
 	})
 	st := s.theme().Theme(true)
 
@@ -137,6 +142,29 @@ func TestAutoPaletteFollowsTerminalDetection(t *testing.T) {
 	light := theme.Theme(false)
 	assertStyleColor(t, light.Group.Title, string(lightScheme.Header), "light-terminal header")
 	assertStyleColor(t, light.Focused.ErrorMessage, string(lightScheme.Error), "light-terminal error")
+}
+
+// TestChosenConfirmIsHighlighted pins the "which answer is selected"
+// signal: the chosen option renders on the highlight surface with
+// inverted ink, the other as plain dim text with no background — in both
+// focus states (huh keys the button pair on the value, not on focus).
+func TestChosenConfirmIsHighlighted(t *testing.T) {
+	theme := paletteTheme(Palette{})
+	for _, tc := range []struct {
+		scheme Palette
+		styles map[string]*huh.FieldStyles
+	}{
+		{darkScheme, map[string]*huh.FieldStyles{"focused": &theme.Theme(true).Focused, "blurred": &theme.Theme(true).Blurred}},
+		{lightScheme, map[string]*huh.FieldStyles{"focused": &theme.Theme(false).Focused, "blurred": &theme.Theme(false).Blurred}},
+	} {
+		for state, f := range tc.styles {
+			assert.Equal(t, strings.ToUpper(tc.scheme.Highlight), fmtColor(f.FocusedButton.GetBackground()), state+" chosen button sits on the highlight")
+			assert.Equal(t, strings.ToUpper(tc.scheme.OnHighlight), fmtColor(f.FocusedButton.GetForeground()), state+" chosen button inverts the ink")
+			assert.Equal(t, strings.ToUpper(tc.scheme.Dim), fmtColor(f.BlurredButton.GetForeground()), state+" other button stays dim")
+			assert.IsType(t, lipgloss.NoColor{}, f.BlurredButton.GetBackground(), state+" other button carries no background")
+			assert.NotEqual(t, f.FocusedButton.GetBackground(), f.BlurredButton.GetBackground(), state+" buttons must not read alike")
+		}
+	}
 }
 
 // TestLineReaderKeepsEveryPastedLine pins the accessible-stdin fix: a

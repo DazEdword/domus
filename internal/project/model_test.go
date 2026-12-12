@@ -133,6 +133,34 @@ func TestGenerateSlugTracksTheNameUntilOverridden(t *testing.T) {
 	})
 }
 
+func TestGenerateIDTracksTheNameUntilOverridden(t *testing.T) {
+	t.Run("Jane Doe infers jane-doe", func(t *testing.T) {
+		u := &UserAnswer{Name: "Jane Doe"}
+		u.GenerateID("")
+		assert.Equal(t, "jane-doe", u.ID)
+	})
+	t.Run("Jane alone infers jane", func(t *testing.T) {
+		u := &UserAnswer{Name: "Jane"}
+		u.GenerateID("")
+		assert.Equal(t, "jane", u.ID)
+	})
+	t.Run("a generated login follows a rename", func(t *testing.T) {
+		u := &UserAnswer{Name: "Jane Appleseed", ID: "jane-doe"}
+		u.GenerateID("Jane Doe")
+		assert.Equal(t, "jane-appleseed", u.ID)
+	})
+	t.Run("a hand-typed login survives a rename", func(t *testing.T) {
+		u := &UserAnswer{Name: "Renamed", ID: "jd"}
+		u.GenerateID("Jane Doe")
+		assert.Equal(t, "jd", u.ID)
+	})
+	t.Run("a cleared name empties the suggestion", func(t *testing.T) {
+		u := &UserAnswer{Name: "", ID: "jane-doe"}
+		u.GenerateID("Jane Doe")
+		assert.Equal(t, "", u.ID, "the prompt then insists on an answer")
+	})
+}
+
 func TestNormalizeDerivesMissingSlug(t *testing.T) {
 	a := &Answers{Hosting: HostingVPS, ProjectName: "New Cloud", Domain: "cloud.test", UserCount: 1}
 	a.Normalize()

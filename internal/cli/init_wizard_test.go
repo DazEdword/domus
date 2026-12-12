@@ -59,6 +59,58 @@ func TestAccessibleSlugAnswerKeepsCurrent(t *testing.T) {
 	assert.Contains(t, err.Error(), "project slug")
 }
 
+func TestIdentityScreensValidateAndPrefill(t *testing.T) {
+	orig := detectTimezone
+	t.Cleanup(func() { detectTimezone = orig })
+	detectTimezone = func() (string, bool) { return "Europe/Lisbon", true }
+
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
+		Accessible: true,
+		Input: strings.NewReader(strings.Join([]string{
+			"Test Cloud", // name
+			"",           // slug keeps the generated one
+			"",           // hosting keeps the default choice
+			"cloud",      // domain: single label — refused, re-prompted
+			"cloud.example.test",
+			"",         // realm keeps the project name
+			"",         // admin email — Enter keeps admin@cloud.example.test
+			"",         // TLS email — Enter keeps the admin answer
+			"",         // timezone — Enter keeps the detected zone
+			"",         // standard hostnames
+			"",         // SMTP off
+			"",         // user count keeps 2
+			"Jane Doe", // display name leads, login is built from it
+			"", "", "", // login keeps derived jane-doe; email keeps the admin pre-fill; admin pre-set Yes
+			"Jane",
+			"", "", "", // login keeps derived jane; email blank; admin off
+			"",                        // restic empty: backups disabled
+			"",                        // local backup mount (homelab asks; blank is fine)
+			"192.168.1.2", "", "", "", // remote host, user/port/dir defaults
+		}, "\n") + "\n"),
+		Output: io.Discard,
+	})}
+
+	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
+	seedTimezone(a, &config.Project{Shared: project.DefaultBase()})
+	require.NoError(t, w.collectAnswers(a, &config.Project{Shared: project.DefaultBase()}))
+
+	assert.Equal(t, "cloud.example.test", a.Domain)
+	assert.Equal(t, "admin@cloud.example.test", a.AdminEmail,
+		"blank admin keeps the domain-derived suggestion")
+	assert.Equal(t, "admin@cloud.example.test", a.AcmeEmail,
+		"the admin answer IS the TLS registration suggestion")
+	assert.Equal(t, "Europe/Lisbon", a.Timezone, "the machine zone rode through untouched")
+
+	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is inferred from the display name")
+	assert.Equal(t, "jane", a.Users[1].ID, "Jane alone infers jane")
+	assert.True(t, a.Users[0].Admin, "the first member pre-sets Administrator: Yes")
+	assert.False(t, a.Users[1].Admin, "and only the first")
+	assert.Equal(t, "admin@cloud.example.test", a.Users[0].Email,
+		"the admin email pre-fills the first member's mailbox")
+	assert.Empty(t, a.Users[1].Email, "later members start blank")
+	assert.False(t, a.NeedsAdminGrant(), "with the first member already admin there is nothing to grant")
+}
+
 // stubLoader serves a fixed project through the ConfigLoader seam so Run
 // can be exercised without a checkout.
 type stubLoader struct {
@@ -67,3 +119,43 @@ type stubLoader struct {
 }
 
 func (s stubLoader) Load(string) (*config.Project, error) { return s.proj, s.err }
+
+func TestSeedTimezone(t *testing.T) {
+	orig := detectTimezone
+	t.Cleanup(func() { detectTimezone = orig })
+
+	detectTimezone = func() (string, bool) { return "Europe/Lisbon", true }
+	a := &project.Answers{Timezone: "Etc/UTC"}
+	seedTimezone(a, &config.Project{Shared: project.DefaultBase()})
+	assert.Equal(t, "Europe/Lisbon", a.Timezone, "detected zone prefills the fresh prompt")
+
+	detectTimezone = func() (string, bool) { return "", false }
+	a = &project.Answers{Timezone: "Etc/UTC"}
+	seedTimezone(a, &config.Project{Shared: project.DefaultBase()})
+	assert.Equal(t, "", a.Timezone, "no guess must not masquerade as an answer")
+
+	a = &project.Answers{Timezone: "Asia/Tokyo"}
+	seedTimezone(a, &config.Project{Shared: config.Shared{AppTimezone: "Asia/Tokyo"}})
+	assert.Equal(t, "Asia/Tokyo", a.Timezone, "the file outranks the machine")
+}
+
+func TestGuardedInputRejectsUntilValid(t *testing.T) {
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
+
+	domain := "start.example.test"
+	require.NoError(t, w.guardedInput("Primary domain", &domain, project.ValidateDomain).
+		RunAccessible(io.Discard, strings.NewReader("bad slug.example\n192.168.1.5\ncloud.example.com\n")))
+	assert.Equal(t, "cloud.example.com", domain)
+
+	// A blank answer keeps the pre-filled value — that is how an
+	// auto-detected zone survives a plain Enter.
+	require.NoError(t, w.guardedInput("Primary domain", &domain, project.ValidateDomain).
+		RunAccessible(io.Discard, strings.NewReader("\n")))
+	assert.Equal(t, "cloud.example.com", domain)
+
+	empty := ""
+	require.NoError(t, w.guardedInput("Primary domain", &empty, project.ValidateDomain).
+		RunAccessible(io.Discard, strings.NewReader("garbage\n")))
+	assert.Equal(t, "garbage", empty)
+	assert.Error(t, project.ValidateDomain(empty))
+}

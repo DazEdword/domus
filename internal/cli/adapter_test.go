@@ -11,6 +11,7 @@ import (
 
 	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/forms"
+	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,20 @@ func TestTerminalWalkAskAccessibleKeepsTheDetail(t *testing.T) {
 		"what saying yes does, in human terms")
 	assert.Contains(t, got, "56 generated file(s) drift from project.yaml/payload",
 		"and what the checker actually found")
+}
+
+// The map is a block: the offers that follow it must not sit flush
+// against its last row.
+func TestTerminalWalkShowLeavesRoomAfterTheMap(t *testing.T) {
+	var out bytes.Buffer
+	w := terminalWalk{render: ui.NewPlain(&out, strings.NewReader(""))}
+
+	w.Show(onboard.Report{{Stage: onboard.Project, Status: onboard.Done, Detail: "project.yaml loads"}})
+
+	got := out.String()
+	assert.True(t, strings.HasPrefix(got, "\n"), "and room before it")
+	assert.Contains(t, got, "project.yaml loads\n")
+	assert.True(t, strings.HasSuffix(got, "\n\n"), "the map closes with a blank line")
 }
 
 // Ctrl+C at an offer is the walk's stop, never a reported error.

@@ -12,46 +12,61 @@ func writeLine(w io.Writer, s string) { write(w, s); write(w, "\n") }
 
 func write(w io.Writer, s string) { _, _ = io.WriteString(w, s) }
 
-// Help is one command's help as plain data; the CLI builds it from the
-// cobra command so ui/views never imports cobra.
+// Help is one command's help as plain data, built by the CLI from cobra's
+// structured APIs; the view only lays it out.
 type Help struct {
 	Description string
-	Usage       string // cobra's UsageString, line-laid-out already
+	Usage       []string
+	Commands    []HelpItem
+	Flags       []HelpItem
+	GlobalFlags []HelpItem
+	Footer      string
 }
 
-// RenderHelp prints help: plain text in plain mode, styled headers
-// otherwise.
+// HelpItem is one aligned row: key column (carrying its final indent,
+// e.g. "      --config string") plus description.
+type HelpItem struct {
+	Key   string
+	Value string
+}
+
+// RenderHelp has one code path for both modes: the plain renderer's role
+// methods are identity, so styling is decided by which ui.Renderer
+// arrives.
 func RenderHelp(r ui.Renderer, h Help) {
-	out := r.Out()
-
-	if r.Plain() {
-		writeLine(out, h.Description)
-		writeLine(out, "")
-		write(out, h.Usage)
-		return
+	if h.Description != "" {
+		r.Header(h.Description)
+		r.Blank()
 	}
-
-	r.Header(h.Description)
-	r.Blank()
-	for _, line := range strings.Split(strings.TrimRight(h.Usage, "\n"), "\n") {
-		switch {
-		case line == "":
-			r.Blank()
-		case helpSections[line]:
-			r.Header(line)
-		default:
-			writeLine(out, line)
+	if len(h.Usage) > 0 {
+		r.Header("Usage:")
+		for _, line := range h.Usage {
+			writeLine(r.Out(), "  "+r.Info(line))
 		}
 	}
+	helpSection(r, "Available Commands:", h.Commands)
+	helpSection(r, "Flags:", h.Flags)
+	helpSection(r, "Global Flags:", h.GlobalFlags)
+	if h.Footer != "" {
+		r.Blank()
+		writeLine(r.Out(), r.Faint(h.Footer))
+	}
 }
 
-var helpSections = map[string]bool{
-	"Usage:":                    true,
-	"Aliases:":                  true,
-	"Examples:":                 true,
-	"Available Commands:":       true,
-	"Flags:":                    true,
-	"Global Flags:":             true,
-	"Additional help topics:":   true,
-	"Additional help commands:": true,
+// helpSection lays out one aligned block: keys padded to the widest item
+// plus a two-column gap, the pflag convention.
+func helpSection(r ui.Renderer, title string, items []HelpItem) {
+	if len(items) == 0 {
+		return
+	}
+	r.Blank()
+	r.Header(title)
+	width := 0
+	for _, item := range items {
+		width = max(width, len(item.Key))
+	}
+	for _, item := range items {
+		gap := strings.Repeat(" ", width-len(item.Key)+2)
+		writeLine(r.Out(), r.Info(item.Key)+gap+r.Faint(item.Value))
+	}
 }

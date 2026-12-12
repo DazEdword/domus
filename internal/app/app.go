@@ -27,6 +27,8 @@ type UI interface {
 	console.Progress
 	Header(text string)
 
+	Work(text string, fn func(step func(string)))
+
 	// ConfirmYesNo accepts y/yes; absence of an answer never approves.
 	ConfirmYesNo(prompt string) (bool, error)
 	// ConfirmText requires expected verbatim (e.g. "destroy").

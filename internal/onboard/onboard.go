@@ -66,6 +66,11 @@ const (
 	Missing
 	// Blocked: an upstream stage is Missing, so this check was not run.
 	Blocked
+	// Deferred: the row's live probe is held back because the walk has
+	// not ENTERED this environment yet — work moves one environment at a
+	// time, and nothing is dialled out of turn. Whole-truth surfaces
+	// (status, receipts, --stage) never produce it.
+	Deferred
 )
 
 // Result is one checklist row.
@@ -109,6 +114,12 @@ func (rep Report) ForEnv(name string) Report {
 // guessed one.
 type DeploymentProbe func(ctx context.Context, envName string) (compose.HealthReport, error)
 
+// Progress receives one row label immediately before each probe that can
+// take real time (mise, decrypt, compose/SSH, step probes). The walk
+// feeds it to the spinner, so waiting names its subject. Feedback, never
+// truth: nothing in the report depends on it, and nil silences it.
+type Progress func(phase string)
+
 // ControlChecker answers the control-node question: one machine, the
 // project's pinned toolchain, the full verdict. It is exactly what
 // internal/control.Service already does — production passes the real
@@ -140,9 +151,10 @@ var table = []stageDef{
 	// every later probe that shells out to sops, age or ansible.
 	{id: ControlTools, scope: ProjectScope, hint: "domus control install", upstream: []ID{Project, Generation}},
 	// Environment discovery reads project.yaml; everything else below is
-	// pure filesystem stats. The .env file is NOT a keys-row fact — the
-	// render manifest produces it (generation); setup only guarantees it.
-	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project, ControlTools}},
+	// pure filesystem stats. Generation IS a keys upstream: 'deploy
+	// setup' ends by copying the rendered dev env file, so with
+	// generation open the hint it advertises would half-scaffold and die.
+	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project, Generation, ControlTools}},
 	// Decrypt runs through env.Loader, which parses the generated .env
 	// first: with generation open the attempt fails on plumbing, not
 	// secrets. Empty-but-decryptable values make Secrets Missing; that
@@ -237,6 +249,27 @@ type Resolver struct {
 	// the model stays free of the deploy service's execution machinery.
 	StepsProbe StepsProbe
 
+	// Targets names where an environment deploys ("root@203.0.113.7");
+	// "" means this machine. Rows and offers name the WHERE; nil speaks
+	// generically.
+	Targets func(envName string) string
+
+	// Dial proves an environment's endpoint is reachable — bounded,
+	// explicit, its failure a full sentence naming endpoint, remedy, and
+	// docs. The walk's entry question runs it before touching a remote
+	// environment's rows; nil means this build cannot prove anything.
+	Dial func(ctx context.Context, envName string) error
+
+	// Active confines live dials (deployment listing, step probes) to the
+	// environments a caller is working on right now; the rest read
+	// Deferred. The walk enters one at a time. nil — status, receipts,
+	// --stage — dials everything.
+	Active func(envName string) bool
+
+	// Progress receives one row label before each slow probe runs. nil
+	// silences it.
+	Progress Progress
+
 	proj    *config.Project // memoized project.yaml load
 	projErr error
 	loaded  bool
@@ -266,6 +299,40 @@ func NewResolver(paths project.Paths, userConfigPath string) *Resolver {
 // headers from it; the report is derived, this is just what the report
 // was derived from.
 func (r *Resolver) Project() *config.Project { return r.proj }
+
+// Target answers where "domus deploy up -e X" lands: the remote endpoint,
+// or "" for this machine. Offer prose uses it so the destination is on
+// screen before the yes.
+func (r *Resolver) Target(envName string) string {
+	if r.Targets == nil {
+		return ""
+	}
+	return r.Targets(envName)
+}
+
+// report announces a probe about to run; see the Progress field.
+func (r *Resolver) report(stage ID, envName string) {
+	if r.Progress != nil {
+		if envName == "" {
+			r.Progress(string(stage))
+		} else {
+			r.Progress(string(stage) + " " + envName)
+		}
+	}
+}
+
+// worksOn reports whether this derivation may dial the environment's
+// live probes; see the Active field.
+func (r *Resolver) worksOn(envName string) bool {
+	return r.Active == nil || r.Active(envName)
+}
+
+// deferredRow is the held-back verdict of an un-entered environment: no
+// probe ran, so no verdict exists — and no hint, never.
+func deferredRow(def stageDef, envName string) Result {
+	return Result{Stage: def.id, Env: envName, Status: Deferred,
+		Detail: "not dialled yet — checked when the walk enters"}
+}
 
 // LoadProject performs the project.yaml read and memoizes it — the
 // cheap half of a Check, with no probes behind it. Callers that need
@@ -331,6 +398,7 @@ func (r *Resolver) checkControlTools(ctx context.Context, rep Report) Result {
 	if r.Control == nil {
 		return unwiredRow(def, "")
 	}
+	r.report(ControlTools, "")
 	ctl := r.Control.Check(ctx)
 	if counts := ctl.Counts(); counts[control.Missing]+counts[control.Blocked] > 0 {
 		var names []string

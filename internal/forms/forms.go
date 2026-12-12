@@ -209,6 +209,8 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 		success := picks(p.Success, scheme.Success)
 		errColor := picks(p.Error, scheme.Error)
 		dim := picks(p.Dim, scheme.Dim)
+		highlight := picks(p.Highlight, scheme.Highlight)
+		onHighlight := picks(p.OnHighlight, scheme.OnHighlight)
 
 		t.Group.Title = t.Focused.Title.Foreground(header).Bold(true)
 		t.Group.Description = t.Focused.Description.Foreground(dim)
@@ -223,7 +225,20 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 		t.Focused.ErrorIndicator = t.Focused.ErrorIndicator.Foreground(errColor)
 		t.Focused.ErrorMessage = t.Focused.ErrorMessage.Foreground(errColor)
 		t.Focused.TextInput.Prompt = t.Focused.TextInput.Prompt.Foreground(info)
-		t.Focused.FocusedButton = t.Focused.FocusedButton.Foreground(header).Background(info)
+
+		// huh styles a confirm's CHOSEN answer with FocusedButton and the
+		// other with BlurredButton (keyed on value, not focus): highlighted
+		// vs. plain text is the "which did I pick" signal. Both sets get
+		// rebuilt — Blurred is copied before themes run, and base buttons
+		// carry opaque backgrounds.
+		for _, f := range []*huh.FieldStyles{&t.Focused, &t.Blurred} {
+			f.FocusedButton = lipgloss.NewStyle().
+				Background(highlight).Foreground(onHighlight).Bold(true).
+				Padding(0, 2).MarginRight(1)
+			f.BlurredButton = lipgloss.NewStyle().
+				Foreground(dim).
+				Padding(0, 2).MarginRight(1)
+		}
 		return t
 	}
 }

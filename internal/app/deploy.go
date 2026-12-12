@@ -32,9 +32,18 @@ func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOpti
 	if err != nil {
 		return false, err
 	}
-	ok, err := s.Approve(UpRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), opts.Force)
+	remote := deploy.UsesRemote(cfg, svc.PreferLocal)
+	ok, err := s.Approve(UpRisk(envName, cfg, remote), opts.Force)
 	if err != nil || !ok {
 		return false, err
+	}
+	if remote {
+		// Explicit check before a byte moves: the endpoint must answer
+		// now, not hang mid-rsync. Same dial, same sentence, as the
+		// walk's entry.
+		if err := dialTarget(ctx, svc, envName, cfg); err != nil {
+			return false, err
+		}
 	}
 	res, err := svc.Up(ctx, envName, opts.Wait)
 	if err != nil {

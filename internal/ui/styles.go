@@ -18,26 +18,36 @@ type palette struct {
 	warn    lipgloss.Color
 	err     lipgloss.Color
 	dim     lipgloss.Color
+	// highlight/onHighlight: the forms layer fills a chosen confirm
+	// answer with the pair and leaves the other plain.
+	highlight   lipgloss.Color
+	onHighlight lipgloss.Color
 }
 
 var (
-	// darkPalette targets dark terminal backgrounds (Dracula-derived).
+	// darkPalette mirrors the site's dark mode: glow-mint headings,
+	// glow-cyan accents, secondary-mint success; warn/err stay semantic.
 	darkPalette = palette{
-		header:  lipgloss.Color("#5CDBFF"),
-		info:    lipgloss.Color("#8BE9FD"),
-		success: lipgloss.Color("#50FA7B"),
-		warn:    lipgloss.Color("#F1FA8C"),
-		err:     lipgloss.Color("#FF5555"),
-		dim:     lipgloss.Color("#6272A4"),
+		header:      lipgloss.Color("#F4FFE8"), // glow-mint
+		info:        lipgloss.Color("#66FFFF"), // glow-cyan
+		success:     lipgloss.Color("#78D7C5"), // secondary-300
+		warn:        lipgloss.Color("#F1FA8C"),
+		err:         lipgloss.Color("#FF5555"),
+		dim:         lipgloss.Color("#658F91"), // neutral-400
+		highlight:   lipgloss.Color("#66FFFF"),
+		onHighlight: lipgloss.Color("#003333"), // neutral-800
 	}
-	// lightPalette is the same color roles, darkened for light backgrounds.
+	// lightPalette is the same roles against white: neutral-600 headings,
+	// glow-teal accents, deep-teal surface with cyan text.
 	lightPalette = palette{
-		header:  lipgloss.Color("#0B6E99"),
-		info:    lipgloss.Color("#0E7C9E"),
-		success: lipgloss.Color("#1E8A45"),
-		warn:    lipgloss.Color("#8A6D00"),
-		err:     lipgloss.Color("#C21E2E"),
-		dim:     lipgloss.Color("#526080"),
+		header:      lipgloss.Color("#2B5966"), // neutral-600
+		info:        lipgloss.Color("#12847F"), // glow-teal
+		success:     lipgloss.Color("#2D8271"), // secondary-600
+		warn:        lipgloss.Color("#8A6D00"),
+		err:         lipgloss.Color("#C21E2E"),
+		dim:         lipgloss.Color("#4A7076"), // neutral-500
+		highlight:   lipgloss.Color("#003333"),
+		onHighlight: lipgloss.Color("#66FFFF"),
 	}
 )
 
@@ -46,12 +56,14 @@ var (
 // wizard's charm.land/huh/v2 theme), keeping one color scheme across the
 // CLI. An empty value means "no explicit color".
 type Colors struct {
-	Header  string
-	Info    string
-	Success string
-	Warn    string
-	Error   string
-	Dim     string
+	Header      string
+	Info        string
+	Success     string
+	Warn        string
+	Error       string
+	Dim         string
+	Highlight   string
+	OnHighlight string
 }
 
 // ExplicitTheme reports whether theme names a definite scheme ("light" or
@@ -133,12 +145,14 @@ func StylesFor(theme string, hasDarkBackground bool) Styles {
 // layers (huh forms, mage tooling) can render with the exact same scheme.
 func (s Styles) Colors() Colors {
 	return Colors{
-		Header:  string(s.pal.header),
-		Info:    string(s.pal.info),
-		Success: string(s.pal.success),
-		Warn:    string(s.pal.warn),
-		Error:   string(s.pal.err),
-		Dim:     string(s.pal.dim),
+		Header:      string(s.pal.header),
+		Info:        string(s.pal.info),
+		Success:     string(s.pal.success),
+		Warn:        string(s.pal.warn),
+		Error:       string(s.pal.err),
+		Dim:         string(s.pal.dim),
+		Highlight:   string(s.pal.highlight),
+		OnHighlight: string(s.pal.onHighlight),
 	}
 }
 

@@ -52,8 +52,9 @@ func (nopUI) Note(string)    {}
 func (nopUI) Blank()         {}
 func (nopUI) Header(string)  {}
 
-func (nopUI) ConfirmYesNo(string) (bool, error)        { return false, nil }
-func (nopUI) ConfirmText(string, string) (bool, error) { return false, nil }
+func (nopUI) ConfirmYesNo(string) (bool, error)         { return false, nil }
+func (nopUI) ConfirmText(string, string) (bool, error)  { return false, nil }
+func (nopUI) Work(_ string, fn func(step func(string))) { fn(func(string) {}) }
 func (nopUI) SelectOne(string, []string) (string, error) {
 	return "", nil
 }

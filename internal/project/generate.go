@@ -185,11 +185,34 @@ func (s Spec) Validate() error {
 	if err := ValidateSlug(s.ProjectSlug); err != nil {
 		return fmt.Errorf("project slug %q is invalid: %w", s.ProjectSlug, err)
 	}
+	if err := ValidateDomain(s.Domain); err != nil {
+		return fmt.Errorf("domain %q is invalid: %w", s.Domain, err)
+	}
+	if err := ValidateEmail(s.AdminEmail); err != nil {
+		return fmt.Errorf("admin email %q is invalid: %w", s.AdminEmail, err)
+	}
+	if s.AcmeEmail != "" {
+		if err := ValidateEmail(s.AcmeEmail); err != nil {
+			return fmt.Errorf("TLS registration email %q is invalid: %w", s.AcmeEmail, err)
+		}
+	}
+	// An empty timezone is the loader's documented default, not junk;
+	// anything written must be a real zone.
+	if s.Timezone != "" {
+		if err := ValidateTimezone(s.Timezone); err != nil {
+			return fmt.Errorf("timezone %q is invalid: %w", s.Timezone, err)
+		}
+	}
 	if len(s.Users) == 0 {
 		return fmt.Errorf("at least one user is required")
 	}
 	if len(s.Users) > MaxUsers {
 		return fmt.Errorf("at most %d users are collected here (got %d) — edit project.yaml by hand for larger families", MaxUsers, len(s.Users))
+	}
+	if s.SMTPHost != "" {
+		if err := ValidateHost(s.SMTPHost); err != nil {
+			return fmt.Errorf("smtp host %q is invalid: %w", s.SMTPHost, err)
+		}
 	}
 	if s.SMTPPort < 0 || s.SMTPPort > 65535 {
 		return fmt.Errorf("smtp port must be 1-65535")

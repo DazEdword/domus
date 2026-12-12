@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/dazedword/domus/internal/app"
@@ -127,6 +129,12 @@ func (c *RootCommand) Command() *cobra.Command {
 			if i, ok := c.render.(ui.Interruptible); ok {
 				i.WithContext(cmd.Context())
 			}
+			// CLI self-management: consuming verbs keep their settings home
+			// ready, so no individual command (init included) owes the
+			// user a config-creation step.
+			if !skipsUserConfigSeed(cmd) {
+				c.ensureUserConfig()
+			}
 			return nil
 		},
 	}
@@ -204,13 +212,66 @@ func (c *RootCommand) customHelpWrapper(cmd *cobra.Command, configFile string) {
 	views.RenderHelp(ui.New(c.uiSettings(), c.out, c.in), helpOf(cmd))
 }
 
-// helpOf converts cobra's help into the plain data views.RenderHelp draws.
+// helpOf reads cobra's structured APIs into plain data — the same fields
+// and predicates its default usage template uses.
 func helpOf(cmd *cobra.Command) views.Help {
-	description := cmd.Long
-	if description == "" {
-		description = cmd.Short
+	h := views.Help{Description: cmp.Or(cmd.Long, cmd.Short)}
+	if cmd.Runnable() {
+		h.Usage = append(h.Usage, cmd.UseLine())
 	}
-	return views.Help{Description: description, Usage: cmd.UsageString()}
+	if cmd.HasAvailableSubCommands() {
+		h.Usage = append(h.Usage, cmd.CommandPath()+" [command]")
+		h.Footer = fmt.Sprintf("Use %q for more information about a command.", cmd.CommandPath()+" [command] --help")
+		for _, sub := range cmd.Commands() {
+			if sub.IsAvailableCommand() || sub.Name() == "help" {
+				h.Commands = append(h.Commands, views.HelpItem{Key: "  " + sub.Name(), Value: sub.Short})
+			}
+		}
+	}
+	h.Flags = helpFlags(cmd.LocalFlags())
+	h.GlobalFlags = helpFlags(cmd.InheritedFlags())
+	return h
+}
+
+// helpFlags mirrors pflag's usage column (FlagUsagesWrapped's layout)
+// for the flag types this CLI registers: bool and string, with or
+// without shorthand.
+func helpFlags(flags *pflag.FlagSet) []views.HelpItem {
+	var items []views.HelpItem
+	flags.VisitAll(func(f *pflag.Flag) {
+		if f.Hidden {
+			return
+		}
+		key := "      --" + f.Name
+		if f.Shorthand != "" {
+			key = "  -" + f.Shorthand + ", --" + f.Name
+		}
+		varname, usage := pflag.UnquoteUsage(f)
+		if varname != "" {
+			key += " " + varname
+		}
+		if def := defaultAnnotation(f); def != "" {
+			usage += " (default " + def + ")"
+		}
+		items = append(items, views.HelpItem{Key: key, Value: usage})
+	})
+	return items
+}
+
+// defaultAnnotation mirrors pflag's "(default ...)": quoted for strings,
+// hidden at the type's zero value.
+func defaultAnnotation(f *pflag.Flag) string {
+	if f.Value.Type() == "string" {
+		if f.DefValue == "" {
+			return ""
+		}
+		return strconv.Quote(f.DefValue)
+	}
+	switch f.DefValue {
+	case "", "0", "false":
+		return ""
+	}
+	return f.DefValue
 }
 
 // uiSettings resolves the renderer settings from Viper; NO_COLOR and
@@ -244,6 +305,41 @@ func (c *RootCommand) initConfig(configFile string) error {
 func configIsAbsent(err error) bool {
 	var notFound viper.ConfigFileNotFoundError
 	return errors.As(err, &notFound) || errors.Is(err, fs.ErrNotExist)
+}
+
+// skipsUserConfigSeed names the commands that must see the config file's
+// true state: the `config` verbs (init/edit/remove are that file's whole
+// subject), `version` (prints and leaves), and the checklist surfaces
+// `status`/`onboard` — a command that reports on the settings file must
+// never answer its own question by creating it. Everything else runs
+// under the CLI's self-management: the root command seeds the settings
+// home (documented defaults, absent file only) before the verb works.
+func skipsUserConfigSeed(cmd *cobra.Command) bool {
+	for c := cmd; c != nil && c.HasParent(); c = c.Parent() {
+		switch c.Name() {
+		case "config", "version", "status", "onboard":
+			return true
+		}
+	}
+	return false
+}
+
+// ensureUserConfig creates the CLI config file idempotently; failure
+// warns but never blocks the command's real work.
+func (c *RootCommand) ensureUserConfig() {
+	path, err := c.userConfigPath()
+	if err != nil {
+		c.render.Warn("Could not determine the CLI config path: " + err.Error())
+		return
+	}
+	created, err := c.userCfg.EnsureAt(path)
+	if err != nil {
+		c.render.Warn("Could not create the CLI config: " + err.Error())
+		return
+	}
+	if created {
+		c.render.Note("Created CLI config: " + path)
+	}
 }
 
 // envName resolves the target environment: explicit flag/env > project

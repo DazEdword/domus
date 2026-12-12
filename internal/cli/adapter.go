@@ -101,6 +101,27 @@ func (u terminalUI) ShowProvisionPlan(plan provision.Plan) { views.RenderProvisi
 
 func (u terminalUI) ShowRisk(r app.Risk) { views.RenderRisk(u.render, r) }
 
+// Work: plain output never animates, so the phases arrive as ordinary
+// note lines; styled runs own one self-overwriting spinner line.
+func (u terminalUI) Work(text string, fn func(step func(string))) {
+	animateWork(u.render, text, fn)
+}
+
+// animateWork is the shared Work implementation for terminalUI and
+// terminalWalk.
+func animateWork(r ui.Renderer, text string, fn func(step func(string))) {
+	if r.Plain() {
+		r.Note(text)
+		fn(func(phase string) {
+			if phase != "" {
+				r.Note(phase)
+			}
+		})
+		return
+	}
+	ui.Spin(r.Out(), text, fn)
+}
+
 // terminalWalk is the walk's WalkUI: output is the renderer's, questions
 // are huh through the same forms.Session the wizards use.
 type terminalWalk struct {
@@ -109,8 +130,10 @@ type terminalWalk struct {
 }
 
 func (s terminalWalk) Show(rep onboard.Report) {
+	// The map is a block: blank lines frame the offers that follow it.
 	s.render.Blank()
 	views.RenderChecklist(s.render, rep)
+	s.render.Blank()
 }
 
 func (s terminalWalk) Note(text string) {
@@ -140,11 +163,7 @@ func (s terminalWalk) Ask(q app.Offer) (bool, error) {
 }
 
 // Work animates the spinner around a blocking derivation; plain output
-// never animates.
-func (s terminalWalk) Work(text string, fn func()) {
-	if s.render.Plain() {
-		fn()
-		return
-	}
-	ui.Spin(s.render.Out(), text, fn)
+// notes the phases instead (shared with terminalUI).
+func (s terminalWalk) Work(text string, fn func(step func(string))) {
+	animateWork(s.render, text, fn)
 }
