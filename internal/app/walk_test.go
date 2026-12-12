@@ -27,6 +27,7 @@ type fakeWalkUI struct {
 	answers []bool // consumed one per Ask; exhaustion ends the walk
 	aborted error  // when set, every Ask returns it: the offer interrupted
 	prompts []string
+	details []string // the derived verdict each offer carried, one per Ask
 	notes   []string
 	shows   int
 	waits   int
@@ -41,6 +42,7 @@ func (u *fakeWalkUI) Work(_ string, fn func()) { u.waits++; fn() }
 
 func (u *fakeWalkUI) Ask(q Offer) (bool, error) {
 	u.prompts = append(u.prompts, q.Title)
+	u.details = append(u.details, q.Detail)
 	if u.aborted != nil {
 		return false, u.aborted
 	}
@@ -142,6 +144,19 @@ environments:
       mailpit: true
 `
 
+// twoEnvProjectYAML ships the trial environment alongside a real
+// deployment: the local-trial gate exists exactly for this shape.
+const twoEnvProjectYAML = `shared:
+  subdomains: {}
+environments:
+  dev:
+    name: dev
+    compose:
+      mailpit: true
+  homelab:
+    name: homelab
+`
+
 type walkFixture struct {
 	root   string
 	ui     *fakeWalkUI
@@ -230,6 +245,25 @@ func (f *walkFixture) write(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(f.root, "project.yaml"), []byte(seqProjectYAML), 0o600))
 }
 
+func (f *walkFixture) writeTwo(t *testing.T) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "project.yaml"), []byte(twoEnvProjectYAML), 0o600))
+}
+
+// captureAttempted records "stage/env" for every runner call on top of
+// whatever mutations the fixture already wires.
+func captureAttempted(f *walkFixture) *[]string {
+	var attempted []string
+	behind := f.runner.mutate
+	f.runner.mutate = func(stage, e string) {
+		attempted = append(attempted, stage+"/"+e)
+		if behind != nil {
+			behind(stage, e)
+		}
+	}
+	return &attempted
+}
+
 func (f *walkFixture) generate(t *testing.T) {
 	t.Helper()
 	svc := render.NewService(project.At(f.root), console.Nop)
@@ -258,12 +292,8 @@ func rowStatus(rep onboard.Report, id onboard.ID, envName string) (onboard.Statu
 }
 
 func rowFor(rep onboard.Report, id onboard.ID, envName string) onboard.Result {
-	for _, res := range rep {
-		if res.Stage == id && res.Env == envName {
-			return res
-		}
-	}
-	return onboard.Result{}
+	res, _ := reportRow(rep, id, envName)
+	return res
 }
 
 func requireRowDone(t *testing.T, rep onboard.Report, id onboard.ID, envName string) {
@@ -545,6 +575,126 @@ environments:
 	for _, p := range f.ui.prompts {
 		assert.NotContains(t, p, "prod")
 	}
+}
+
+// --- the local-trial gate ---
+
+// Dev is offered, never assumed: declining the trial skips every dev row
+// and the walk goes straight to the environment the user deploys for
+// real — while the receipt still reports the dev rows honestly open.
+func TestWalkLocalTrialDeclineWalksOntoRealEnvs(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.vault.cfg = fullVault()
+	f.advanceAll(t)
+	attempted := captureAttempted(f)
+	f.ui.answers = []bool{false, true, true} // no trial → vault homelab → deploy homelab
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{
+		"Try the dev stack locally first?",
+		"Set up the vault for homelab?",
+		"Bring up the homelab stack?",
+	}, f.ui.prompts, "one no at the gate skips the dev rows; no dev question follows")
+	assert.Equal(t, []string{"scaffold/homelab", "deploy/homelab"}, *attempted,
+		"nothing behind the declined trial ran")
+	require.NotEmpty(t, f.ui.notes)
+	assert.Contains(t, f.ui.notes[0], "Skipping the dev trial")
+	st, ok := rowStatus(f.ui.last, onboard.Keys, "dev")
+	require.True(t, ok)
+	assert.Equal(t, onboard.Missing, st, "skipped is not done: the receipt keeps dev open")
+	requireRowDone(t, f.ui.last, onboard.Deployment, "homelab")
+}
+
+// Saying yes walks dev exactly as it always did — and the gate poses
+// once, carrying the derived deployment verdict as its detail.
+func TestWalkLocalTrialYesWalksDevFirst(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.advanceAll(t)
+	f.ui.answers = []bool{true, true, true} // trial → deploy dev → vault homelab
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{
+		"Try the dev stack locally first?",
+		"Bring up the dev stack?",
+		"Set up the vault for homelab?",
+	}, f.ui.prompts, "accepted once, then dev's rows in cascade order, then the real env")
+	require.NotEmpty(t, f.ui.details)
+	assert.Equal(t, "no containers — the stack has never been deployed here", f.ui.details[0],
+		"the gate shows the derived deployment verdict, not a paraphrase")
+}
+
+// A trial already walked — dev's vault in place and its stack up — is a
+// fact, not an offer: the journey opens straight on the real environment.
+func TestWalkLocalTrialSilentWhenDevAlreadyDeployed(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.ps.containers = []compose.ContainerSummary{
+		{Name: "dev-caddy-1", Service: "caddy", Status: "Up 2 minutes"},
+	}
+	f.ui.answers = []bool{false}
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	require.NotEmpty(t, f.ui.prompts)
+	assert.Equal(t, "Set up the vault for homelab?", f.ui.prompts[0],
+		"dev is complete, so the walk opens on the deployment that is not")
+	for _, p := range f.ui.prompts {
+		assert.NotContains(t, p, "locally")
+	}
+}
+
+// Selections that already answer the question bypass the gate: --yes
+// accepts it (scripted walks keep taking dev), -e and --stage name what
+// to run directly.
+func TestWalkLocalTrialBypassedBySelections(t *testing.T) {
+	cases := []struct {
+		name string
+		opts WalkOptions
+	}{
+		{"yes accepts the offer itself", WalkOptions{Yes: true}},
+		{"-e pins the environment", WalkOptions{Envs: []string{"dev"}}},
+		{"--stage names the row", WalkOptions{Only: onboard.Keys}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWalkFixture(t)
+			f.writeTwo(t)
+			f.generate(t)
+			f.vault.cfg = fullVault()
+			f.advanceAll(t)
+
+			require.NoError(t, f.walk.run(context.Background(), tc.opts))
+
+			for _, p := range f.ui.prompts {
+				assert.NotContains(t, p, "locally", "the gate never interrupts an explicit selection")
+			}
+		})
+	}
+
+	t.Run("--yes still walks dev before the real env", func(t *testing.T) {
+		f := newWalkFixture(t)
+		f.writeTwo(t)
+		f.generate(t)
+		f.vault.cfg = fullVault()
+		f.advanceAll(t)
+
+		require.NoError(t, f.walk.run(context.Background(), WalkOptions{Yes: true}))
+
+		assert.Empty(t, f.ui.prompts, "--yes asks nothing")
+		assert.Equal(t, []string{"scaffold", "deploy", "scaffold"}, f.runner.calls,
+			"dev's cascade ran first, exactly as before the gate existed")
+	})
 }
 
 func TestWalkInputDeathEndsWalkWithoutError(t *testing.T) {

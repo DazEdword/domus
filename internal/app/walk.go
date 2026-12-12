@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/dazedword/domus/internal/onboard"
+	"github.com/dazedword/domus/internal/project"
 )
 
 // StageAction completes one stage for the named environment ("" for
@@ -124,6 +125,10 @@ type walk struct {
 	opts     WalkOptions
 	tried    map[string]bool // "stage/env" rows already offered or attempted
 
+	// trialAsked records the environments whose local-trial question has
+	// already been posed this walk — asked once, never nagged.
+	trialAsked map[string]bool
+
 	// Probes are expensive (decrypts, SSH dials), so the last derivation
 	// is reused until something runs: stale is set by execute, starts
 	// true, and the closing receipt of an untouched walk is free.
@@ -138,7 +143,7 @@ type walk struct {
 
 func newWalk(u WalkUI, actions StageActions, resolver *onboard.Resolver) *walk {
 	return &walk{ui: u, actions: actions, resolver: resolver,
-		tried: map[string]bool{}, stale: true}
+		tried: map[string]bool{}, trialAsked: map[string]bool{}, stale: true}
 }
 
 // Walk runs the checklist. Nil means every human outcome (finished,
@@ -240,6 +245,24 @@ func (w *walk) loop(ctx context.Context) error {
 			return nil
 		}
 
+		// Dev is a local trial, not a milestone: before its first open
+		// row the walk asks once whether to bring the stack up on this
+		// control node. A "no" skips every dev row and walks straight on
+		// to the environments the user actually deploys.
+		if w.offersTrial(next, rep) {
+			w.trialAsked[next.Env] = true
+			run, err := w.ask(trialOffer(next, rep))
+			if err != nil {
+				return nil
+			}
+			if !run {
+				w.skipEnv(rep, next.Env)
+				w.note("Skipping the " + next.Env + " trial — walking on to " +
+					strings.Join(otherEnvs(rep, next.Env), ", ") + ".")
+				continue
+			}
+		}
+
 		// One confirmation per stage; Secrets confirms inside its own
 		// stage, after the audit has named the keys.
 		if !w.asksInside(next.Stage) {
@@ -326,11 +349,15 @@ func (w *walk) firstOpen(rep onboard.Report) (onboard.Result, bool) {
 	return onboard.Result{}, false
 }
 
-func (w *walk) offer(res onboard.Result) (bool, error) {
+func (w *walk) offer(res onboard.Result) (bool, error) { return w.ask(w.questionFor(res)) }
+
+// ask poses one fully-phrased offer: --yes waives the question itself,
+// never what comes after a yes.
+func (w *walk) ask(q Offer) (bool, error) {
 	if w.opts.Yes {
 		return true, nil
 	}
-	return w.ui.Ask(w.questionFor(res))
+	return w.ui.Ask(q)
 }
 
 // questionFor phrases one offer from stageAsk, falling back to the row
@@ -354,6 +381,87 @@ func (w *walk) questionFor(res onboard.Result) Offer {
 		Detail:  res.Detail,
 		Affirm:  "Run",
 	}
+}
+
+// localTrials names the environments the journey offers as a playground
+// rather than assumes: dev runs on the control node to try the stack, but
+// nobody onboards FOR it — the deployment that matters is the user's own
+// (prod or homelab).
+var localTrials = map[string]bool{project.EnvDev: true}
+
+// offersTrial reports whether the walk must pose the local-trial question
+// before the given row. Selections that already answer it (--stage, -e)
+// bypass the gate; so does a trial the files show already running, and a
+// project with nowhere else to walk on to.
+func (w *walk) offersTrial(res onboard.Result, rep onboard.Report) bool {
+	if w.opts.Only != "" || len(w.opts.Envs) > 0 {
+		return false
+	}
+	// Asked once per walk: nothing is recorded between runs, so the
+	// question may not nag across the re-checks of this one either.
+	if !localTrials[res.Env] || w.trialAsked[res.Env] {
+		return false
+	}
+	// Neither a running trial (Done) nor an unknown verdict is an offer:
+	// the question exists only while dev is demonstrably not up — a
+	// Missing deployment row, or one still Blocked behind dev's own open
+	// rows above it.
+	if dep, ok := reportRow(rep, onboard.Deployment, res.Env); !ok ||
+		(dep.Status != onboard.Missing && dep.Status != onboard.Blocked) {
+		return false
+	}
+	return len(otherEnvs(rep, res.Env)) > 0
+}
+
+// trialOffer phrases the local-trial question. The detail is the derived
+// deployment verdict, shown as-is when it exists: it is the reason the
+// rows are open and the reason trying them is even on the table.
+func trialOffer(res onboard.Result, rep onboard.Report) Offer {
+	offer := Offer{
+		Title: "Try the " + res.Env + " stack locally first?",
+		Purpose: "Runs the full " + res.Env + " stack on this control node — a playground before the real deployment. " +
+			"Saying no skips every " + res.Env + " row and walks on to the environments you actually deploy.",
+		Affirm: "Try",
+	}
+	if dep, ok := reportRow(rep, onboard.Deployment, res.Env); ok && dep.Status == onboard.Missing {
+		offer.Detail = dep.Detail
+	}
+	return offer
+}
+
+// skipEnv retires one environment's rows for this walk: the derived
+// report keeps calling them open — skipped is not done — the walk just
+// stops offering them.
+func (w *walk) skipEnv(rep onboard.Report, envName string) {
+	for _, res := range rep {
+		if res.Env == envName {
+			w.tried[rowKey(res)] = true
+		}
+	}
+}
+
+// reportRow finds one derived row by stage and environment.
+func reportRow(rep onboard.Report, stage onboard.ID, envName string) (onboard.Result, bool) {
+	for _, res := range rep {
+		if res.Stage == stage && res.Env == envName {
+			return res, true
+		}
+	}
+	return onboard.Result{}, false
+}
+
+// otherEnvs lists, in report order, the environments with env-scoped rows
+// besides name.
+func otherEnvs(rep onboard.Report, name string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, res := range rep {
+		if res.Env != "" && res.Env != name && !seen[res.Env] {
+			seen[res.Env] = true
+			out = append(out, res.Env)
+		}
+	}
+	return out
 }
 
 // execute runs the stage's registered action. ErrDeclined means a human
