@@ -1,8 +1,8 @@
 ---
-# Ansible Playbook for Ubuntu 25 VPS Security Hardening
+# Ansible Playbook for Ubuntu VPS Security Hardening
 # Based on: https://krystal.io/blog/post/securing-and-hardening-your-vps
 
-- name: Secure and Harden Ubuntu 25 VPS
+- name: Secure and Harden Ubuntu VPS
   hosts: vps_servers
   become: true
 
@@ -13,11 +13,12 @@
     - name: Admin user creation tasks
       ansible.builtin.import_tasks: tasks/system-updates.yml
 
-    - name: SSH setup and hardening
-      ansible.builtin.import_tasks: tasks/ssh-hardening.yml
 
     - name: UFW setup
       ansible.builtin.import_tasks: tasks/ufw.yml
+
+    - name: SSH setup and hardening
+      ansible.builtin.import_tasks: tasks/ssh-hardening.yml
 
     - name: Install Fail2Ban
       ansible.builtin.import_tasks: tasks/install-fail2ban.yml

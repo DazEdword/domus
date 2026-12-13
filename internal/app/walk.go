@@ -565,7 +565,7 @@ func (w *walk) enter(ctx context.Context, rep onboard.Report, envName string) (s
 		if dialErr != nil {
 			return true, dialErr
 		}
-		w.note(target + " answers — walking " + envName + "'s rows.")
+		w.note("ssh access proven for " + envName + " — walking its rows.")
 	}
 	w.markEntered(envName)
 	return false, nil
@@ -596,7 +596,7 @@ func (w *walk) needsPermission(envName string) bool {
 func entryOffer(envName, target string) Offer {
 	return Offer{
 		Title:   "Getting ready to deploy " + envName + " on " + target + " — continue?",
-		Purpose: "Every remaining " + envName + " row targets that host: the vault it gets sealed for, the daemon docker is dialed through, the stack that runs there. Domus will first prove " + target + " answers over ssh.",
+		Purpose: "Every remaining " + envName + " row targets that host: the vault it gets sealed for, the daemon docker is dialed through, the stack that runs there. Domus will first prove ssh access — as " + target + ", or, on a never-provisioned host, as root on port 22.",
 		Detail:  "Deployment requirements and pre-flight proofs: " + DocsDeploy,
 		Affirm:  "Continue",
 	}

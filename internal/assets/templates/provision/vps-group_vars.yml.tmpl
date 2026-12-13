@@ -8,16 +8,28 @@ ansible_port: "{{ j2 "ssh_port" }}"
 # Admin user configuration
 admin_username: "{{ .Cfg.RemoteUser }}"
 
+# Deployment root: created by the playbook and owned by the admin, so the
+# first rsync of `domus deploy up` lands on an existing, writable path
+# (/opt is root-owned and rsync does not escalate).
+remote_dir: "{{ .Cfg.RemoteDir }}"
+
 # SSH Configuration
 ssh_port: {{ .Cfg.RemotePort }}
 
-# Firewall rules
+# Firewall rules (consumed by the provision playbook's UFW tasks)
 ufw_allowed_ports:
   - "80/tcp" # HTTP
   - "443/tcp" # HTTPS
-  - "22/tcp" # Default SSH
-  - "{{ j2c "ssh_port" }}/tcp" # New SSH
+  - "22/tcp" # Bootstrap SSH door — removed by ssh-hardening once migrated
+  - "{{ j2c "ssh_port" }}/tcp" # Final SSH door
 
-# Add your trusted IPs here for SSH access
-# If empty, SSH will be accessible from any IP (less secure)
+# Reserved: source-IP restriction for SSH is not enforced by the current
+# playbooks; do not rely on this list until it is.
 ufw_allowed_ips: []
+
+# Addresses/CIDRs fail2ban must never ban. Keep this list empty unless you
+# own a stable network — a dynamic IP added here becomes a permanent jail
+# bypass for whoever gets that address next. The right shape is a
+# management-overlay CIDR (e.g. Tailscale's 100.64.0.0/10 or a WireGuard
+# subnet), not a laptop's current address.
+fail2ban_ignore_ips: []

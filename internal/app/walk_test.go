@@ -957,7 +957,7 @@ func TestWalkProdEntryAnnouncesTargetThenProbes(t *testing.T) {
 	}, f.ui.prompts)
 	require.Greater(t, len(f.ui.details), 1)
 	assert.Contains(t, f.ui.details[1], "domuscloud.cc/docs", "entry carries the docs link")
-	assert.Contains(t, f.ui.notes, "cloud-admin@203.0.113.7 answers — walking homelab's rows.")
+	assert.Contains(t, f.ui.notes, "ssh access proven for homelab — walking its rows.")
 	assert.Equal(t, 1, f.dials, "the proof dial ran, after the yes")
 	assert.Equal(t, []string{"scaffold", "deploy"}, f.runner.calls, "entry asked first; rows run after it")
 }
@@ -1163,7 +1163,7 @@ func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
 		Stage:  onboard.Provision,
 		Env:    "homelab",
 		Detail: "no docker on cloud-admin@203.0.113.7 — the machine is not provisioned",
-		Hint:   "domus provision homelab --bootstrap",
+		Hint:   "domus provision homelab",
 	})
 
 	assert.Equal(t, "Provision the homelab host?", q.Title)
@@ -1209,7 +1209,7 @@ func TestSignOff(t *testing.T) {
 		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
 		w.last = onboard.Report{
 			doneDeploy("homelab"),
-			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Missing, Detail: "1 of 4 automatable steps open"},
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Missing, Detail: "1 of 4 steps open"},
 		}
 		w.signOff()
 		assert.Empty(t, ui.notes, "an open required stage is not the outro moment")

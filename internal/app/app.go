@@ -43,7 +43,7 @@ type UI interface {
 	ShowContainers(containers []compose.ContainerSummary)
 	ShowHealth(rep compose.HealthReport, envName string)
 	ShowAccess(cfg *config.Deployment)
-	ShowBootstrap(envName string, rows []BootstrapRow, total, automatable int)
+	ShowBootstrap(envName string, rows []BootstrapRow, total int)
 	ShowRestorePlan(plan *backup.RestorePlan)
 	ShowDestroyPlan(target *backup.DestroyTarget)
 	ShowSecretsAudit(envName string, rep *env.SecretsReport)

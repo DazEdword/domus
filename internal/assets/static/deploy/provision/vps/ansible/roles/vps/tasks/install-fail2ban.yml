@@ -18,15 +18,22 @@
       destemail = root@localhost
       sendername = Fail2Ban
       action = %(action_mwl)s
+      ignoreip = 127.0.0.1/8 ::1 {{ fail2ban_ignore_ips | default([]) | join(' ') }}
 
       [sshd]
       enabled = true
       port = {{ ssh_port }}
+      {% if not (ansible_local.is_docker | bool) %}
+      # Ubuntu 24.04+ cloud images keep ssh logs in journald only — no
+      # /var/log/auth.log without rsyslog, so read the journal directly.
+      backend = systemd
+      {% else %}
       filter = sshd
       logpath = /var/log/auth.log
+      {% endif %}
       maxretry = 3
       bantime = 3600
-    mode: "0644"
+    mode: "0600"
 
 - name: Restart Fail2Ban
   ansible.builtin.service:

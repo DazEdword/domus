@@ -83,16 +83,20 @@ func TestStepsProbeErrorWording(t *testing.T) {
 
 // sshStub answers the two HostInfo dials. failSSH scripts a host that
 // never answers; failDocker scripts one that answers ssh but has no
-// docker — the shape of a fresh, unprovisioned machine.
+// docker — the shape of a fresh, unprovisioned machine. doomed refuses
+// whole identities ("user@host:port") regardless of script, so the
+// identity ladder's second dial answers while the first one doesn't.
 type sshStub struct {
 	failSSH    bool
 	failDocker bool
+	doomed     map[string]bool
 	calls      []string
 }
 
-func (s *sshStub) Run(_ context.Context, _ command.RemoteTarget, script string) error {
+func (s *sshStub) Run(_ context.Context, t command.RemoteTarget, script string) error {
 	s.calls = append(s.calls, script)
-	if s.failSSH || (s.failDocker && strings.Contains(script, "docker")) {
+	if s.doomed[t.User+"@"+t.Host+":"+t.Port] || s.failSSH ||
+		(s.failDocker && strings.Contains(script, "docker")) {
 		return errors.New("exit status 255")
 	}
 	return nil
@@ -165,6 +169,35 @@ func TestCheckAccessProvesSshAlone(t *testing.T) {
 	assert.Contains(t, err.Error(), DocsSSH)
 }
 
+// The entry ladder: provisioning CREATES the deploy identity, so a fresh
+// host must enter through the documented bootstrap door — otherwise the
+// walk demands the very thing the provision stage exists to install.
+func TestCheckAccessLadder(t *testing.T) {
+	root := fakeProject(t)
+	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
+	cfg, err := dsvc.ConfigFor("prod")
+	require.NoError(t, err)
+
+	t.Run("a silent deploy identity enters via root on port 22", func(t *testing.T) {
+		remote := &sshStub{doomed: map[string]bool{"testuser@2001:db8::1:2222": true}}
+		dsvc.Remote = remote
+		require.NoError(t, checkAccess(context.Background(), dsvc, "prod", cfg),
+			"a never-provisioned VPS walks to its provision row")
+	})
+
+	t.Run("no identity answers ends the entry with both names", func(t *testing.T) {
+		dsvc.Remote = &sshStub{doomed: map[string]bool{
+			"testuser@2001:db8::1:2222": true,
+			"root@2001:db8::1:22":       true,
+		}}
+		err := checkAccess(context.Background(), dsvc, "prod", cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "does not answer over ssh")
+		assert.Contains(t, err.Error(), "root on port 22", "the ladder is stated, not hidden")
+		assert.Contains(t, err.Error(), DocsSSH)
+	})
+}
+
 func TestProvisionProbePolicy(t *testing.T) {
 	root := fakeProject(t)
 	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
@@ -194,6 +227,14 @@ func TestProvisionProbePolicy(t *testing.T) {
 		facts, err := provisionProbe(dsvc, false)(context.Background(), "prod")
 		require.NoError(t, err)
 		assert.Equal(t, deploy.HostInfo{Remote: true, SSH: true}, facts)
+	})
+
+	t.Run("a silent deploy identity asks root on 22 before giving up", func(t *testing.T) {
+		dsvc.Remote = &sshStub{doomed: map[string]bool{"testuser@2001:db8::1:2222": true}}
+		facts, err := provisionProbe(dsvc, false)(context.Background(), "prod")
+		require.NoError(t, err)
+		assert.Equal(t, deploy.HostInfo{Remote: true, BootstrapSSH: true}, facts,
+			"the fresh-host signature the provision row turns into a Missing verdict")
 	})
 }
 

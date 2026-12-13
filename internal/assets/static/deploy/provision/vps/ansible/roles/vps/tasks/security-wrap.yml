@@ -1,25 +1,5 @@
 ---
 # ===========================================
-# SUDO LOGGING
-# ===========================================
-
-- name: Ensure sudo log file directory exists
-  ansible.builtin.file:
-    path: /var/log/sudo
-    state: directory
-    mode: "0750"
-    owner: root
-    group: root
-
-- name: Configure sudo logging
-  ansible.builtin.lineinfile:
-    path: /etc/sudoers
-    regexp: "^Defaults\\s+logfile="
-    line: "Defaults logfile=/var/log/sudo/sudo.log"
-    validate: "/usr/sbin/visudo -cf %s"
-    create: false
-
-# ===========================================
 # REMOVE UNNECESSARY PACKAGES
 # ===========================================
 - name: Remove unnecessary packages

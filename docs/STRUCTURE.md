@@ -108,7 +108,7 @@ domus/
 │   ├── deploy/
 │   │   ├── service.go                 # DeployService (local + remote orchestration, bounded health wait)
 │   │   ├── setup.go                   # SetupService: per-env age keys + encrypted vault (+ re-key)
-│   │   ├── bootstrap.go               # first-startup step registry (4 automated steps + guidance)
+│   │   ├── bootstrap.go               # first-startup step registry (automated steps only; human checks live in the sign-off guide)
 │   │   ├── otel.go                    # telemetry stack (deploy otel up|down)
 │   │   └── service_test.go
 │   ├── env/

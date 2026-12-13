@@ -7,6 +7,10 @@ ansible_port: {{ .Cfg.RemotePort }}
 # Admin user (already exists on homelab)
 admin_username: "{{ .Cfg.RemoteUser }}"
 
+# Deployment root: created by the playbook and owned by the admin, so the
+# first rsync of `domus deploy up` lands on an existing, writable path.
+remote_dir: "{{ .Cfg.RemoteDir }}"
+
 # SSH port (keep at 22 for homelab local network)
 ssh_port: {{ .Cfg.RemotePort }}
 

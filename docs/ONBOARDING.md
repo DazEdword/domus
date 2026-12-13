@@ -103,13 +103,15 @@ The **provision** stage contains the remote machine's preparation: the deploy
 target must run docker before a stack lands on it.
 
 The **bootstrap** stage is the first-startup step registry
-(`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Mechanically
-convergeable steps carry `Done`+`Run` and are automatable (LLDAP seed,
-Immich admin signup, restic init, Seafile first-run restart); the rest
-ship as guidance rows. The runner is onboarding-scoped: it is offered by
+(`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Every registered
+step is automated — it carries `Done`+`Run` (LLDAP seed, Seafile first-run
+restart, Immich admin signup, restic init). The human validation checks that
+used to ride along as guidance rows now live in the sign-off guide
+(`how-to/sign-off-the-stack`), so the table and the `--check` exit only speak
+of machine-work. The runner is onboarding-scoped: it is offered by
 the journey and by its own verb, never hooked into `deploy up`, and every
 Run is create-if-not-exists so re-running on a settled stack converges
-nothing. The checklist row judges only the automatable steps.
+nothing. The checklist row judges every registered step.
 
 ## Sign-off
 
