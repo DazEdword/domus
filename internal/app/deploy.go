@@ -38,10 +38,7 @@ func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOpti
 		return false, err
 	}
 	if remote {
-		// Explicit check before a byte moves: the endpoint must answer
-		// now, not hang mid-rsync. Same dial, same sentence, as the
-		// walk's entry.
-		if err := dialTarget(ctx, svc, envName, cfg); err != nil {
+		if err := checkDependencies(ctx, svc, envName, cfg); err != nil {
 			return false, err
 		}
 	}

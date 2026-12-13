@@ -42,7 +42,7 @@ func NewResolver(s *Session, fast bool) *onboard.Resolver {
 		if err != nil {
 			return err
 		}
-		return dialAccess(ctx, dsvc, envName, cfg)
+		return checkAccess(ctx, dsvc, envName, cfg)
 	}
 	res.PsProbe = deploymentProbe(dsvc, fast)
 	res.StepsProbe = stepsProbe(s, dsvc, fast)
@@ -75,21 +75,15 @@ func remoteTarget(dsvc *deploy.Service, cfg *config.Deployment) string {
 	return cfg.RemoteUser + "@" + cfg.RemoteHost
 }
 
-// dialAccess is the walk's entry proof: ssh must answer, because
-// everything ahead of it — provisioning included — reaches the machine
-// through that channel. Docker's absence is deliberately NOT a fault
-// here: it is the environment's provision row, with the completing
-// command on it, so a fresh VPS walks to provisioning instead of
-// ending the journey on a dial error.
-func dialAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *config.Deployment) error {
+func checkAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *config.Deployment) error {
 	target := remoteTarget(svc, cfg)
 	if target == "" {
 		return nil
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 	defer cancel()
 
-	facts, err := svc.HostFacts(dialCtx, envName)
+	facts, err := svc.HostFacts(probeCtx, envName)
 	if err != nil {
 		return fmt.Errorf("cannot reach %s for %s yet: %w", target, envName, err)
 	}
@@ -100,21 +94,15 @@ func dialAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *c
 	return nil
 }
 
-// dialTarget proves a remote endpoint can RECEIVE a deployment within
-// deploymentTimeout: ssh dials AND docker answers over it. Local
-// deployments always pass. deploy up's preflight runs it, so the same
-// fault gets the same loud sentence wherever it meets the user — and a
-// reachable-but-unprovisioned host names the fix (provision), not just
-// the failure.
-func dialTarget(ctx context.Context, svc *deploy.Service, envName string, cfg *config.Deployment) error {
+func checkDependencies(ctx context.Context, svc *deploy.Service, envName string, cfg *config.Deployment) error {
 	target := remoteTarget(svc, cfg)
 	if target == "" {
 		return nil
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 	defer cancel()
 
-	facts, err := svc.HostFacts(dialCtx, envName)
+	facts, err := svc.HostFacts(probeCtx, envName)
 	if err != nil {
 		return fmt.Errorf("cannot deploy %s on %s yet: %w", envName, target, err)
 	}

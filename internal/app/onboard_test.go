@@ -110,13 +110,13 @@ func (s *sshStub) RsyncTo(context.Context, command.RemoteTarget, command.StreamO
 	return nil
 }
 
-func TestDialTargetSentences(t *testing.T) {
+func TestCheckDependenciesSentences(t *testing.T) {
 	root := fakeProject(t)
 	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
 
 	cfg, err := dsvc.ConfigFor("dev")
 	require.NoError(t, err)
-	require.NoError(t, dialTarget(context.Background(), dsvc, "dev", cfg),
+	require.NoError(t, checkDependencies(context.Background(), dsvc, "dev", cfg),
 		"a local deployment has nothing to dial")
 
 	cfg, err = dsvc.ConfigFor("prod")
@@ -124,7 +124,7 @@ func TestDialTargetSentences(t *testing.T) {
 
 	t.Run("ssh silence keeps the access sentence", func(t *testing.T) {
 		dsvc.Remote = &sshStub{failSSH: true}
-		err := dialTarget(context.Background(), dsvc, "prod", cfg)
+		err := checkDependencies(context.Background(), dsvc, "prod", cfg)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "testuser@2001:db8::1 did not answer over ssh")
 		assert.Contains(t, err.Error(), DocsDeploy)
@@ -132,7 +132,7 @@ func TestDialTargetSentences(t *testing.T) {
 
 	t.Run("a reachable host without docker names the playbook", func(t *testing.T) {
 		dsvc.Remote = &sshStub{failDocker: true}
-		err := dialTarget(context.Background(), dsvc, "prod", cfg)
+		err := checkDependencies(context.Background(), dsvc, "prod", cfg)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "answers over ssh but has no docker")
 		assert.Contains(t, err.Error(), "domus onboard -e prod")
@@ -142,24 +142,24 @@ func TestDialTargetSentences(t *testing.T) {
 
 	t.Run("a provisioned host passes", func(t *testing.T) {
 		dsvc.Remote = &sshStub{}
-		require.NoError(t, dialTarget(context.Background(), dsvc, "prod", cfg))
+		require.NoError(t, checkDependencies(context.Background(), dsvc, "prod", cfg))
 	})
 }
 
 // The walk's entry proof is access, not provisioning: a fresh VPS must
 // WALK to its provision row, not end the journey on a docker complaint.
-func TestDialAccessProvesSshAlone(t *testing.T) {
+func TestCheckAccessProvesSshAlone(t *testing.T) {
 	root := fakeProject(t)
 	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
 	cfg, err := dsvc.ConfigFor("prod")
 	require.NoError(t, err)
 
 	dsvc.Remote = &sshStub{failDocker: true}
-	require.NoError(t, dialAccess(context.Background(), dsvc, "prod", cfg),
+	require.NoError(t, checkAccess(context.Background(), dsvc, "prod", cfg),
 		"no docker is the provision row's fact to tell, not an entry fault")
 
 	dsvc.Remote = &sshStub{failSSH: true}
-	err = dialAccess(context.Background(), dsvc, "prod", cfg)
+	err = checkAccess(context.Background(), dsvc, "prod", cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "testuser@2001:db8::1 does not answer over ssh")
 	assert.Contains(t, err.Error(), DocsSSH)
