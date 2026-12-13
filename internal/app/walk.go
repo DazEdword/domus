@@ -628,15 +628,11 @@ func (w *walk) signOff() {
 	if len(up) == 0 {
 		return // a stack that never came up is nobody's sign-off
 	}
-	env := up[0]
-	if len(up) > 1 {
-		env = "<env>"
-	}
-	w.note("Domus has proven everything it can. What remains it can neither do nor verify — the human half, your sign-off:")
-	w.note("confirm the portal and first admins, prove the calendar and contact round trips on a second device, send a mail, watch one restore land.")
-	w.note("The guide walks every step: " + DocsSignOff)
-	w.note("The same table, any time: domus deploy bootstrap -e " + env + " --check")
-	w.note("And when the stack is signed: invite the family — " + DocsInvite)
+
+	w.note("Domus has performed all automated checks.")
+	w.note("You can now validate the deployment.")
+	w.note("Read more: " + DocsSignOff)
+	w.note("Invite family members: " + DocsInvite)
 }
 
 // reportRow finds one derived row by stage and environment.

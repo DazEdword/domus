@@ -1173,6 +1173,17 @@ func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
 		"the derived verdict rides untouched")
 }
 
+// signOffNotes are the four fixed outro lines; the sign-off names no
+// environment — the checklist above it already does.
+func signOffNotes() []string {
+	return []string{
+		"Domus has performed all automated checks.",
+		"You can now validate the deployment.",
+		"Read more: " + DocsSignOff,
+		"Invite family members: " + DocsInvite,
+	}
+}
+
 func TestSignOff(t *testing.T) {
 	doneDeploy := func(envName string) onboard.Result {
 		return onboard.Result{Stage: onboard.Deployment, Env: envName, Status: onboard.Done}
@@ -1189,11 +1200,7 @@ func TestSignOff(t *testing.T) {
 		}
 		w.signOff()
 
-		joined := strings.Join(ui.notes, "\n")
-		assert.Contains(t, joined, DocsSignOff, "the guide is the handoff")
-		assert.Contains(t, joined, "domus deploy bootstrap -e homelab --check",
-			"the table command names the walked environment")
-		assert.Contains(t, joined, DocsInvite)
+		assert.Equal(t, signOffNotes(), ui.notes)
 	})
 
 	t.Run("stays silent while anything is open", func(t *testing.T) {
@@ -1217,7 +1224,7 @@ func TestSignOff(t *testing.T) {
 		assert.Empty(t, ui.notes, "no Done deployment, no outro")
 	})
 
-	t.Run("multiple environments fall back to the generic command", func(t *testing.T) {
+	t.Run("the outro is the same however many stacks came up", func(t *testing.T) {
 		ui := &fakeWalkUI{}
 		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
 		w.last = onboard.Report{
@@ -1226,7 +1233,6 @@ func TestSignOff(t *testing.T) {
 			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Done},
 		}
 		w.signOff()
-		joined := strings.Join(ui.notes, "\n")
-		assert.Contains(t, joined, "domus deploy bootstrap -e <env> --check")
+		assert.Equal(t, signOffNotes(), ui.notes)
 	})
 }
