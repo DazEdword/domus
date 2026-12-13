@@ -29,21 +29,8 @@ file. Verdicts: `done | missing | blocked | unverified` (zero value).
 ## Documentation links
 
 User-facing documentation lives on domuscloud.cc (the `domus-website`
-repo, `content/docs/`). Every URL that interactive flows quote is written
-exactly once in `internal/app/userdocs.go` (`DocsBase`, `DocsHosting`,
-`DocsProvision`, …): walk offers via `askShape.docs`, connectivity-fault
-sentences, the wizard's step hints, and the non-TTY handoff all read from
-there, so adding or moving a page is a one-file edit — and no surface
-can invent a drifting URL.
-
-`domus onboard` opens with a welcome panel (`views.RenderWelcome`, content
-from `onboardWelcome()` in the CLI): the journey's framing — a derived
-walk, safe to stop and resume — plus the preparation rows no command can
-do for the human: the hosting decision, the domain and its DNS, root SSH
-to the target machine, the SMTP relay's four values, and the backup
-bucket, each with its guide link. The panel is skipped for targeted runs
-(`--stage`/`--from`), and its "Begin the guided setup?" ask obeys the
-same offer law as every stage: default no, `--yes` waives it.
+repo, `content/docs/`). `domus onboard` opens with a welcome panel
+(`views.RenderWelcome` in the CLI): the journey's framing.
 
 ## Layering
 
@@ -112,19 +99,8 @@ floored against the OS. `internal/control` computes it; `domus control
 check|install|uninstall` and this row are the same computation, and the
 env-scoped rows that shell out to those tools block behind it.
 
-The **provision** stage is the remote machine's own row: the deploy
-target must run docker before a stack lands on it. The verdict is
-derived live — ssh dials, and `docker info` answers over that channel
-(`deploy.Service.HostFacts`) — never from a marker file; a local
-environment is trivially complete. Provisioning sits upstream of
-deployment, so a fresh VPS reads "blocked — waiting on provision"
-instead of dying mid-rsync. The walk's entry proof was split to match:
-`dialAccess` shows ssh only (a reachable-but-unprovisioned host walks
-on to its provision row), while `dialTarget` — the deploy-up preflight —
-still demands ssh AND docker, and its sentence names the playbook fix.
-`app.ProvisionRun` is the single performer (verb and walk alike); the
-walk's offer carries the endpoint, and the plan confirmation (root-SSH
-prerequisite) stays inside it.
+The **provision** stage contains the remote machine's preparation: the deploy
+target must run docker before a stack lands on it.
 
 The **bootstrap** stage is the first-startup step registry
 (`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Mechanically
@@ -135,10 +111,11 @@ the journey and by its own verb, never hooked into `deploy up`, and every
 Run is create-if-not-exists so re-running on a settled stack converges
 nothing. The checklist row judges only the automatable steps.
 
-## Sign-off: the outro
+## Sign-off
 
-The registry's guidance steps (`auth-portal`, `calendar-check`,
-`smtp-proof`…) are distinct checks. They are work that belongs to the domus instance administrator, according to their instance's needs.
+After Domus completes the preparation, installation, and verification of the stack,
+control is handed over to the instance's administrator. The doc's guidance steps (`auth-portal`, `calendar-check`,
+`smtp-proof`…) are work that belongs to the domus instance administrator, according to their instance's needs.
 
 The `how-to/sign-off-the-stack` page links to common next steps and hints to ensure non-automatable steps don't get in the way of a functioning instance.
 
