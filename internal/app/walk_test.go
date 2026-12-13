@@ -12,6 +12,7 @@ import (
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/control"
+	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/onboard"
@@ -96,6 +97,7 @@ func (r *fakeRunner) actions() StageActions {
 		onboard.ControlTools: rec("control"),
 		onboard.Keys:         rec("scaffold"),
 		onboard.Secrets:      rec("edit"),
+		onboard.Provision:    rec("provision"),
 		onboard.Deployment:   rec("deploy"),
 		onboard.Bootstrap:    rec("bootstrap"),
 	}
@@ -189,7 +191,10 @@ type walkFixture struct {
 	dialErr error
 	dials   int // how often the entry proof dialled
 	targets func(envName string) string
-	walk    *walk
+	// scriptProvision wires the resolver's host-answers seam; unwired
+	// builds leave the provision row unverified, as everywhere else.
+	res  *onboard.Resolver
+	walk *walk
 }
 
 func readyControl() control.Report {
@@ -240,8 +245,17 @@ func newWalkFixture(t *testing.T) *walkFixture {
 		f.dials++
 		return f.dialErr
 	}
+	f.res = res
 	f.walk = newWalk(f.ui, f.runner.actions(), res)
 	return f
+}
+
+// scriptProvision answers the provision stage's live question with
+// scripted host info.
+func (f *walkFixture) scriptProvision(info func(envName string) deploy.HostInfo) {
+	f.res.ProvisionProbe = func(_ context.Context, envName string) (deploy.HostInfo, error) {
+		return info(envName), nil
+	}
 }
 
 // advanceAll wires runner mutations to the real artifact producers, so
@@ -665,7 +679,7 @@ func TestWalkLocalTrialYesWalksDevFirst(t *testing.T) {
 		"Set up the vault for homelab?",
 	}, f.ui.prompts, "accepted once, then dev's rows in cascade order, then the real env")
 	require.NotEmpty(t, f.ui.details)
-	assert.Equal(t, "no containers — the stack has never been deployed here", f.ui.details[0],
+	assert.Equal(t, "no containers — the stack is not deployed here", f.ui.details[0],
 		"the fork shows the derived deployment verdict, not a paraphrase")
 }
 
@@ -839,12 +853,14 @@ func TestWalkDeploymentOfferNamesTheTarget(t *testing.T) {
 	w := newWalk(&fakeWalkUI{}, StageActions{}, res)
 
 	q := w.questionFor(onboard.Result{Stage: onboard.Deployment, Env: "prod",
-		Status: onboard.Missing, Detail: "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there"})
+		Status: onboard.Missing, Detail: "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there"})
 
 	assert.Equal(t, "Bring up the prod stack?", q.Title)
 	assert.Equal(t, "Pulls the images and starts the services on cloud-admin@203.0.113.7.", q.Purpose)
-	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there",
-		q.Detail, "the row's own verdict rides along")
+	assert.Contains(t, q.Detail, "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there",
+		"the row's own verdict rides along")
+	assert.Contains(t, q.Detail, "What the first deploy should have proven: "+DocsDeploy,
+		"the guide is on the confirm screen")
 }
 
 // A local stack deploys HERE: no endpoint is invented when there is none.
@@ -852,7 +868,7 @@ func TestWalkDeploymentOfferStaysQuietAboutLocalTargets(t *testing.T) {
 	w := newWalk(&fakeWalkUI{}, StageActions{}, &onboard.Resolver{})
 
 	q := w.questionFor(onboard.Result{Stage: onboard.Deployment, Env: "dev",
-		Status: onboard.Missing, Detail: "no containers — the stack has never been deployed here"})
+		Status: onboard.Missing, Detail: "no containers — the stack is not deployed here"})
 
 	assert.Equal(t, "Pulls the images and starts the services.", q.Purpose)
 }
@@ -1036,7 +1052,8 @@ func TestWalkQuestionNamesTheEnvironment(t *testing.T) {
 
 	assert.Equal(t, "Bring up the dev stack?", q.Title)
 	assert.Equal(t, "Pulls the images and starts the services.", q.Purpose)
-	assert.Equal(t, "stack is not running", q.Detail, "the derived verdict is shown, not paraphrased")
+	assert.Equal(t, "stack is not running\nWhat the first deploy should have proven: "+DocsDeploy,
+		q.Detail, "the derived verdict is shown, not paraphrased, above the guide line")
 	assert.Equal(t, "Run", q.Affirm)
 	assert.NotContains(t, q.Purpose, "%!", "no stray format verb survives the substitution")
 }
@@ -1055,4 +1072,168 @@ func TestWalkQuestionFallsBackForAnUnlistedStage(t *testing.T) {
 
 	assert.Equal(t, "Run future for dev?", q.Title)
 	assert.Equal(t, "Runs domus future -e dev.", q.Purpose)
+}
+
+// A fresh VPS that answers ssh must NOT end the walk on a docker fault:
+// provisioning is the open row, it is offered before the deploy, and the
+// deploy row reads "waiting on provision" until the playbook runs.
+func TestWalkProvisionsFreshHostBeforeDeploy(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev") // homelab's vault is still open: the trial fork is live
+	f.vault.cfg = fullVault()
+	f.targets = remoteHomelab
+	f.advanceAll(t)
+
+	docker := false
+	f.scriptProvision(func(e string) deploy.HostInfo {
+		if e == "dev" {
+			return deploy.HostInfo{} // local: nothing to dial
+		}
+		return deploy.HostInfo{Remote: true, SSH: true, Docker: docker}
+	})
+	behind := f.runner.mutate
+	f.runner.mutate = func(stage, e string) {
+		if stage == "provision" {
+			docker = true // the playbook converged the machine
+		}
+		if behind != nil {
+			behind(stage, e)
+		}
+	}
+	f.ui.answers = []bool{false, true, true, true, true} // no trial → entry → vault → provision → deploy
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{
+		"Try the dev stack locally first?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Set up the vault for homelab?",
+		"Provision the homelab host?",
+		"Bring up the homelab stack?",
+	}, f.ui.prompts)
+	assert.Equal(t, []string{"scaffold", "provision", "deploy"}, f.runner.calls,
+		"the machine is prepared before its stack is brought up")
+}
+
+// Declining the playbook leaves both rows honest: the provision row stays
+// Missing (skipped is not done), and the deploy row says WHY it waits.
+func TestWalkProvisionDeclineLeavesDeployBlocked(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.targets = remoteHomelab
+	f.advanceAll(t)
+	f.scriptProvision(func(e string) deploy.HostInfo {
+		if e == "dev" {
+			return deploy.HostInfo{} // local trial: nothing to provision
+		}
+		return deploy.HostInfo{Remote: true, SSH: true}
+	})
+	// no trial → entry → vault → no playbook
+	f.ui.answers = []bool{false, true, true, false}
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	assert.Equal(t, []string{
+		"Try the dev stack locally first?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Set up the vault for homelab?",
+		"Provision the homelab host?",
+	}, f.ui.prompts)
+	assert.Equal(t, []string{"scaffold"}, f.runner.calls, "a declined playbook runs nothing")
+
+	prov := rowFor(f.ui.last, onboard.Provision, "homelab")
+	assert.Equal(t, onboard.Missing, prov.Status)
+	dep := rowFor(f.ui.last, onboard.Deployment, "homelab")
+	assert.Equal(t, onboard.Blocked, dep.Status)
+	assert.Contains(t, dep.Detail, "waiting on provision homelab")
+}
+
+// The provisioning offer says WHERE the playbook runs and links the
+// guide — an informed yes names the endpoint and the sshd rewrite.
+func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
+	f := newWalkFixture(t)
+	f.targets = remoteHomelab
+
+	q := f.walk.questionFor(onboard.Result{
+		Stage:  onboard.Provision,
+		Env:    "homelab",
+		Detail: "no docker on cloud-admin@203.0.113.7 — the machine is not provisioned",
+		Hint:   "domus provision homelab --bootstrap",
+	})
+
+	assert.Equal(t, "Provision the homelab host?", q.Title)
+	assert.True(t, strings.HasSuffix(q.Purpose, "root SSH on port 22 on cloud-admin@203.0.113.7."),
+		"the WHERE lands in the sentence, not stacked punctuation: %q", q.Purpose)
+	assert.Contains(t, q.Description(), "Prerequisites and proofs: "+DocsProvision)
+	assert.Contains(t, q.Description(), "no docker on cloud-admin@203.0.113.7",
+		"the derived verdict rides untouched")
+}
+
+// signOffNotes are the four fixed outro lines; the sign-off names no
+// environment — the checklist above it already does.
+func signOffNotes() []string {
+	return []string{
+		"Domus has performed all automated checks.",
+		"You can now validate the deployment.",
+		"Read more: " + DocsSignOff,
+		"Invite family members: " + DocsInvite,
+	}
+}
+
+func TestSignOff(t *testing.T) {
+	doneDeploy := func(envName string) onboard.Result {
+		return onboard.Result{Stage: onboard.Deployment, Env: envName, Status: onboard.Done}
+	}
+
+	t.Run("fires once the machine work is proven done", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			{Stage: onboard.Generation, Status: onboard.Done},
+			doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Done},
+			// A vacuous bootstrap (unwired elsewhere) still reads Done.
+		}
+		w.signOff()
+
+		assert.Equal(t, signOffNotes(), ui.notes)
+	})
+
+	t.Run("stays silent while anything is open", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Missing, Detail: "1 of 4 automatable steps open"},
+		}
+		w.signOff()
+		assert.Empty(t, ui.notes, "an open required stage is not the outro moment")
+	})
+
+	t.Run("a stack that never came up is nobody's sign-off", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Unverified, Detail: "probe unavailable"},
+		}
+		w.signOff()
+		assert.Empty(t, ui.notes, "no Done deployment, no outro")
+	})
+
+	t.Run("the outro is the same however many stacks came up", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			doneDeploy("dev"), doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "dev", Status: onboard.Done},
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Done},
+		}
+		w.signOff()
+		assert.Equal(t, signOffNotes(), ui.notes)
+	})
 }

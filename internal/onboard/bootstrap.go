@@ -30,16 +30,6 @@ type FirstStartStep struct {
 // environment, with probe results where automation exists.
 type StepsProbe func(ctx context.Context, envName string) ([]FirstStartStep, error)
 
-// checkBootstrap is the stage-7 composite verdict:
-//
-//   - every step Done                       → ✓
-//   - open automatable steps                → ✗ with the runner hint,
-//     regardless of guidance-only steps — the walk offers what it can
-//     actually run, and the row counts the human steps in its detail.
-//   - an open step whose probe cannot answer → ? unverified, never ✗:
-//     no verdict, no failure claim.
-//   - only guidance steps open              → ? unverified, pointing at
-//     the human table.
 func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName string) Result {
 	if r.StepsProbe == nil {
 		return unwiredRow(def, envName)
@@ -58,44 +48,42 @@ func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName str
 			Detail: "no first-startup steps registered"}
 	}
 
-	var openAuto, openManual, openUnknown, done int
+	var open, unknown, auto, done int
 	var autoIDs, unknownNotes []string
 	for _, s := range steps {
+		if !s.Automated {
+			continue // human work — the guide and the table own it, not a row
+		}
+		auto++
 		switch {
 		case s.Done:
 			done++
-		case s.Automated && s.Unknown:
-			openUnknown++
+		case s.Unknown:
+			unknown++
 			unknownNotes = append(unknownNotes, s.ID+" ("+briefStr(s.Reason)+")")
-		case s.Automated:
-			openAuto++
-			autoIDs = append(autoIDs, s.ID)
 		default:
-			openManual++
+			open++
+			autoIDs = append(autoIDs, s.ID)
 		}
 	}
 
 	switch {
-	case openAuto+openUnknown+openManual == 0:
+	case auto == 0:
 		return Result{Stage: def.id, Env: envName, Status: Done,
-			Detail: fmt.Sprintf("all %d first-startup steps complete", len(steps))}
-	case openAuto > 0:
-		detail := fmt.Sprintf("%d of %d first-startup steps open (%s)", openAuto, len(steps), strings.Join(autoIDs, ", "))
-		if openManual > 0 {
-			detail += fmt.Sprintf("; %d await a human", openManual)
-		}
-		if openUnknown > 0 {
-			detail += fmt.Sprintf("; %d unverifiable: %s", openUnknown, strings.Join(unknownNotes, ", "))
+			Detail: "no automatable steps registered — the human steps live in the sign-off guide"}
+	case open > 0:
+		detail := fmt.Sprintf("%d of %d automatable steps open (%s)", open, auto, strings.Join(autoIDs, ", "))
+		if unknown > 0 {
+			detail += fmt.Sprintf("; %d unverifiable: %s", unknown, strings.Join(unknownNotes, ", "))
 		}
 		return Result{Stage: def.id, Env: envName, Status: Missing,
 			Detail: detail, Hint: def.hintFor(envName)}
-	case openUnknown > 0:
+	case unknown > 0:
 		return Result{Stage: def.id, Env: envName,
-			Detail: fmt.Sprintf("%d step(s) not verifiable right now: %s", openUnknown, strings.Join(unknownNotes, ", "))}
+			Detail: fmt.Sprintf("%d step(s) not verifiable right now: %s", unknown, strings.Join(unknownNotes, ", "))}
 	default:
-		return Result{Stage: def.id, Env: envName,
-			Detail: fmt.Sprintf("%d of %d steps open, %d not yet automatable — domus deploy bootstrap -e %s",
-				openManual, len(steps), openManual, envName)}
+		return Result{Stage: def.id, Env: envName, Status: Done,
+			Detail: fmt.Sprintf("all %d automatable steps verified on the live stack", done)}
 	}
 }
 

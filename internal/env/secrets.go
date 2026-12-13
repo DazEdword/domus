@@ -43,7 +43,7 @@ func (r *RealKeyGenerator) GenerateAgeKey() (string, string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", "", fmt.Errorf("age-keygen failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", "", toolError("age-keygen", err, stderr.String())
 	}
 
 	var pubKey, privKey string
@@ -71,9 +71,19 @@ func (r *RealKeyGenerator) GenerateRSAKey() (string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("openssl genrsa failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", toolError("openssl genrsa", err, stderr.String())
 	}
 	return stdout.String(), nil
+}
+
+// toolError reports a failed tool run, appending the captured stderr only
+// when it said something: an empty stream used to leave a dangling colon
+// on every message built from it.
+func toolError(what string, err error, stderr string) error {
+	if msg := strings.TrimSpace(stderr); msg != "" {
+		return fmt.Errorf("%s failed: %w: %s", what, err, msg)
+	}
+	return fmt.Errorf("%s failed: %w", what, err)
 }
 
 // RealSecretGenerator implements SecretGenerator using crypto/rand

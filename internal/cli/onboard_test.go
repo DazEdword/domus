@@ -26,6 +26,23 @@ func TestOnboardWithoutTerminalShowsChecklist(t *testing.T) {
 	// the hints are the same rows `status` shows.
 	assert.Contains(t, out, "domus env generate --all")
 	assert.Contains(t, out, "missing")
+	assert.Contains(t, out, "domuscloud.cc/docs", "even the scripted fallback points at the guides")
+}
+
+// The welcome panel is the journey's front door: every preparation row
+// carries a live guide URL from the one doc-links file, and the framing
+// promises the walk's defining property (derived progress, safe to stop).
+func TestOnboardWelcomePointsAtEveryPreparation(t *testing.T) {
+	w := onboardWelcome()
+	assert.Equal(t, "Welcome to Domus", w.Title)
+	require.NotEmpty(t, w.Intro)
+	require.NotEmpty(t, w.Rows)
+	for _, row := range w.Rows {
+		assert.NotEmpty(t, row.Item)
+		assert.Contains(t, row.Guide, "https://domuscloud.cc/docs/", "guide for %q", row.Item)
+	}
+	joined := strings.Join(w.Intro, " ")
+	assert.Contains(t, joined, "derived", "the honest framing: progress is re-derived, not recorded")
 }
 
 func TestOnboardRejectsUnknownStage(t *testing.T) {

@@ -12,10 +12,11 @@ import (
 // injected probe computed through the deploy service — the same
 // compose.Health classifier the deploy tail and `domus deploy health`
 // use, so no surface disagrees about "running". The distinction that
-// matters: HealthNotDeployed is Missing (a fact — never deployed here),
-// a probe ERROR is Unverified: the daemon or SSH unreachable, or this
-// run chose not to dial (--fast on a remote environment). Both are
-// truths we do not have, never facts we invent.
+// matters: HealthNotDeployed is Missing (a fact — nothing is deployed
+// here right now; the probe sees the present, never history), a probe
+// ERROR is Unverified: the daemon or SSH unreachable, or this run chose
+// not to dial (--fast on a remote environment). Both are truths we do
+// not have, never facts we invent.
 func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName string) Result {
 	if r.PsProbe == nil {
 		return Result{Stage: def.id, Env: envName,
@@ -36,7 +37,7 @@ func (r *Resolver) checkDeployment(ctx context.Context, def stageDef, envName st
 	switch report.Status {
 	case compose.HealthNotDeployed:
 		return Result{Stage: def.id, Env: envName, Status: Missing,
-			Detail: "no containers" + onTarget(target) + " — the stack has never been deployed " + thereOrHere(target),
+			Detail: "no containers" + onTarget(target) + " — the stack is not deployed " + thereOrHere(target),
 			Hint:   def.hintFor(envName)}
 	case compose.HealthRunning:
 		return Result{Stage: def.id, Env: envName, Status: Done,

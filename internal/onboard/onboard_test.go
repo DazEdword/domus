@@ -165,8 +165,8 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 	r := NewResolver(project.At(root), userCfg)
 	rep := r.Check(context.Background())
 
-	// 4 non-env rows + 4 env-scoped stages × 2 environments.
-	require.Len(t, rep, 4+4*2)
+	// 4 non-env rows + 5 env-scoped stages × 2 environments.
+	require.Len(t, rep, 4+5*2)
 
 	projectRow := rowFor(t, rep, Project, "")
 	assert.Equal(t, Done, projectRow.Status)
@@ -190,6 +190,13 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 		sec := rowFor(t, rep, Secrets, envName)
 		assert.Equal(t, Blocked, sec.Status)
 		assert.Equal(t, "waiting on generation", sec.Detail)
+
+		// Provisioning needs the generated ansible tree as much as the
+		// vault needs sops: with the tree unrendered the row is blocked,
+		// not dialled.
+		prov := rowFor(t, rep, Provision, envName)
+		assert.Equal(t, Blocked, prov.Status)
+		assert.Equal(t, "waiting on generation", prov.Detail)
 
 		assert.Equal(t, Blocked, rowFor(t, rep, Deployment, envName).Status)
 
@@ -444,9 +451,9 @@ func TestCheckDeploymentRowNamesItsTarget(t *testing.T) {
 	rep := r.Check(context.Background())
 
 	dev := rowFor(t, rep, Deployment, "dev")
-	assert.Equal(t, "no containers — the stack has never been deployed here", dev.Detail)
+	assert.Equal(t, "no containers — the stack is not deployed here", dev.Detail)
 	prod := rowFor(t, rep, Deployment, "prod")
-	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there",
+	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there",
 		prod.Detail)
 }
 

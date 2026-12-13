@@ -714,6 +714,8 @@ func TestContainerExecRemoteFailureNamesTheHost(t *testing.T) {
 	_, err := svc.ContainerExec(context.Background(), "prod", "lldap", []string{"true"})
 	require.ErrorIs(t, err, assert.AnError)
 	assert.Contains(t, err.Error(), "2001:db8::1")
+	assert.False(t, strings.HasSuffix(err.Error(), ":") || strings.HasSuffix(err.Error(), "()"),
+		"a silent remote failure carries no empty tail")
 }
 
 func TestRestartServiceLocalAndRemote(t *testing.T) {

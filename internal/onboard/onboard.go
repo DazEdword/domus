@@ -38,8 +38,9 @@ const (
 	ControlTools ID = "control-tools"
 	Keys         ID = "keys"       // per env: age key + creation rule + encrypted secrets
 	Secrets      ID = "secrets"    // per env: decrypts, and every required key is set
+	Provision    ID = "provision"  // per env: the remote machine is ready (docker answers over ssh)
 	Deployment   ID = "deployment" // per env: stack up and running
-	Bootstrap    ID = "bootstrap"  // per env: first-startup app initialization
+	Bootstrap    ID = "bootstrap"  // per env: the AUTOMATED first-startup steps, verified
 )
 
 // Scope says how often a stage is evaluated.
@@ -85,11 +86,8 @@ type Result struct {
 // Report is a checklist in table order.
 type Report []Result
 
-// Failed reports whether res is an incomplete REQUIRED stage — the
-// --strict criterion. The user-config stage is informational: every key
-// has a built-in default, so its absence is a hint, never a failure.
 func Failed(res Result) bool {
-	if res.Stage == Config {
+	if byID[res.Stage].informational {
 		return false
 	}
 	return res.Status == Missing || res.Status == Blocked
@@ -140,10 +138,14 @@ type stageDef struct {
 	upstream []ID   // a Missing upstream blocks this stage; unverified and
 	// blocked upstreams do not — their own rows already tell the truth, and
 	// the check here would merely repeat it
+	// informational: the stage is never a strict-mode failure. Config's
+	// keys all have built-in defaults, so its absence is a hint, never a
+	// failure.
+	informational bool
 }
 
 var table = []stageDef{
-	{id: Config, scope: UserScope, hint: "domus config init"},
+	{id: Config, scope: UserScope, hint: "domus config init", informational: true},
 	{id: Project, scope: ProjectScope, hint: "domus init"},
 	{id: Generation, scope: ProjectScope, hint: "domus env generate --all", upstream: []ID{Project}},
 	// The control-node toolchain is a project fact the moment mise.toml is
@@ -161,7 +163,18 @@ var table = []stageDef{
 	// does NOT block Deployment — a stack can be up with empty keys, and
 	// the checklist reports both truths side by side.
 	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys, ControlTools}},
-	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys}},
+	// Provisioning is the remote machine's own row: a deploy target must
+	// be able to RUN docker before a stack can land on it. Local
+	// environments answer trivially (this machine is the host); remote
+	// ones are judged by live ssh/docker facts, never by a marker file.
+	{id: Provision, scope: EnvScope, upstream: []ID{Project, Generation, ControlTools}},
+	// Provision sits upstream of Deployment on purpose: a fresh VPS with
+	// no docker must read "blocked — waiting on provision", not a failed
+	// deployment probe and not an offer that dies mid-rsync.
+	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys, Provision}},
+	// Bootstrap judges the automatable first-startup steps only; the
+	// guidance steps are never a row — the walk closes the journey with
+	// its sign-off outro (see internal/app/walk.go) pointing at the guide.
 	{id: Bootstrap, scope: EnvScope, hint: "domus deploy bootstrap -e %s", upstream: []ID{Deployment}},
 }
 
@@ -190,11 +203,11 @@ func Valid(s string) bool {
 	return ok
 }
 
-// Invalidate drops every memoized read (project load, vault decrypts).
-// The CLI walk calls it after a stage that REWRITES sources of truth —
-// the project wizard regenerating project.yaml — so the next Check sees
-// the new world instead of the cached old one. Everything else the walk
-// runs is monotonic and needs no invalidation.
+// Invalidate drops every memoized read (project load, vault decrypts,
+// step probes). The CLI walk calls it after a stage that REWRITES sources
+// of truth — the project wizard regenerating project.yaml — so the next
+// Check sees the new world instead of the cached old one. Everything else
+// the walk runs is monotonic and needs no invalidation.
 func (r *Resolver) Invalidate() {
 	r.proj, r.projErr, r.loaded = nil, nil, false
 	r.secrets = nil
@@ -248,6 +261,13 @@ type Resolver struct {
 	// in internal/deploy; this package adapts it through StepsProbe so
 	// the model stays free of the deploy service's execution machinery.
 	StepsProbe StepsProbe
+
+	// ProvisionProbe answers what an environment's deployment target
+	// says about itself (deploy.HostInfo, see provision.go). The CLI
+	// wires it to deploy.Service with the --fast policy, like the other
+	// live probes; nil means this build cannot check hosts (an
+	// unverified row, never a guessed one).
+	ProvisionProbe ProvisionProbe
 
 	// Targets names where an environment deploys ("root@203.0.113.7");
 	// "" means this machine. Rows and offers name the WHERE; nil speaks
@@ -349,7 +369,7 @@ func (r *Resolver) LoadProject() (*config.Project, error) {
 // threads cancellation into the decrypt probe now, and into the compose
 // and HTTP probes as they land, without an API change.
 func (r *Resolver) Check(ctx context.Context) Report {
-	rep := make(Report, 0, 3+3*len(r.envNames()))
+	rep := make(Report, 0, 4+5*len(r.envNames()))
 	rep = append(rep, r.checkConfig(), r.checkProject())
 	rep = append(rep, r.checkGeneration(rep))
 	rep = append(rep, r.checkControlTools(ctx, rep))
@@ -371,6 +391,8 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, r.checkKeys(def, name))
 			case Secrets:
 				rep = append(rep, r.checkSecrets(ctx, def, name))
+			case Provision:
+				rep = append(rep, r.checkProvision(ctx, def, name))
 			case Deployment:
 				rep = append(rep, r.checkDeployment(ctx, def, name))
 			case Bootstrap:

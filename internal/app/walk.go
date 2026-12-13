@@ -68,6 +68,10 @@ func (q Offer) Description() string {
 type askShape struct {
 	title   string
 	purpose string
+	// docs is the guide line shown under the offer's verdict, phrased by
+	// the stage itself ("Prerequisites and proofs: <url>"), so the link
+	// says what the page is for.
+	docs string
 	// inside: the stage confirms inside its action, so the walk does not
 	// also offer it (--yes must never mean "type into my editor").
 	inside bool
@@ -79,6 +83,7 @@ var stageAsk = map[onboard.ID]askShape{
 	onboard.Project: {
 		title:   "Run the project wizard?",
 		purpose: "Writes the project manifest file (source of truth).",
+		docs:    "What project.yaml collects, and every answer in it: " + DocsStartProject,
 	},
 	onboard.Generation: {
 		title:   "Run project generation?",
@@ -87,23 +92,32 @@ var stageAsk = map[onboard.ID]askShape{
 	onboard.ControlTools: {
 		title:   "Prepare this control node?",
 		purpose: "Installs the pinned toolchain (sops, age, ansible-core) via mise, plus any missing system package.",
+		docs:    "What mise installs and why it stays pinned: " + DocsToolchain,
 	},
 	onboard.Keys: {
 		title:   "Set up the vault for %s?",
 		purpose: "Creates %s's age key, registers it in .sops.yaml, and seeds its secrets file.",
+		docs:    "Back up what this creates — without the age key the vault is unrecoverable: " + DocsKeys,
 	},
 	onboard.Secrets: {
 		title:   "Fill in %s's secrets?",
 		purpose: "Names the required keys that are unset, then opens the editor; SOPS re-encrypts on save.",
 		inside:  true,
 	},
+	onboard.Provision: {
+		title:   "Provision the %s host?",
+		purpose: "Runs the first-run Ansible playbook — installs docker, creates the admin user, hardens ssh and the firewall. It assumes root SSH on port 22.",
+		docs:    "Prerequisites and proofs: " + DocsProvision,
+	},
 	onboard.Deployment: {
 		title:   "Bring up the %s stack?",
 		purpose: "Pulls the images and starts the services.",
+		docs:    "What the first deploy should have proven: " + DocsDeploy,
 	},
 	onboard.Bootstrap: {
 		title:   "Run %s's first-startup steps?",
 		purpose: "Initializes the app — the steps 'domus deploy bootstrap' lists.",
+		docs:    "What each first-startup step does, and the manual ones after: " + DocsBootstrap,
 	},
 }
 
@@ -176,6 +190,9 @@ func (w *walk) run(ctx context.Context, opts WalkOptions) error {
 	err := w.loop(ctx)
 	if !w.current() {
 		w.show(w.check(ctx))
+	}
+	if err == nil {
+		w.signOff()
 	}
 	return err
 }
@@ -409,15 +426,24 @@ func (w *walk) questionFor(res onboard.Result) Offer {
 		shape.title = strings.ReplaceAll(shape.title, "%s", res.Env)
 		shape.purpose = strings.ReplaceAll(shape.purpose, "%s", res.Env)
 	}
-	// A deploy offer says WHERE it lands: the human confirms a remote
-	// deployment with the endpoint on screen, not two rsync steps later.
-	if res.Stage == onboard.Deployment && w.resolver != nil {
+	// An offer that touches a machine says WHERE it lands: the human
+	// confirms a remote deployment or a remote provisioning with the
+	// endpoint on screen, not two rsync steps later.
+	needsTarget := res.Stage == onboard.Deployment || res.Stage == onboard.Provision
+	if needsTarget && w.resolver != nil {
 		shape.purpose = attachTarget(shape.purpose, w.resolver.Target(res.Env))
+	}
+	detail := res.Detail
+	if shape.docs != "" {
+		if detail != "" {
+			detail += "\n"
+		}
+		detail += shape.docs
 	}
 	return Offer{
 		Title:   shape.title,
 		Purpose: shape.purpose,
-		Detail:  res.Detail,
+		Detail:  detail,
 		Affirm:  "Run",
 	}
 }
@@ -571,7 +597,7 @@ func entryOffer(envName, target string) Offer {
 	return Offer{
 		Title:   "Getting ready to deploy " + envName + " on " + target + " — continue?",
 		Purpose: "Every remaining " + envName + " row targets that host: the vault it gets sealed for, the daemon docker is dialed through, the stack that runs there. Domus will first prove " + target + " answers over ssh.",
-		Detail:  "Deployment requirements and pre-flight proofs: " + deployDocsURL,
+		Detail:  "Deployment requirements and pre-flight proofs: " + DocsDeploy,
 		Affirm:  "Continue",
 	}
 }
@@ -584,6 +610,29 @@ func (w *walk) skipEnv(rep onboard.Report, envName string) {
 			w.tried[rowKey(res)] = true
 		}
 	}
+}
+
+func (w *walk) signOff() {
+	if w.last == nil {
+		return
+	}
+	var up []string
+	for _, res := range w.last {
+		if onboard.Failed(res) {
+			return // something is still missing or blocked: no outro yet
+		}
+		if res.Stage == onboard.Deployment && res.Status == onboard.Done && res.Env != "" {
+			up = append(up, res.Env)
+		}
+	}
+	if len(up) == 0 {
+		return // a stack that never came up is nobody's sign-off
+	}
+
+	w.note("Domus has performed all automated checks.")
+	w.note("You can now validate the deployment.")
+	w.note("Read more: " + DocsSignOff)
+	w.note("Invite family members: " + DocsInvite)
 }
 
 // reportRow finds one derived row by stage and environment.
@@ -690,8 +739,9 @@ func (w *walk) secretsLoop(ctx context.Context, envName string, edit StageAction
 		open, err := w.ui.Ask(Offer{
 			Title:   "Open the editor for " + envName + "?",
 			Purpose: "SOPS re-encrypts the vault when you save.",
-			Detail:  fmt.Sprintf("%d required key(s) still unset", len(rep.Open)),
-			Affirm:  "Open",
+			Detail: fmt.Sprintf("%d required key(s) still unset\nWhat each key guards and where it comes from: %s",
+				len(rep.Open), DocsSecrets),
+			Affirm: "Open",
 		})
 		if err != nil || !open {
 			return ErrDeclined

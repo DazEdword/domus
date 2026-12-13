@@ -26,6 +26,12 @@ file. Verdicts: `done | missing | blocked | unverified` (zero value).
 - The user config is CLI self-management (`skipsUserConfigSeed`,
   `internal/cli/root.go`), never a step a verb executes.
 
+## Documentation links
+
+User-facing documentation lives on domuscloud.cc (the `domus-website`
+repo, `content/docs/`). `domus onboard` opens with a welcome panel
+(`views.RenderWelcome` in the CLI): the journey's framing.
+
 ## Layering
 
 Arrows point down; depguard enforces the laws.
@@ -93,6 +99,9 @@ floored against the OS. `internal/control` computes it; `domus control
 check|install|uninstall` and this row are the same computation, and the
 env-scoped rows that shell out to those tools block behind it.
 
+The **provision** stage contains the remote machine's preparation: the deploy
+target must run docker before a stack lands on it.
+
 The **bootstrap** stage is the first-startup step registry
 (`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Mechanically
 convergeable steps carry `Done`+`Run` and are automatable (LLDAP seed,
@@ -100,7 +109,15 @@ Immich admin signup, restic init, Seafile first-run restart); the rest
 ship as guidance rows. The runner is onboarding-scoped: it is offered by
 the journey and by its own verb, never hooked into `deploy up`, and every
 Run is create-if-not-exists so re-running on a settled stack converges
-nothing.
+nothing. The checklist row judges only the automatable steps.
+
+## Sign-off
+
+After Domus completes the preparation, installation, and verification of the stack,
+control is handed over to the instance's administrator. The doc's guidance steps (`auth-portal`, `calendar-check`,
+`smtp-proof`…) are work that belongs to the domus instance administrator, according to their instance's needs.
+
+The `how-to/sign-off-the-stack` page links to common next steps and hints to ensure non-automatable steps don't get in the way of a functioning instance.
 
 ## Adding a stage
 

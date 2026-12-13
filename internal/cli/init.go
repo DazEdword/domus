@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/spf13/cobra"
@@ -79,6 +80,7 @@ func renderHandoff(root *RootCommand) {
 	root.render.Note("The project manifest has been crated successfully!")
 	root.render.Note("Continue the onboarding journey by running:  domus onboard")
 	root.render.Note("Read the onboarding checklist without starting the onboarding process with:  domus status")
+	root.render.Note("Guides for everything ahead, start to finish:  " + app.DocsGettingStarted)
 	root.render.Blank()
 }
 

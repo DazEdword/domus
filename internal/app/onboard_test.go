@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/onboard"
@@ -79,23 +81,120 @@ func TestStepsProbeErrorWording(t *testing.T) {
 		"no timeout claim without a spent timeout")
 }
 
-func TestDialTargetKeepsEndpointAndCause(t *testing.T) {
+// sshStub answers the two HostInfo dials. failSSH scripts a host that
+// never answers; failDocker scripts one that answers ssh but has no
+// docker — the shape of a fresh, unprovisioned machine.
+type sshStub struct {
+	failSSH    bool
+	failDocker bool
+	calls      []string
+}
+
+func (s *sshStub) Run(_ context.Context, _ command.RemoteTarget, script string) error {
+	s.calls = append(s.calls, script)
+	if s.failSSH || (s.failDocker && strings.Contains(script, "docker")) {
+		return errors.New("exit status 255")
+	}
+	return nil
+}
+
+func (s *sshStub) Output(ctx context.Context, t command.RemoteTarget, script string) (string, error) {
+	return "", s.Run(ctx, t, script)
+}
+
+func (s *sshStub) RunStream(ctx context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
+	return s.Run(ctx, t, script)
+}
+
+func (s *sshStub) RsyncTo(context.Context, command.RemoteTarget, command.StreamOptions, string, string, ...string) error {
+	return nil
+}
+
+func TestCheckDependenciesSentences(t *testing.T) {
 	root := fakeProject(t)
 	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
 
 	cfg, err := dsvc.ConfigFor("dev")
 	require.NoError(t, err)
-	require.NoError(t, dialTarget(context.Background(), dsvc, "dev", cfg),
+	require.NoError(t, checkDependencies(context.Background(), dsvc, "dev", cfg),
 		"a local deployment has nothing to dial")
 
 	cfg, err = dsvc.ConfigFor("prod")
 	require.NoError(t, err)
-	// fakeProject names testuser@2001:db8::1 but ships no vault: the
-	// listing fails on plumbing while the budget is still alive — the
-	// cause must survive, not be laundered into "unreachable".
-	err = dialTarget(context.Background(), dsvc, "prod", cfg)
+
+	t.Run("ssh silence keeps the access sentence", func(t *testing.T) {
+		dsvc.Remote = &sshStub{failSSH: true}
+		err := checkDependencies(context.Background(), dsvc, "prod", cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "testuser@2001:db8::1 did not answer over ssh")
+		assert.Contains(t, err.Error(), DocsDeploy)
+	})
+
+	t.Run("a reachable host without docker names the playbook", func(t *testing.T) {
+		dsvc.Remote = &sshStub{failDocker: true}
+		err := checkDependencies(context.Background(), dsvc, "prod", cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "answers over ssh but has no docker")
+		assert.Contains(t, err.Error(), "domus onboard -e prod")
+		assert.Contains(t, err.Error(), DocsProvision,
+			"the fix, the verb, and the guide all ride in the sentence")
+	})
+
+	t.Run("a provisioned host passes", func(t *testing.T) {
+		dsvc.Remote = &sshStub{}
+		require.NoError(t, checkDependencies(context.Background(), dsvc, "prod", cfg))
+	})
+}
+
+// The walk's entry proof is access, not provisioning: a fresh VPS must
+// WALK to its provision row, not end the journey on a docker complaint.
+func TestCheckAccessProvesSshAlone(t *testing.T) {
+	root := fakeProject(t)
+	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
+	cfg, err := dsvc.ConfigFor("prod")
+	require.NoError(t, err)
+
+	dsvc.Remote = &sshStub{failDocker: true}
+	require.NoError(t, checkAccess(context.Background(), dsvc, "prod", cfg),
+		"no docker is the provision row's fact to tell, not an entry fault")
+
+	dsvc.Remote = &sshStub{failSSH: true}
+	err = checkAccess(context.Background(), dsvc, "prod", cfg)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot deploy prod on testuser@2001:db8::1 yet")
+	assert.Contains(t, err.Error(), "testuser@2001:db8::1 does not answer over ssh")
+	assert.Contains(t, err.Error(), DocsSSH)
+}
+
+func TestProvisionProbePolicy(t *testing.T) {
+	root := fakeProject(t)
+	dsvc := deploy.NewService(project.At(root), nil, console.Streams{})
+
+	t.Run("fast skips only real dials", func(t *testing.T) {
+		facts, err := provisionProbe(dsvc, true)(context.Background(), "prod")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not probed (fast)")
+		assert.False(t, facts.Remote)
+
+		// dev is local: cheap to answer even in a fast run.
+		facts, err = provisionProbe(dsvc, true)(context.Background(), "dev")
+		require.NoError(t, err)
+		assert.False(t, facts.Remote, "this machine is the host")
+	})
+
+	t.Run("--local answers locally, no skip", func(t *testing.T) {
+		dsvc.PreferLocal = true
+		facts, err := provisionProbe(dsvc, true)(context.Background(), "prod")
+		require.NoError(t, err)
+		assert.False(t, facts.Remote)
+		dsvc.PreferLocal = false
+	})
+
+	t.Run("dialing reports the machine's facts", func(t *testing.T) {
+		dsvc.Remote = &sshStub{failDocker: true}
+		facts, err := provisionProbe(dsvc, false)(context.Background(), "prod")
+		require.NoError(t, err)
+		assert.Equal(t, deploy.HostInfo{Remote: true, SSH: true}, facts)
+	})
 }
 
 // NewResolver assembles the derivation for a session; the user-config row

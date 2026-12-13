@@ -623,7 +623,10 @@ func (s *Service) ContainerExec(ctx context.Context, envName, service string, cm
 		script := command.RemoteCommand(secrets, "docker", args...) + " 2>&1"
 		out, err := s.Remote.Output(ctx, s.target(cfg), script)
 		if err != nil {
-			return out, fmt.Errorf("exec on %s failed: %w (%s)", cfg.RemoteHost, err, out)
+			if said := strings.TrimSpace(out); said != "" {
+				return out, fmt.Errorf("exec on %s failed: %w: %s", cfg.RemoteHost, err, said)
+			}
+			return out, fmt.Errorf("exec on %s failed: %w", cfg.RemoteHost, err)
 		}
 		return out, nil
 	}
