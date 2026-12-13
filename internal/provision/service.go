@@ -17,13 +17,15 @@ type Executor interface {
 }
 
 // Plan is the provisioning summary a caller needs to describe the run before
-// approving it: which target, whether it bootstraps, and the prerequisite
-// hint. Presentation (headers, prompts) belongs to the calling layer.
+// approving it: which target, whether it bootstraps, the prerequisite
+// hint, and — when detection steered the mode — why. Presentation
+// (headers, prompts) belongs to the calling layer.
 type Plan struct {
 	Target      string // "vps" | "homelab"
 	DisplayName string // "VPS" / "homelab server"
 	Bootstrap   bool
 	Hint        string // prerequisite notice, e.g. root SSH requirement
+	Reason      string // detection note: why this mode, or a connectivity warning
 }
 
 // Service runs Ansible provisioning playbooks for supported targets.

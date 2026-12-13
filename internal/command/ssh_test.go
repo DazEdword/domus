@@ -34,8 +34,13 @@ func TestRemoteTargetRsyncHost(t *testing.T) {
 }
 
 func TestRemoteTargetDockerHost(t *testing.T) {
+	// Port and IPv6 brackets are mandatory: docker's ssh helper starts a
+	// bare ssh with no -p, so a dropped port silently means 22.
 	tt := RemoteTarget{User: "testuser", Host: "2001:db8::1", Port: "2222"}
-	assert.Equal(t, "ssh://testuser@2001:db8::1", tt.DockerHost())
+	assert.Equal(t, "ssh://testuser@[2001:db8::1]:2222", tt.DockerHost())
+
+	noPort := RemoteTarget{User: "testuser", Host: "vps.example.com"}
+	assert.Equal(t, "ssh://testuser@vps.example.com", noPort.DockerHost())
 }
 
 func TestSSHRsyncArgv(t *testing.T) {

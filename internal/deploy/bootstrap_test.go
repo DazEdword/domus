@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/stretchr/testify/assert"
@@ -16,16 +17,15 @@ import (
 
 // knownStepServices: the canonical hostname catalog (one vocabulary with
 // wizard.DefaultSubdomains and the render manifest) plus the
-// cross-cutting domains that own first-startup proofs.
+// cross-cutting domains that own first-startup steps. Human-only checks
+// validate in the sign-off guide, not the registry.
 var knownStepServices = map[string]bool{
-	"auth": true, "calendar": true, "contacts": true, "drive": true,
-	"photos": true, "wiki": true, "accounting": true, "shopping": true,
-	"backup": true, "mail": true, "observability": true,
+	"auth": true, "drive": true, "photos": true, "backup": true,
 }
 
-// automatedIDs pins which steps carry probes in this build. Flipping a
-// step Auto means landing here with real Done/Run tests beside it.
-var automatedIDs = map[string]bool{
+// registryIDs pins the steps registered in this build: a new step must
+// land here beside its Done/Run tests.
+var registryIDs = map[string]bool{
 	"lldap-admin":     true,
 	"seafile-restart": true,
 	"photos-admin":    true,
@@ -35,43 +35,35 @@ var automatedIDs = map[string]bool{
 func TestStepRegistryInvariants(t *testing.T) {
 	steps := Steps(nil)
 	require.NotEmpty(t, steps)
+	assert.Len(t, steps, len(registryIDs), "the registry changed; a new automated step needs probes and tests, a removed one lands here too")
 
 	seen := map[string]bool{}
 	for _, s := range steps {
 		assert.False(t, seen[s.ID], "duplicate step id %q", s.ID)
 		seen[s.ID] = true
+		assert.True(t, registryIDs[s.ID], "step %q is not pinned in registryIDs", s.ID)
 		assert.True(t, knownStepServices[s.Service], "step %q keys off unknown service %q — the catalog is one vocabulary", s.ID, s.Service)
 		assert.NotEmpty(t, s.Title, s.ID)
 		assert.NotEmpty(t, s.Guidance, "every step must carry real guidance (the human fallback): %s", s.ID)
 
-		// The Auto/Done/Run triangle is the contract automation lands
-		// through: never a half-implemented step.
-		if !s.Auto {
-			assert.Nil(t, s.Done, "guidance-only step %q must not carry a probe", s.ID)
-			assert.Nil(t, s.Run, "guidance-only step %q must not carry a runner", s.ID)
-			assert.False(t, automatedIDs[s.ID], "step %q is automated but not pinned as such", s.ID)
-		} else {
-			require.NotNil(t, s.Done, s.ID)
-			require.NotNil(t, s.Run, s.ID)
-			assert.True(t, automatedIDs[s.ID], "step %q flipped Auto without a test in this file", s.ID)
-		}
+		// Every row is automated: never a half-implemented step. A check
+		// domus cannot run belongs to the sign-off guide, not here.
+		require.NotNil(t, s.Done, s.ID)
+		require.NotNil(t, s.Run, s.ID)
 	}
 }
 
 func TestStepsBackupGating(t *testing.T) {
-	// nil cfg (degraded table): the backup rows stay visible, unverified.
+	// nil cfg (degraded table): the backup row stays visible, unverified.
 	assert.NotNil(t, findStep(t, Steps(nil), "backup-init"))
-	assert.NotNil(t, findStep(t, Steps(nil), "restore-proof"))
 
 	disabled := &config.Deployment{}
 	disabled.Restic.Enabled = false
 	assert.Nil(t, findStep(t, Steps(disabled), "backup-init"), "restic disabled is no step, not an open one")
-	assert.Nil(t, findStep(t, Steps(disabled), "restore-proof"))
 
 	enabled := &config.Deployment{}
 	enabled.Restic.Enabled = true
 	assert.NotNil(t, findStep(t, Steps(enabled), "backup-init"))
-	assert.NotNil(t, findStep(t, Steps(enabled), "restore-proof"))
 }
 
 func findStep(t *testing.T, steps []Step, id string) *Step {
@@ -84,14 +76,6 @@ func findStep(t *testing.T, steps []Step, id string) *Step {
 	return nil
 }
 
-func TestStepStatusGuidance(t *testing.T) {
-	guidance := Step{ID: "x", Title: "t"}
-	status, err := guidance.Status(context.Background(), StepDeps{EnvName: "dev"})
-	require.NoError(t, err)
-	assert.Equal(t, StepGuidance, status)
-	assert.Equal(t, "guidance", status.String())
-}
-
 func TestStepStatusProbePaths(t *testing.T) {
 	deps := StepDeps{EnvName: "dev"}
 	cases := []struct {
@@ -99,9 +83,9 @@ func TestStepStatusProbePaths(t *testing.T) {
 		step Step
 		want StepStatus
 	}{
-		{"done", Step{ID: "x", Auto: true,
+		{"done", Step{ID: "x",
 			Done: func(context.Context, StepDeps) (bool, error) { return true, nil }}, StepDone},
-		{"open", Step{ID: "x", Auto: true,
+		{"open", Step{ID: "x",
 			Done: func(context.Context, StepDeps) (bool, error) { return false, nil }}, StepOpen},
 	}
 	for _, tc := range cases {
@@ -113,7 +97,7 @@ func TestStepStatusProbePaths(t *testing.T) {
 	}
 
 	t.Run("probe failure is unknown, not open", func(t *testing.T) {
-		s := Step{ID: "x", Auto: true,
+		s := Step{ID: "x",
 			Done: func(context.Context, StepDeps) (bool, error) { return false, assert.AnError }}
 		status, err := s.Status(context.Background(), deps)
 		assert.ErrorIs(t, err, assert.AnError)
@@ -285,7 +269,14 @@ func TestImmichRun(t *testing.T) {
 	t.Run("signup accepted", func(t *testing.T) {
 		var body map[string]string
 		deps := immichDeps(t, func(w http.ResponseWriter, r *http.Request) {
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			var got map[string]string
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+			if got["email"] == "" { // credential-less guard: open, awaiting signup
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"message":["email must be an email"]}`)
+				return
+			}
+			body = got
 			w.WriteHeader(http.StatusCreated)
 		})
 		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Password: "secretpw", Name: "Admin"}
@@ -295,12 +286,65 @@ func TestImmichRun(t *testing.T) {
 		assert.Equal(t, "Admin", body["name"])
 	})
 
+	t.Run("the secret is asked only once signup is confirmed open", func(t *testing.T) {
+		var sent map[string]string
+		guardSeen := 0
+		deps := immichDeps(t, func(w http.ResponseWriter, r *http.Request) {
+			var got map[string]string
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+			if got["email"] == "" {
+				guardSeen++
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"message":["email must be an email"]}`)
+				return
+			}
+			sent = got
+			w.WriteHeader(http.StatusCreated)
+		})
+		prompts := 0
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Name: "Admin"} // no password
+		deps.PromptAdminPassword = func() (string, error) {
+			prompts++
+			return "chosen-later", nil
+		}
+		require.NoError(t, stepPhotosAdmin().Run(context.Background(), deps))
+		assert.Equal(t, 1, prompts, "asked once, and only after the guard said open")
+		assert.GreaterOrEqual(t, guardSeen, 1)
+		require.NotNil(t, sent)
+		assert.Equal(t, "chosen-later", sent["password"])
+	})
+
+	t.Run("a cold server never earns the secret", func(t *testing.T) {
+		restoreGrace, restoreWait := immichSignUpGrace, immichSignUpWait
+		immichSignUpGrace = 60 * time.Millisecond
+		immichSignUpWait = 10 * time.Millisecond
+		t.Cleanup(func() { immichSignUpGrace, immichSignUpWait = restoreGrace, restoreWait })
+
+		deps := immichDeps(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		})
+		prompted := false
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home"}
+		deps.PromptAdminPassword = func() (string, error) {
+			prompted = true
+			return "x", nil
+		}
+		err := stepPhotosAdmin().Run(context.Background(), deps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "never answered")
+		assert.False(t, prompted, "no prompt against a server that cannot use it")
+	})
+
 	t.Run("converged elsewhere is success", func(t *testing.T) {
 		deps := immichDeps(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprint(w, `{"message":"Admin setup is not available"}`)
 		})
-		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Password: "pw"}
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home"} // no password, by design
+		deps.PromptAdminPassword = func() (string, error) {
+			t.Error("an owned instance must not be asked for a new secret")
+			return "", nil
+		}
 		require.NoError(t, stepPhotosAdmin().Run(context.Background(), deps))
 	})
 

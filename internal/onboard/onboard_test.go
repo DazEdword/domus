@@ -478,7 +478,7 @@ func TestCheckDefersUnenteredEnvironments(t *testing.T) {
 		}
 		r.StepsProbe = func(context.Context, string) ([]FirstStartStep, error) {
 			dialed["steps"]++
-			return []FirstStartStep{{ID: "seed", Automated: true, Done: true}}, nil
+			return []FirstStartStep{{ID: "seed", Done: true}}, nil
 		}
 		return r
 	}

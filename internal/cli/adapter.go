@@ -77,8 +77,8 @@ func (u terminalUI) ShowDestroyPlan(target *backup.DestroyTarget) {
 	views.RenderDestroyPlan(u.render, target)
 }
 
-func (u terminalUI) ShowBootstrap(envName string, rows []app.BootstrapRow, total, automatable int) {
-	views.RenderBootstrapTable(u.render, envName, rows, total, automatable)
+func (u terminalUI) ShowBootstrap(envName string, rows []app.BootstrapRow, total int) {
+	views.RenderBootstrapTable(u.render, envName, rows, total)
 }
 
 func (u terminalUI) ShowSecretsAudit(envName string, rep *env.SecretsReport) {

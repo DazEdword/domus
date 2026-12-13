@@ -295,10 +295,11 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 	}
 	s.prog().Success("Files synced")
 
-	// One directory guarantee for both file syncs below. The path comes
-	// from project.yaml and reaches a remote shell, so it rides the same
-	// quoting every other remote argument gets — the operator's config is
-	// trusted, but a cloned project.yaml should not execute.
+	// The env subdirectory, under the provisioning-owned project root.
+	// The path comes from project.yaml and reaches a remote shell, so it
+	// rides the same quoting every other remote argument gets — the
+	// operator's config is trusted, but a cloned project.yaml should not
+	// execute.
 	envDir := command.RemoteCommand(nil, "mkdir", "-p", filepath.Join(cfg.RemoteDir, project.EnvDirRel()))
 	if err := s.ssh(ctx, cfg, nil, envDir); err != nil {
 		return nil, compose.HealthReport{}, err
@@ -415,6 +416,18 @@ func (s *Service) remoteCompose(ctx context.Context, cfg *config.Deployment, env
 	return s.ssh(ctx, cfg, nil, script)
 }
 
+// remoteEnvQuiet is the best-effort var load for read-only remote compose
+// (ps, logs): those work from container labels alone, so an unavailable
+// vault degrades to compose's own env-file reading instead of failing the
+// view. Destructive and mutating verbs load hard at their call sites.
+func (s *Service) remoteEnvQuiet(ctx context.Context, envName string) map[string]string {
+	vars, err := s.envVars(ctx, envName)
+	if err != nil {
+		return nil
+	}
+	return vars
+}
+
 func (s *Service) streamOpts(stdin io.Reader) command.StreamOptions {
 	return command.StreamOptions{
 		Stdin:  stdin,
@@ -449,7 +462,7 @@ func (s *Service) RawPs(ctx context.Context, envName string) error {
 		return err
 	}
 	if s.useRemote(cfg) {
-		return s.remoteCompose(ctx, cfg, nil, "ps", "--all")
+		return s.remoteCompose(ctx, cfg, s.remoteEnvQuiet(ctx, envName), "ps", "--all")
 	}
 	args := append(s.localComposeArgs(envName), "ps", "--all")
 	if err := s.Exec.RunStream(ctx, s.streamOpts(nil), "docker", args...); err != nil {
@@ -470,7 +483,7 @@ func (s *Service) Logs(ctx context.Context, envName, service string) error {
 		if service != "" {
 			args = append(args, service)
 		}
-		return s.remoteCompose(ctx, cfg, nil, args...)
+		return s.remoteCompose(ctx, cfg, s.remoteEnvQuiet(ctx, envName), args...)
 	}
 
 	args := append(s.localComposeArgs(envName), "logs", "-f", "--tail=100")
@@ -503,7 +516,11 @@ func (s *Service) Down(ctx context.Context, envName string) error {
 	s.prog().Step("Bringing down " + envName + " Environment")
 
 	if s.useRemote(cfg) {
-		if err := s.remoteCompose(ctx, cfg, nil, "down"); err != nil {
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		if err := s.remoteCompose(ctx, cfg, vars, "down"); err != nil {
 			return err
 		}
 		s.prog().Success("Environment brought down")
@@ -529,7 +546,11 @@ func (s *Service) Destroy(ctx context.Context, envName string) error {
 	}
 
 	if s.useRemote(cfg) {
-		if err := s.remoteCompose(ctx, cfg, nil, "down", "--volumes"); err != nil {
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		if err := s.remoteCompose(ctx, cfg, vars, "down", "--volumes"); err != nil {
 			return err
 		}
 		s.prog().Success("Environment destroyed")
@@ -586,7 +607,11 @@ func (s *Service) Restart(ctx context.Context, envName string) error {
 	}
 
 	if s.useRemote(cfg) {
-		return s.remoteCompose(ctx, cfg, nil, "restart")
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		return s.remoteCompose(ctx, cfg, vars, "restart")
 	}
 
 	cm, secrets, err := s.localStack(ctx, envName)
@@ -639,7 +664,10 @@ func (s *Service) ContainerExec(ctx context.Context, envName, service string, cm
 }
 
 // RestartService restarts exactly one compose service (brief downtime
-// for that service only), local or over SSH like every other verb.
+// for that service only), local or over SSH like every other verb. The
+// environment's vars ride the command like they do for pull/up: without
+// them compose re-interpolates the whole file against a blank shell and
+// floods "variable is not set" warnings for every secret.
 func (s *Service) RestartService(ctx context.Context, envName, service string) error {
 	cfg, err := s.ConfigFor(envName)
 	if err != nil {
@@ -647,7 +675,11 @@ func (s *Service) RestartService(ctx context.Context, envName, service string) e
 	}
 
 	if s.useRemote(cfg) {
-		return s.remoteCompose(ctx, cfg, nil, "restart", service)
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		return s.remoteCompose(ctx, cfg, vars, "restart", service)
 	}
 
 	args := append(s.localComposeArgs(envName), "restart", service)

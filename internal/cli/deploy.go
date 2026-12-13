@@ -217,10 +217,10 @@ func newDeployBootstrapCommand(root *RootCommand) *cobra.Command {
 		Long: `A healthy first 'deploy up' leaves the stack started but not fully usable: the directory must be
 seeded, the backup repository created, the photos admin signed up, among other steps. This registry lists and automates them.
 Every Run is create-if-not-exists, so re-running converges and never rewrites state.
+Human validation of the running stack lives in the sign-off guide, not in this table.
 The stage is onboarding-scoped: 'deploy up' never invokes it.
---check prints the same table for scripts; guidance-only rows never fail it
-(no verdict exists to fail on). --step narrows to one step. --yes runs the open
-automatable steps without the offer; protected environments still gate --yes.
+--check prints the same table for scripts. --step narrows to one step. --yes runs the
+open steps without the offer; protected environments still gate --yes.
 Passwords are asked once and never stored.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -235,8 +235,8 @@ Passwords are asked once and never stored.`,
 		},
 	}
 	bootstrap.Flags().StringVar(&bootstrapStep, "step", "", "limit the table to one step id")
-	bootstrap.Flags().BoolVar(&bootstrapCheck, "check", false, "print the table only — no offers (CI-safe; guidance never fails)")
-	bootstrap.Flags().BoolVar(&bootstrapYes, "yes", false, "run every open automatable step without the offer (gates stay interactive)")
+	bootstrap.Flags().BoolVar(&bootstrapCheck, "check", false, "print the table only — no offers (CI-safe)")
+	bootstrap.Flags().BoolVar(&bootstrapYes, "yes", false, "run every open step without the offer (gates stay interactive)")
 	addForceFlag(bootstrap, &bootstrapForce, "skip the protected-environment confirmation")
 	return bootstrap
 }

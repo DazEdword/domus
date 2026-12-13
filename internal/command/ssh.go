@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os/exec"
@@ -27,8 +28,14 @@ func (t RemoteTarget) RsyncHost() string {
 	return t.Host
 }
 
-// DockerHost renders the Docker CLI -H connection string for a remote daemon.
+// DockerHost renders the Docker CLI -H connection string for a remote
+// daemon. The port MUST be carried in the URL: docker's ssh:// connection
+// helper spawns a bare ssh invocation with no -p flag, so an omitted port
+// silently falls back to 22 — dead on any host whose SSH was migrated.
 func (t RemoteTarget) DockerHost() string {
+	if t.Port != "" {
+		return "ssh://" + t.User + "@" + t.RsyncHost() + ":" + t.Port
+	}
 	return "ssh://" + t.String()
 }
 
@@ -96,7 +103,16 @@ func (s *SSH) buildSSHCommand(ctx context.Context, t RemoteTarget, opts StreamOp
 }
 
 func (s *SSH) Run(ctx context.Context, t RemoteTarget, script string) error {
-	return s.buildSSHCommand(ctx, t, StreamOptions{}, script).Run()
+	cmd := s.buildSSHCommand(ctx, t, StreamOptions{}, script)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		// The reason ssh refused (host key, auth, network) lives in
+		// stderr; dropping it turns fixable refusals into mystery
+		// silences upstream.
+		return commandError(err, stderr.String())
+	}
+	return nil
 }
 
 func (s *SSH) Output(ctx context.Context, t RemoteTarget, script string) (string, error) {
