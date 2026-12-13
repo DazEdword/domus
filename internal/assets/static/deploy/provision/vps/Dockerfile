@@ -1,4 +1,4 @@
-# Dockerfile for Ubuntu 25
+# Dockerfile for Ubuntu 26
 FROM ubuntu:26.04
 
 # Avoid interactive prompts during build

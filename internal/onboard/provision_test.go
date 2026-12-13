@@ -50,12 +50,12 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 		want     Result
 	}{
 		{
-			name:  "fresh vps is missing with the bootstrap hint",
+			name:  "fresh vps is missing with the provision hint",
 			env:   "prod",
 			facts: deploy.HostInfo{Remote: true, SSH: true},
 			want: Result{Stage: Provision, Env: "prod", Status: Missing,
 				Detail: "no docker on " + provisionTarget + " — the machine is not provisioned",
-				Hint:   "domus provision vps --bootstrap"},
+				Hint:   "domus provision vps"},
 		},
 		{
 			name:  "homelab names its own playbook",
@@ -63,7 +63,18 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 			facts: deploy.HostInfo{Remote: true, SSH: true},
 			want: Result{Stage: Provision, Env: "homelab", Status: Missing,
 				Detail: "no docker on " + provisionTarget + " — the machine is not provisioned",
-				Hint:   "domus provision homelab --bootstrap"},
+				Hint:   "domus provision homelab"},
+		},
+		{
+			// The two-identity ladder: the deploy identity is silent but
+			// the documented fresh-host identity answers — a definite
+			// "not provisioned yet", not an unknown.
+			name:  "a host answering only root on 22 is missing",
+			env:   "prod",
+			facts: deploy.HostInfo{Remote: true, BootstrapSSH: true},
+			want: Result{Stage: Provision, Env: "prod", Status: Missing,
+				Detail: provisionTarget + " does not answer over ssh, but root on port 22 does — the machine is not provisioned yet",
+				Hint:   "domus provision vps"},
 		},
 		{
 			name:  "docker answering is the whole verdict",
@@ -88,6 +99,13 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 			facts: deploy.HostInfo{Remote: true},
 			want: Result{Stage: Provision, Env: "prod",
 				Detail: "nothing answers over ssh on " + provisionTarget + " — provisioning state unknown"},
+		},
+		{
+			name:  "ssh's stated reason becomes the row's remedy",
+			env:   "prod",
+			facts: deploy.HostInfo{Remote: true, SSHNote: "the host key is not trusted yet — run 'ssh -p 2222 cloud-admin@203.0.113.7' once"},
+			want: Result{Stage: Provision, Env: "prod",
+				Detail: "nothing answers over ssh on " + provisionTarget + " — the host key is not trusted yet — run 'ssh -p 2222 cloud-admin@203.0.113.7' once"},
 		},
 		{
 			name:     "a probe that cannot run is unverified",
@@ -181,7 +199,7 @@ func TestCheckProvisionBlocksDeploymentUntilProvisioned(t *testing.T) {
 	rep := newR(false).Check(context.Background())
 	row := rowFor(t, rep, Provision, "prod")
 	assert.Equal(t, Missing, row.Status)
-	assert.Equal(t, "domus provision vps --bootstrap", row.Hint)
+	assert.Equal(t, "domus provision vps", row.Hint)
 	assert.True(t, Failed(row), "an unprovisioned host fails --strict")
 
 	dep := rowFor(t, rep, Deployment, "prod")

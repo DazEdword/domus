@@ -292,7 +292,7 @@ func TestUpRemoteSyncsAndStarts(t *testing.T) {
 	// typed data dialed through the SSH'd daemon instead, so docker's
 	// text is never scraped.
 	assert.NotContains(t, joined, "'ps'")
-	assert.Equal(t, "ssh://testuser@2001:db8::1", dialed)
+	assert.Equal(t, "ssh://testuser@[2001:db8::1]:2222", dialed)
 
 	require.Len(t, res.Containers, 1, "remote deploys return the typed listing too")
 	assert.Equal(t, compose.HealthRunning, res.Health.Status)
@@ -387,7 +387,7 @@ func TestPsRemoteUsesSSHHost(t *testing.T) {
 
 	_, err := svc.Ps(context.Background(), "prod")
 	require.NoError(t, err)
-	assert.Equal(t, "ssh://testuser@2001:db8::1", seenHost)
+	assert.Equal(t, "ssh://testuser@[2001:db8::1]:2222", seenHost)
 }
 
 func TestPsReturnsContainers(t *testing.T) {
@@ -421,6 +421,8 @@ func TestRestartRemoteRunsOverSSH(t *testing.T) {
 	require.Len(t, sshs, 1)
 	assert.Equal(t, "2222", sshs[0].Target.Port)
 	assert.Contains(t, sshs[0].Script, "restart")
+	assert.Contains(t, sshs[0].Script, "DOMAIN='example.com'",
+		"the env rides the command like pull/up: compose must not interpolate against a blank shell")
 }
 
 func TestValidateRunsDockerCompose(t *testing.T) {
@@ -595,6 +597,8 @@ func TestDownRemoteRunsOverSSH(t *testing.T) {
 	assert.Equal(t, prodTarget, sshs[0].Target)
 	assert.Contains(t, sshs[0].Script, "'down'")
 	assert.Contains(t, sshs[0].Script, "docker-compose.prod.yml")
+	assert.Contains(t, sshs[0].Script, "DOMAIN='example.com'",
+		"teardown parses the same topology the stack was built from")
 	assert.Contains(t, rec.Output(), "OK: Environment brought down")
 }
 
@@ -608,6 +612,8 @@ func TestDestroyRemoteRemovesVolumes(t *testing.T) {
 	sshs := remote.find("ssh")
 	require.Len(t, sshs, 1)
 	assert.Contains(t, sshs[0].Script, "'down' '--volumes'")
+	assert.Contains(t, sshs[0].Script, "DOMAIN='example.com'",
+		"volume deletion must never interpolate against a blank shell")
 }
 
 // TestHealthRemoteUsesTypedListing pins the unified health path: remote
@@ -624,7 +630,7 @@ func TestHealthRemoteUsesTypedListing(t *testing.T) {
 	res, err := svc.Health(context.Background(), "prod")
 	require.NoError(t, err)
 
-	assert.Equal(t, "ssh://testuser@2001:db8::1", dialed)
+	assert.Equal(t, "ssh://testuser@[2001:db8::1]:2222", dialed)
 	require.Len(t, res.Containers, 1)
 	assert.Equal(t, compose.HealthRunning, res.Health.Status)
 	assert.True(t, res.Remote)
@@ -733,4 +739,6 @@ func TestRestartServiceLocalAndRemote(t *testing.T) {
 	sshs := remote.find("ssh")
 	require.Len(t, sshs, 1)
 	assert.Contains(t, sshs[0].Script, "'restart' 'seafile'")
+	assert.Contains(t, sshs[0].Script, "DOMAIN='example.com'",
+		"one-service restart carries the env too — no blank-variable warning floods")
 }

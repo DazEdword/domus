@@ -172,9 +172,10 @@ var table = []stageDef{
 	// no docker must read "blocked — waiting on provision", not a failed
 	// deployment probe and not an offer that dies mid-rsync.
 	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys, Provision}},
-	// Bootstrap judges the automatable first-startup steps only; the
-	// guidance steps are never a row — the walk closes the journey with
-	// its sign-off outro (see internal/app/walk.go) pointing at the guide.
+	// Bootstrap judges the first-startup step registry, which holds only
+	// automated steps; the human validation is never a row — the walk
+	// closes the journey with its sign-off outro (see internal/app/walk.go)
+	// pointing at the guide.
 	{id: Bootstrap, scope: EnvScope, hint: "domus deploy bootstrap -e %s", upstream: []ID{Deployment}},
 }
 

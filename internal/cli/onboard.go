@@ -78,7 +78,7 @@ probes on every pass idempotently.`,
 				if !yes {
 					run, err := walkUI.Ask(app.Offer{
 						Title:   "Begin the guided setup?",
-						Purpose: "Every later stage asks before it runs; stopping now costs nothing.",
+						Purpose: "You can stop and resume at any time.",
 						Affirm:  "Continue",
 					})
 					if err != nil {
@@ -126,7 +126,7 @@ func onboardWelcome() views.Welcome {
 		Rows: []views.WelcomeRow{
 			{Item: "Choose a hosting model", Note: "homelab (own machine in your local network) or VPS (remote server)", Guide: app.DocsHosting},
 			{Item: "Prepare your domain and ensure DNS access", Note: "you will point the domain at the host's address", Guide: app.DocsDomain},
-			{Item: "Gain SSH access to the target machine", Note: "a fresh host must answer root SSH on port 22", Guide: app.DocsSSH},
+			{Item: "Gain SSH access to the target machine", Note: "a fresh host must answer root SSH on port 22 — connect manually once to accept its host key", Guide: app.DocsSSH},
 			{Item: "Configure outbound mail relay", Note: "host, port, user, and an app password", Guide: app.DocsSMTP},
 			{Item: "Create a backup bucket (recommended)", Note: "Backblaze B2: bucket name, key id, and application key", Guide: app.DocsB2},
 		},
@@ -218,16 +218,17 @@ func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 	return nil
 }
 
-// Provision runs the same performer as the verb: the plan, its root-SSH
-// warning, and the confirmation all live inside app.ProvisionRun. The
-// walk only offers this row for an unprovisioned machine, so this is
-// first-run (bootstrap) mode — the row cannot ask for anything else.
+// Provision runs the same performer as the verb: the plan, the
+// root-SSH warning, and the confirmation all live inside
+// app.ProvisionRun. The walk only offers this row for a machine that is
+// not provisioned, so no flag is forced: the performer's identity ladder
+// detects bootstrap mode and the plan panel states what will run.
 func (a stageRunner) Provision(ctx context.Context, envName string) error {
 	profile := onboard.ProvisionProfile(envName)
 	if profile == "" {
 		return nil // no playbook for this environment: nothing to run
 	}
-	return app.ProvisionRun(ctx, a.sess, profile, app.ProvisionOptions{Bootstrap: true})
+	return app.ProvisionRun(ctx, a.sess, profile, app.ProvisionOptions{Bootstrap: false})
 }
 
 func (a stageRunner) Deploy(ctx context.Context, envName string) error {

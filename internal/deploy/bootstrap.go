@@ -19,6 +19,8 @@ import (
 // It runs from the walk and `deploy bootstrap` only — never as a hook of
 // `deploy up`. Done probes live stack state (HTTPS, or exec inside
 // containers); Run is create-if-not-exists, so re-running converges.
+// Every registered step is automated: the human validation steps moved to
+// the sign-off guide (how-to/sign-off-the-stack) and are not rows here.
 
 // Step is one first-startup action.
 type Step struct {
@@ -27,9 +29,7 @@ type Step struct {
 	Title   string // one line in the table
 	// Guidance is the human how-to; also the fallback when Run fails.
 	Guidance string
-	Auto     bool
-	// Done and Run are set exactly when Auto is true: Done probes whether
-	// the effect exists, Run performs the step.
+	// Done probes whether the effect exists; Run performs the step.
 	Done func(ctx context.Context, deps StepDeps) (bool, error)
 	Run  func(ctx context.Context, deps StepDeps) error
 }
@@ -51,6 +51,12 @@ type StepDeps struct {
 	// Admin is the photos step's account, resolved by the workflow layer
 	// before Run; nil means the step must not invent one.
 	Admin *ImmichAdmin
+
+	// PromptAdminPassword asks the human for the first admin password at
+	// the moment the Immich API has confirmed signup is OPEN — never while
+	// the server is cold or the instance already has an owner. Admin.Password
+	// (from the manifest, dev creds) wins when set; nil means no prompter.
+	PromptAdminPassword func() (string, error)
 }
 
 // ImmichAdmin is the account the photos-admin step signs up: identity from
@@ -66,9 +72,7 @@ type ImmichAdmin struct {
 type StepStatus uint8
 
 const (
-	// StepGuidance: not automatable, so no verdict exists.
-	StepGuidance StepStatus = iota
-	StepOpen
+	StepOpen StepStatus = iota
 	StepDone
 	// StepUnknown: the probe exists but could not answer.
 	StepUnknown
@@ -76,21 +80,18 @@ const (
 
 func (s StepStatus) String() string {
 	switch s {
-	case StepOpen:
-		return "open"
 	case StepDone:
 		return "done"
 	case StepUnknown:
 		return "unverified"
 	}
-	return "guidance"
+	return "open"
 }
 
-// Status classifies the step: guidance-only when not automatable, else
-// whatever the probe says.
+// Status classifies the step with its probe.
 func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
-	if !s.Auto || s.Done == nil {
-		return StepGuidance, nil
+	if s.Done == nil {
+		return StepUnknown, fmt.Errorf("step %q has no probe", s.ID)
 	}
 	ok, err := s.Done(ctx, deps)
 	if err != nil {
@@ -103,32 +104,20 @@ func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
 }
 
 // Steps returns the ordered registry: identity, then applications, then
-// proofs. Backup steps appear only when restic is enabled — or when cfg is
-// nil (degraded table), so their rows stay visible as unverified.
+// backups. The backup step appears only when restic is enabled — or when
+// cfg is nil (degraded table), so its row stays visible as unverified.
 func Steps(cfg *config.Deployment) []Step {
 	steps := []Step{
 		stepLLDAPSeed(),
-		stepAuthPortal(),
 		stepSeafileRestart(),
-		stepDriveAdmin(),
 		stepPhotosAdmin(),
-		stepWikiWorkspace(),
-		stepAccountingSetup(),
-		stepShoppingFamily(),
-		stepCalendarCheck(),
-		stepContactsCheck(),
 	}
-	// cfg == nil keeps the backup rows visible as unverified.
+	// cfg == nil keeps the backup row visible as unverified.
 	if cfg == nil || cfg.Restic.Enabled {
-		steps = append(steps, stepBackupInit(), stepRestoreProof())
+		steps = append(steps, stepBackupInit())
 	}
-	steps = append(steps, stepSMTPProof(), stepObservability())
 	return steps
 }
-
-// ---------------------------------------------------------------------------
-// Automated steps
-// ---------------------------------------------------------------------------
 
 // lldapListingScript logs in as the directory admin with the container's own
 // env credentials and prints users/groups as JSON (lldap v0.6.x GraphQL
@@ -144,7 +133,7 @@ curl -sf -X POST "$base/api/graphql" -H 'Content-Type: application/json' -H "Aut
 
 func stepLLDAPSeed() Step {
 	return Step{
-		ID: "lldap-admin", Service: "auth", Title: "Seed the LLDAP users and groups", Auto: true,
+		ID: "lldap-admin", Service: "auth", Title: "Seed the LLDAP users and groups",
 		Guidance: "domus runs /app/bootstrap.sh against the container; it is create-if-not-exists. " +
 			"By hand: domus deploy shell lldap -e <env> → /app/bootstrap.sh. Passwords are seeded once; " +
 			"a rotated admin password makes this row unverifiable, not unseeded.",
@@ -207,10 +196,16 @@ const immichSignUpPath = "/api/auth/admin-sign-up"
 
 // immichHasAdmin classifies an empty signup attempt: the setup-guard
 // wording means an admin exists; a 400 means signup is still open.
+// A cold API (gateway errors while immich starts) is no verdict — the
+// row's message says so, so operators are not told to "go bootstrap" a
+// stack that cannot answer yet.
 func immichHasAdmin(ctx context.Context, d StepDeps) (bool, error) {
 	status, body, err := immichPost(ctx, d, immichSignUpPath, `{}`)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("photos API unreachable behind the proxy — immich is starting or down: %w", err)
+	}
+	if immichColdStatus(status) {
+		return false, fmt.Errorf("photos API not answering yet (HTTP %d behind the proxy) — immich is starting or down; re-check with 'domus deploy status'", status)
 	}
 	if status == http.StatusCreated || status == http.StatusOK {
 		return false, fmt.Errorf("immich probe: unexpected %d from admin-sign-up", status)
@@ -222,6 +217,18 @@ func immichHasAdmin(ctx context.Context, d StepDeps) (bool, error) {
 		return false, nil // guard passed, body rejected: setup still open
 	}
 	return false, fmt.Errorf("immich probe: %d: %s", status, body)
+}
+
+// immichColdStatus lists the answers that mean "not there yet" rather
+// than a verdict: gateway/upstream churn during container start, or a
+// route the proxy had not wired when the request landed.
+func immichColdStatus(status int) bool {
+	switch status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable,
+		http.StatusTooManyRequests, http.StatusNotFound:
+		return true
+	}
+	return false
 }
 
 func immichAdminExistsWording(body string) bool {
@@ -240,20 +247,78 @@ func immichSignUpBody(a *ImmichAdmin) string {
 	return fmt.Sprintf(`{"email":%q,"password":%q,"name":%q}`, a.Email, a.Password, name)
 }
 
-// immichSignUpGrace bounds the signup POST's retry against a cold-starting
-// server; a wrong-credentials-shaped 4xx is a verdict and never retried.
-const immichSignUpGrace = 90 * time.Second
+// immichSignUpGrace bounds the retry against a cold-starting server; a
+// wrong-credentials-shaped 4xx is a verdict and never retried. It is a
+// var so the cold-path test does not spend ninety real seconds.
+var immichSignUpGrace = 90 * time.Second
 
+// immichSignUpWait is the between-retry pause; a var for the same reason.
+var immichSignUpWait = 3 * time.Second
+
+// immichSignUpWithRetry drives signup in two phases so a human is never
+// asked for a secret against a server that cannot use it:
+//
+//  1. GUARD — credential-less POSTs decide the instance's state, retrying
+//     past gateway churn while immich starts. "Admin exists" converges
+//     with no prompt; a grace-spent cold server fails with no prompt.
+//  2. COMMIT — only a confirmed-open guard earns the password prompt
+//     (lazily, once), then the credentialed signup POST rides the same
+//     cold grace in case the server blinks between phases.
 func immichSignUpWithRetry(ctx context.Context, d StepDeps) error {
+	status, body, err := immichAwaitGuard(ctx, d)
+	if err != nil {
+		return err
+	}
+	switch {
+	case immichAdminExistsWording(body):
+		return nil // converged elsewhere already
+	case status != http.StatusBadRequest:
+		return fmt.Errorf("immich admin signup: unexpected guard answer %d: %s", status, body)
+	}
+
+	if d.Admin.Password == "" {
+		if d.PromptAdminPassword == nil {
+			return fmt.Errorf("photos-admin: no local password and nothing to prompt for one — run this step interactively")
+		}
+		pw, err := d.PromptAdminPassword()
+		if err != nil {
+			return err
+		}
+		if pw == "" {
+			return fmt.Errorf("photos-admin: no password given — the first Immich admin needs one")
+		}
+		d.Admin.Password = pw // this run only; domus stores nothing
+	}
+	return immichCommitSignUp(ctx, d)
+}
+
+// immichAwaitGuard retries the credential-less attempt until the API
+// gives a real verdict or the grace is spent.
+func immichAwaitGuard(ctx context.Context, d StepDeps) (int, string, error) {
+	deadline := time.Now().Add(immichSignUpGrace)
+	for {
+		status, body, err := immichPost(ctx, d, immichSignUpPath, `{}`)
+		if err == nil && !immichColdStatus(status) {
+			return status, body, nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			if err != nil {
+				return 0, "", fmt.Errorf("the photos API never answered within %s — immich is still starting or down; re-run bootstrap once 'domus deploy status' shows the service up: %w", immichSignUpGrace, err)
+			}
+			return 0, "", fmt.Errorf("the photos API never answered within %s (last: HTTP %d) — immich is still starting or down; re-run bootstrap once 'domus deploy status' shows the service up", immichSignUpGrace, status)
+		}
+		if err := immichWaitBeat(ctx); err != nil {
+			return 0, "", err
+		}
+	}
+}
+
+// immichCommitSignUp sends the credentialed signup; only churn is retried.
+func immichCommitSignUp(ctx context.Context, d StepDeps) error {
 	deadline := time.Now().Add(immichSignUpGrace)
 	for {
 		status, body, err := immichPost(ctx, d, immichSignUpPath, immichSignUpBody(d.Admin))
-		cold := err != nil || status == http.StatusBadGateway || status == http.StatusServiceUnavailable ||
-			status == http.StatusTooManyRequests || status == http.StatusNotFound
-		if !cold {
-			if err != nil {
-				return err
-			}
+		if err == nil && !immichColdStatus(status) {
 			if status == http.StatusCreated || status == http.StatusOK {
 				return nil
 			}
@@ -264,24 +329,34 @@ func immichSignUpWithRetry(ctx context.Context, d StepDeps) error {
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			if err != nil {
-				return fmt.Errorf("immich API never answered within %s: %w", immichSignUpGrace, err)
+				return fmt.Errorf("the photos API went cold during signup after opening: %w", err)
 			}
-			return fmt.Errorf("immich API still cold after %s: %d: %s", immichSignUpGrace, status, body)
+			return fmt.Errorf("the photos API went cold during signup after opening (last: HTTP %d)", status)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(3 * time.Second):
+		if err := immichWaitBeat(ctx); err != nil {
+			return err
 		}
+	}
+}
+
+// immichWaitBeat is the between-retries pause, cancellable with the run.
+func immichWaitBeat(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(immichSignUpWait):
+		return nil
 	}
 }
 
 func stepPhotosAdmin() Step {
 	return Step{
-		ID: "photos-admin", Service: "photos", Title: "Create the first Immich admin", Auto: true,
+		ID: "photos-admin", Service: "photos", Title: "Create the first Immich admin",
 		Guidance: "The first account owns the instance: domus signs up the manifest's admin-group user " +
-			"through the setup-gated API and asks for its local password once (SSO logins ride Authelia " +
-			"afterwards). By hand: the first sign-in at the photos URL (via SSO) becomes the admin.",
+			"through the setup-gated API and asks for a NEW local password only once the API confirms " +
+			"signup is open (never while the server is cold or the instance already has an owner; " +
+			"SSO logins ride Authelia afterwards). By hand: the first sign-in at the photos URL (via " +
+			"SSO) becomes the admin.",
 		Done: immichHasAdmin,
 		Run: func(ctx context.Context, d StepDeps) error {
 			if d.Admin == nil || d.Admin.Email == "" {
@@ -321,7 +396,7 @@ func immichPost(ctx context.Context, d StepDeps, path, body string) (int, string
 
 func stepBackupInit() Step {
 	return Step{
-		ID: "backup-init", Service: "backup", Title: "Initialize the backup repository", Auto: true,
+		ID: "backup-init", Service: "backup", Title: "Initialize the backup repository",
 		Guidance: "domus runs restic init inside restic-scheduler (idempotent). By hand: " +
 			"domus deploy bootstrap -e <env> offers this step; confirm it, then domus backup list -e <env> " +
 			"proves the repository answers.",
@@ -363,7 +438,7 @@ const seafileSettingsProbe = `grep -q '^ENABLE_OAUTH = True' /shared/seafile/con
 
 func stepSeafileRestart() Step {
 	return Step{
-		ID: "seafile-restart", Service: "drive", Title: "Restart Seafile after first-run init", Auto: true,
+		ID: "seafile-restart", Service: "drive", Title: "Restart Seafile after first-run init",
 		Guidance: "Seafile's first boot overwrites the OAuth settings fragment; one restart re-applies it. " +
 			"domus runs it once, when the probe says the fragment is missing. By hand: docker restart seafile.",
 		Done: func(ctx context.Context, d StepDeps) (bool, error) {
@@ -384,58 +459,4 @@ func stepSeafileRestart() Step {
 			return d.RestartService(ctx, "seafile")
 		},
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Guidance steps (not automatable in this build)
-// ---------------------------------------------------------------------------
-
-func stepAuthPortal() Step {
-	return Step{ID: "auth-portal", Service: "auth", Title: "Confirm the SSO portal",
-		Guidance: "Sign in at the auth URL — accounts come from LLDAP, so do this after the seed step. Register a passkey or TOTP for at least one account before adding the family."}
-}
-
-func stepDriveAdmin() Step {
-	return Step{ID: "drive-admin", Service: "drive", Title: "Confirm the Seafile admin account",
-		Guidance: "Sign in at the drive URL with SEAFILE_ADMIN_EMAIL / SEAFILE_ADMIN_PASSWORD from the vault; create the first team library."}
-}
-
-func stepWikiWorkspace() Step {
-	return Step{ID: "wiki-workspace", Service: "wiki", Title: "Create the first AFFiNE workspace",
-		Guidance: "Sign in at the wiki URL with a family account and create the shared workspace; confirm the SSO profile import worked before inviting others."}
-}
-
-func stepAccountingSetup() Step {
-	return Step{ID: "accounting-setup", Service: "accounting", Title: "Run Firefly III's setup",
-		Guidance: "Open the accounting URL; when prompted for the app key, use FIREFLY_APP_KEY from the vault. Connect the first bank source or CSV import afterwards."}
-}
-
-func stepShoppingFamily() Step {
-	return Step{ID: "shopping-family", Service: "shopping", Title: "Create the KitchenOwl family",
-		Guidance: "Sign in at the shopping URL and create the family; the rest of the household joins by invite."}
-}
-
-func stepCalendarCheck() Step {
-	return Step{ID: "calendar-check", Service: "calendar", Title: "Prove a CalDAV round trip",
-		Guidance: "Create one calendar from the calendar URL or a client on a family account; confirm it appears on a second device before trusting sync."}
-}
-
-func stepContactsCheck() Step {
-	return Step{ID: "contacts-check", Service: "contacts", Title: "Prove a CardDAV round trip",
-		Guidance: "Add one contact through the contacts URL or client and confirm it syncs to a phone."}
-}
-
-func stepRestoreProof() Step {
-	return Step{ID: "restore-proof", Service: "backup", Title: "Prove one restore",
-		Guidance: "A backup that was never restored is a hope, not a plan: run: domus restore verify -e <env> against the first snapshot."}
-}
-
-func stepSMTPProof() Step {
-	return Step{ID: "smtp-proof", Service: "mail", Title: "Prove outbound mail",
-		Guidance: "Trigger a password-reset email from the portal and confirm delivery — on dev, Mailpit's UI shows it; elsewhere check the receiving inbox and spam folder."}
-}
-
-func stepObservability() Step {
-	return Step{ID: "observability-datasources", Service: "observability", Title: "Verify Grafana's datasources",
-		Guidance: "Start the telemetry stack (domus deploy otel up -e <env>), sign into Grafana with GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD, and confirm the Prometheus and Loki datasources return data."}
 }

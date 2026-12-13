@@ -13,14 +13,13 @@ import (
 // depguard guards the presentation edge, not this arrow). The CLI
 // adapts, so no execution machinery leaks into a read-only verdict.
 type FirstStartStep struct {
-	ID        string
-	Service   string
-	Title     string
-	Automated bool
-	Done      bool
-	// Unknown: an automated step whose probe could not answer (stack
-	// unreachable, rotated admin password). It is never counted as open
-	// and never counted as done — the row says so.
+	ID      string
+	Service string
+	Title   string
+	Done    bool
+	// Unknown: a step whose probe could not answer (stack unreachable,
+	// rotated admin password). It is never counted as open and never
+	// counted as done — the row says so.
 	Unknown bool
 	// Reason explains Unknown, briefly, for the row's detail.
 	Reason string
@@ -48,13 +47,9 @@ func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName str
 			Detail: "no first-startup steps registered"}
 	}
 
-	var open, unknown, auto, done int
-	var autoIDs, unknownNotes []string
+	var open, unknown, done int
+	var openIDs, unknownNotes []string
 	for _, s := range steps {
-		if !s.Automated {
-			continue // human work — the guide and the table own it, not a row
-		}
-		auto++
 		switch {
 		case s.Done:
 			done++
@@ -63,16 +58,13 @@ func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName str
 			unknownNotes = append(unknownNotes, s.ID+" ("+briefStr(s.Reason)+")")
 		default:
 			open++
-			autoIDs = append(autoIDs, s.ID)
+			openIDs = append(openIDs, s.ID)
 		}
 	}
 
 	switch {
-	case auto == 0:
-		return Result{Stage: def.id, Env: envName, Status: Done,
-			Detail: "no automatable steps registered — the human steps live in the sign-off guide"}
 	case open > 0:
-		detail := fmt.Sprintf("%d of %d automatable steps open (%s)", open, auto, strings.Join(autoIDs, ", "))
+		detail := fmt.Sprintf("%d of %d steps open (%s)", open, len(steps), strings.Join(openIDs, ", "))
 		if unknown > 0 {
 			detail += fmt.Sprintf("; %d unverifiable: %s", unknown, strings.Join(unknownNotes, ", "))
 		}
@@ -83,7 +75,7 @@ func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName str
 			Detail: fmt.Sprintf("%d step(s) not verifiable right now: %s", unknown, strings.Join(unknownNotes, ", "))}
 	default:
 		return Result{Stage: def.id, Env: envName, Status: Done,
-			Detail: fmt.Sprintf("all %d automatable steps verified on the live stack", done)}
+			Detail: fmt.Sprintf("all %d steps verified on the live stack", done)}
 	}
 }
 

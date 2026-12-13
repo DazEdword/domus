@@ -117,12 +117,11 @@ func RenderAccessInfo(r ui.Renderer, cfg *config.Deployment) {
 }
 
 // RenderBootstrapTable prints the first-startup step registry: STATE,
-// STEP, GUIDANCE. total/automatable describe the registry, rows the
-// ones being shown.
-func RenderBootstrapTable(r ui.Renderer, envName string, rows []app.BootstrapRow, total, automatable int) {
+// STEP, GUIDANCE (what domus does and the by-hand fallback). total
+// describes the registry, rows the ones being shown.
+func RenderBootstrapTable(r ui.Renderer, envName string, rows []app.BootstrapRow, total int) {
 	r.Blank()
-	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps (%d automatable in this build)",
-		envName, total, automatable))
+	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps", envName, total))
 
 	cells := make([][]string, 0, len(rows))
 	for _, row := range rows {

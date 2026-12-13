@@ -16,7 +16,7 @@ func TestDeployBootstrapCheckRendersDegradedTable(t *testing.T) {
 	out, err := run(t, "", "deploy", "bootstrap", "--check", "--dir", root, "--plain")
 	require.NoError(t, err, "--check must exit 0 even with no verdicts to show")
 
-	assert.Contains(t, out, "Bootstrap: dev — 14 first-startup steps (4 automatable in this build)")
+	assert.Contains(t, out, "Bootstrap: dev — 4 first-startup steps")
 	assert.Contains(t, out, "Step status unavailable")
 	assert.Contains(t, out, "auth/lldap-admin")
 	assert.Contains(t, out, "backup/backup-init")
@@ -26,9 +26,9 @@ func TestDeployBootstrapCheckRendersDegradedTable(t *testing.T) {
 func TestDeployBootstrapNarrowsToOneStep(t *testing.T) {
 	root := fakeProject(t)
 
-	out, err := run(t, "", "deploy", "bootstrap", "--step", "smtp-proof", "--check", "--dir", root, "--plain")
+	out, err := run(t, "", "deploy", "bootstrap", "--step", "photos-admin", "--check", "--dir", root, "--plain")
 	require.NoError(t, err)
-	assert.Contains(t, out, "mail/smtp-proof")
+	assert.Contains(t, out, "photos/photos-admin")
 	assert.NotContains(t, out, "auth/lldap-admin")
 
 	_, err = run(t, "", "deploy", "bootstrap", "--step", "nope", "--dir", root)

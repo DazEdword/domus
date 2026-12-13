@@ -2,6 +2,9 @@ package provision
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,11 +16,17 @@ import (
 )
 
 type fakeExec struct {
-	calls [][]string
+	calls     [][]string
+	failFirst error
 }
 
 func (f *fakeExec) RunStream(_ context.Context, _ command.StreamOptions, name string, args ...string) error {
 	f.calls = append(f.calls, append([]string{name}, args...))
+	if f.failFirst != nil && len(f.calls) == 1 {
+		err := f.failFirst
+		f.failFirst = nil
+		return err
+	}
 	return nil
 }
 
@@ -68,6 +77,42 @@ func TestRunVPSPlaybook(t *testing.T) {
 	assert.Contains(t, args, "-i /home/me/domus/deploy/provision/vps/ansible/inventory.ini")
 	assert.Contains(t, args, "/home/me/domus/deploy/provision/vps/ansible/roles/vps/playbook.yml")
 	assert.NotContains(t, args, "--extra-vars")
+}
+
+func TestRunInstallsCollectionsWhenRequirementsExist(t *testing.T) {
+	root := t.TempDir()
+	requirements := filepath.Join(root, "deploy", "provision", "vps", "ansible", "requirements.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(requirements), 0o755))
+	require.NoError(t, os.WriteFile(requirements, []byte("collections: []\n"), 0o644))
+
+	fe := &fakeExec{}
+	svc := NewService(project.At(root), console.Streams{})
+	svc.Exec = fe
+
+	require.NoError(t, svc.Run(context.Background(), "vps", false))
+
+	require.Len(t, fe.calls, 2)
+	assert.Equal(t,
+		[]string{"ansible-galaxy", "collection", "install", "-r", requirements},
+		fe.calls[0],
+	)
+	assert.Equal(t, "ansible-playbook", fe.calls[1][0])
+}
+
+func TestRunFailsWhenCollectionInstallFails(t *testing.T) {
+	root := t.TempDir()
+	requirements := filepath.Join(root, "deploy", "provision", "vps", "ansible", "requirements.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(requirements), 0o755))
+	require.NoError(t, os.WriteFile(requirements, []byte("collections: []\n"), 0o644))
+
+	fe := &fakeExec{failFirst: errors.New("galaxy exploded")}
+	svc := NewService(project.At(root), console.Streams{})
+	svc.Exec = fe
+
+	err := svc.Run(context.Background(), "vps", false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "installing ansible collections")
+	assert.Len(t, fe.calls, 1) // playbook never ran
 }
 
 func TestRunHomelabBootstrap(t *testing.T) {

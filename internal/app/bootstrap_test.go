@@ -20,11 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// switchStep is an automatable step that stays open until run: the
-// scripted fixture for probe → offer → run → re-probe.
+// switchStep is a step that stays open until run: the scripted fixture
+// for probe → offer → run → re-probe.
 func switchStep(id string, ran *int) deploy.Step {
 	return deploy.Step{
-		ID: id, Service: "auth", Title: "Flip " + id, Auto: true,
+		ID: id, Service: "auth", Title: "Flip " + id,
 		Guidance: "by hand: " + id,
 		Done:     func(context.Context, deploy.StepDeps) (bool, error) { return *ran > 0, nil },
 		Run:      func(context.Context, deploy.StepDeps) error { *ran++; return nil },
@@ -83,7 +83,7 @@ func TestBootstrapFlowCheckIsTableOnly(t *testing.T) {
 	assert.Zero(t, ran)
 }
 
-func TestBootstrapFlowNothingOpenNotesGuidance(t *testing.T) {
+func TestBootstrapFlowNothingOpenPointsAtSignOff(t *testing.T) {
 	ran := 1 // already converged
 	ui := &recordingUI{}
 	s := &Session{UI: ui}
@@ -92,16 +92,17 @@ func TestBootstrapFlowNothingOpenNotesGuidance(t *testing.T) {
 		[]deploy.Step{switchStep("x", &ran)}, flowDeps(), nil, BootstrapOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, ran)
-	assert.Contains(t, ui.output(), "Nothing automatable is open")
+	assert.Contains(t, ui.output(), "Nothing open")
+	assert.Contains(t, ui.output(), DocsSignOff, "the human checks are the sign-off guide's, not the table's")
 }
 
 func TestBootstrapFlowUnverifiableStepsAreConvergedToo(t *testing.T) {
 	ran := 0
 	boom := deploy.Step{
-		ID: "probe", Service: "auth", Title: "Flaky probe", Auto: true,
+		ID: "probe", Service: "auth", Title: "Flaky probe",
 		Guidance: "retry",
 		// Unverifiable until Run converges it: the run set includes
-		// unknown automated steps on purpose.
+		// unknown steps on purpose.
 		Done: func(context.Context, deploy.StepDeps) (bool, error) {
 			if ran == 0 {
 				return false, errors.New("stack unreachable")
@@ -122,7 +123,7 @@ func TestBootstrapFlowUnverifiableStepsAreConvergedToo(t *testing.T) {
 func TestBootstrapFlowFailureKeepsGoingThenReports(t *testing.T) {
 	first, second := 0, 0
 	broken := deploy.Step{
-		ID: "broken", Service: "auth", Title: "Always fails", Auto: true,
+		ID: "broken", Service: "auth", Title: "Always fails",
 		Guidance: "do it manually",
 		Done:     func(context.Context, deploy.StepDeps) (bool, error) { return false, nil },
 		Run:      func(context.Context, deploy.StepDeps) error { first++; return errors.New("boom") },

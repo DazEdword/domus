@@ -88,8 +88,18 @@ func checkAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *
 		return fmt.Errorf("cannot reach %s for %s yet: %w", target, envName, err)
 	}
 	if !info.SSH {
-		return fmt.Errorf("%s does not answer over ssh — %s needs working ssh access before domus can provision or deploy it. Verify with 'ssh %s true'; prepare access: %s",
-			target, envName, target, DocsSSH)
+		// A brand-new VPS is allowed to connect using the defaults
+		bootCtx, bootCancel := context.WithTimeout(ctx, deploymentTimeout)
+		defer bootCancel()
+		if answered, berr := svc.BootstrapAnswered(bootCtx, envName); berr == nil && answered {
+			return nil
+		}
+		why := ""
+		if info.SSHNote != "" {
+			why = " — " + info.SSHNote
+		}
+		return fmt.Errorf("%s does not answer over ssh — and neither does root on port 22%s — so %s cannot be provisioned or deployed yet. If a previous run already moved ssh, align project.yaml with the host's real identity; otherwise verify with 'ssh %s true' and prepare access: %s",
+			target, why, envName, target, DocsSSH)
 	}
 	return nil
 }
@@ -120,6 +130,12 @@ func checkDependencies(ctx context.Context, svc *deploy.Service, envName string,
 // provisionProbe answers the provision row's live question through the
 // deploy service's dials. The --fast policy skips remote machines exactly
 // like the deployment probe: no verdict, never a guessed one.
+//
+// When the configured deploy identity is silent, a second question is
+// asked before the row gives up: root SSH on port 22. That answers a
+// machine the bootstrap playbook has never run on — so the row can name
+// the fresh-VPS state instead of calling it unknown. A failed bootstrap
+// dial changes nothing: "state unknown" stays honest.
 func provisionProbe(dsvc *deploy.Service, fast bool) onboard.ProvisionProbe {
 	return func(ctx context.Context, envName string) (deploy.HostInfo, error) {
 		if fast {
@@ -133,7 +149,18 @@ func provisionProbe(dsvc *deploy.Service, fast bool) onboard.ProvisionProbe {
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 		defer cancel()
-		return dsvc.HostInfo(probeCtx, envName)
+		info, err := dsvc.HostInfo(probeCtx, envName)
+		if err != nil {
+			return info, err
+		}
+		if info.Remote && !info.SSH {
+			bootCtx, bootCancel := context.WithTimeout(ctx, deploymentTimeout)
+			defer bootCancel()
+			if answered, berr := dsvc.BootstrapAnswered(bootCtx, envName); berr == nil {
+				info.BootstrapSSH = answered
+			}
+		}
+		return info, nil
 	}
 }
 
@@ -159,11 +186,8 @@ func stepsProbe(s *Session, dsvc *deploy.Service, fast bool) onboard.StepsProbe 
 		registered := deploy.Steps(deps.Cfg)
 		out := make([]onboard.FirstStartStep, 0, len(registered))
 		for _, st := range registered {
-			row := onboard.FirstStartStep{
-				ID: st.ID, Service: st.Service, Title: st.Title, Automated: st.Auto,
-			}
-			// Guidance steps answer without probing. A probe that cannot
-			// speak marks the row Unknown — never open.
+			row := onboard.FirstStartStep{ID: st.ID, Service: st.Service, Title: st.Title}
+			// A probe that cannot speak marks the row Unknown — never open.
 			status, err := st.Status(probeCtx, deps)
 			switch {
 			case errors.Is(probeCtx.Err(), context.DeadlineExceeded):

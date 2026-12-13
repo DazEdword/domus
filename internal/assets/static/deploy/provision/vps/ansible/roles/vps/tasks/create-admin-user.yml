@@ -19,3 +19,10 @@
     regexp: "^%sudo"
     line: "%sudo ALL=(ALL) NOPASSWD: ALL"
     validate: "visudo -cf %s"
+
+- name: Create the project deployment folder owned by the admin
+  ansible.builtin.file:
+    path: "{{ remote_dir }}"
+    state: directory
+    owner: "{{ admin_username }}"
+    mode: "0755"
