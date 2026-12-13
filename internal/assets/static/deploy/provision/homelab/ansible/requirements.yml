@@ -1,0 +1,7 @@
+---
+# Ansible collections the homelab playbook needs on the control node.
+# domus runs `ansible-galaxy collection install -r requirements.yml`
+# from this directory before `ansible-playbook` (see internal/provision).
+collections:
+  - name: ansible.posix
+    version: 2.2.2

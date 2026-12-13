@@ -3,6 +3,7 @@ package provision
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/dazedword/domus/internal/command"
@@ -86,11 +87,28 @@ func (s *Service) Plan(name string, bootstrap bool) (Plan, error) {
 	}, nil
 }
 
-// Run executes the provisioning playbook for the named target.
+// Run executes the provisioning playbook for the named target. If the
+// target's ansible directory ships a requirements.yml, the declared
+// collections are installed on the control node first — playbooks use
+// modules from collections (e.g. community.general.ufw) that plain
+// ansible-core does not carry.
 func (s *Service) Run(ctx context.Context, name string, bootstrap bool) error {
 	t, err := s.targetConfig(name)
 	if err != nil {
 		return err
+	}
+
+	stream := command.StreamOptions{
+		Stdin:  s.Streams.In(),
+		Stdout: s.Streams.Out(),
+		Stderr: s.Streams.Err(),
+	}
+
+	requirements := filepath.Join(t.ansibleDir, "requirements.yml")
+	if _, err := os.Stat(requirements); err == nil {
+		if err := s.Exec.RunStream(ctx, stream, "ansible-galaxy", "collection", "install", "-r", requirements); err != nil {
+			return fmt.Errorf("installing ansible collections: %w", err)
+		}
 	}
 
 	inventory := filepath.Join(t.ansibleDir, "inventory.ini")
@@ -99,9 +117,5 @@ func (s *Service) Run(ctx context.Context, name string, bootstrap bool) error {
 		args = append(args, "--extra-vars", t.bootstrap)
 	}
 
-	return s.Exec.RunStream(ctx, command.StreamOptions{
-		Stdin:  s.Streams.In(),
-		Stdout: s.Streams.Out(),
-		Stderr: s.Streams.Err(),
-	}, "ansible-playbook", args...)
+	return s.Exec.RunStream(ctx, stream, "ansible-playbook", args...)
 }

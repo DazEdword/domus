@@ -78,7 +78,7 @@ probes on every pass idempotently.`,
 				if !yes {
 					run, err := walkUI.Ask(app.Offer{
 						Title:   "Begin the guided setup?",
-						Purpose: "Every later stage asks before it runs; stopping now costs nothing.",
+						Purpose: "You can stop and resume at any time.",
 						Affirm:  "Continue",
 					})
 					if err != nil {

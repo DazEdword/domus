@@ -25,14 +25,14 @@
       is_docker: "{{ docker_check.stdout == 'true' }}"
 
 - name: Allow new SSH port through UFW before enabling
-  ufw:
+  community.general.ufw:
     rule: allow
     port: "{{ ssh_port }}"
     proto: tcp
   become: true
   when: not ansible_local.is_docker
 - name: Allow specified ports through UFW
-  ufw:
+  community.general.ufw:
     rule: allow
     port: "{{ item.port }}"
     proto: "{{ item.proto }}"
@@ -43,7 +43,7 @@
   become: true
   when: not ansible_local.is_docker
 - name: Set UFW default policies
-  ufw:
+  community.general.ufw:
     direction: "{{ item.direction }}"
     policy: "{{ item.policy }}"
   loop:
@@ -54,7 +54,7 @@
   when: not ansible_local.is_docker
 
 - name: Enable UFW
-  ufw:
+  community.general.ufw:
     state: enabled
   become: true
   when: not ansible_local.is_docker
