@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/dazedword/domus/internal/compose"
+	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/stretchr/testify/assert"
@@ -16,7 +17,7 @@ const provisionTarget = "cloud-admin@203.0.113.7"
 
 // provisionResolver builds a resolver over the audit fixture (dev local,
 // homelab remote) whose hosts answer with a scripted verdict.
-func provisionResolver(t *testing.T, facts func(envName string) HostFacts, probeErr error) *Resolver {
+func provisionResolver(t *testing.T, facts func(envName string) deploy.HostInfo, probeErr error) *Resolver {
 	t.Helper()
 
 	r := NewResolver(project.At(auditFixture(t)), "")
@@ -28,9 +29,9 @@ func provisionResolver(t *testing.T, facts func(envName string) HostFacts, probe
 		}
 		return provisionTarget
 	}
-	r.ProvisionProbe = func(context.Context, string) (HostFacts, error) {
+	r.ProvisionProbe = func(context.Context, string) (deploy.HostInfo, error) {
 		if probeErr != nil {
-			return HostFacts{}, probeErr
+			return deploy.HostInfo{}, probeErr
 		}
 		return facts(""), nil
 	}
@@ -39,19 +40,19 @@ func provisionResolver(t *testing.T, facts func(envName string) HostFacts, probe
 
 func TestCheckProvisionVerdicts(t *testing.T) {
 	def := byID[Provision]
-	remote := HostFacts{Remote: true, SSH: true, Docker: true}
+	remote := deploy.HostInfo{Remote: true, SSH: true, Docker: true}
 
 	cases := []struct {
 		name     string
 		env      string
-		facts    HostFacts
+		facts    deploy.HostInfo
 		probeErr error
 		want     Result
 	}{
 		{
 			name:  "fresh vps is missing with the bootstrap hint",
 			env:   "prod",
-			facts: HostFacts{Remote: true, SSH: true},
+			facts: deploy.HostInfo{Remote: true, SSH: true},
 			want: Result{Stage: Provision, Env: "prod", Status: Missing,
 				Detail: "no docker on " + provisionTarget + " — the machine is not provisioned",
 				Hint:   "domus provision vps --bootstrap"},
@@ -59,7 +60,7 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 		{
 			name:  "homelab names its own playbook",
 			env:   "homelab",
-			facts: HostFacts{Remote: true, SSH: true},
+			facts: deploy.HostInfo{Remote: true, SSH: true},
 			want: Result{Stage: Provision, Env: "homelab", Status: Missing,
 				Detail: "no docker on " + provisionTarget + " — the machine is not provisioned",
 				Hint:   "domus provision homelab --bootstrap"},
@@ -74,7 +75,7 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 		{
 			name:  "a local environment has no machine to provision",
 			env:   "dev",
-			facts: HostFacts{},
+			facts: deploy.HostInfo{},
 			want: Result{Stage: Provision, Env: "dev", Status: Done,
 				Detail: "deploys to this machine — nothing to provision"},
 		},
@@ -84,7 +85,7 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 			// same honesty rule as the deployment row.
 			name:  "silence over ssh is no verdict",
 			env:   "prod",
-			facts: HostFacts{Remote: true},
+			facts: deploy.HostInfo{Remote: true},
 			want: Result{Stage: Provision, Env: "prod",
 				Detail: "nothing answers over ssh on " + provisionTarget + " — provisioning state unknown"},
 		},
@@ -99,7 +100,7 @@ func TestCheckProvisionVerdicts(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := provisionResolver(t, func(string) HostFacts { return tc.facts }, tc.probeErr)
+			r := provisionResolver(t, func(string) deploy.HostInfo { return tc.facts }, tc.probeErr)
 			row := r.checkProvision(context.Background(), def, tc.env)
 			assert.Equal(t, tc.want, row)
 		})
@@ -110,7 +111,7 @@ func TestCheckProvisionUnwiredAndDeferred(t *testing.T) {
 	def := byID[Provision]
 
 	t.Run("no probe wired is an honest not-checked", func(t *testing.T) {
-		r := provisionResolver(t, func(string) HostFacts { return HostFacts{} }, nil)
+		r := provisionResolver(t, func(string) deploy.HostInfo { return deploy.HostInfo{} }, nil)
 		r.ProvisionProbe = nil
 		row := r.checkProvision(context.Background(), def, "prod")
 		assert.Equal(t, Unverified, row.Status)
@@ -119,13 +120,13 @@ func TestCheckProvisionUnwiredAndDeferred(t *testing.T) {
 	})
 
 	t.Run("an un-entered environment is never dialled", func(t *testing.T) {
-		r := provisionResolver(t, func(string) HostFacts {
-			return HostFacts{Remote: true, SSH: true}
+		r := provisionResolver(t, func(string) deploy.HostInfo {
+			return deploy.HostInfo{Remote: true, SSH: true}
 		}, nil)
 		calls := 0
-		r.ProvisionProbe = func(context.Context, string) (HostFacts, error) {
+		r.ProvisionProbe = func(context.Context, string) (deploy.HostInfo, error) {
 			calls++
-			return HostFacts{}, nil
+			return deploy.HostInfo{}, nil
 		}
 		r.Active = func(string) bool { return false }
 
@@ -168,11 +169,11 @@ func TestCheckProvisionBlocksDeploymentUntilProvisioned(t *testing.T) {
 			}
 			return provisionTarget
 		}
-		r.ProvisionProbe = func(_ context.Context, envName string) (HostFacts, error) {
+		r.ProvisionProbe = func(_ context.Context, envName string) (deploy.HostInfo, error) {
 			if envName == "dev" {
-				return HostFacts{}, nil
+				return deploy.HostInfo{}, nil
 			}
-			return HostFacts{Remote: true, SSH: true, Docker: docker}, nil
+			return deploy.HostInfo{Remote: true, SSH: true, Docker: docker}, nil
 		}
 		return r
 	}
@@ -194,7 +195,7 @@ func TestCheckProvisionBlocksDeploymentUntilProvisioned(t *testing.T) {
 	assert.Equal(t, Done, rowFor(t, rep, Provision, "dev").Status)
 	dep = rowFor(t, rep, Deployment, "prod")
 	assert.Equal(t, Missing, dep.Status, "the deployment probe runs once its host is ready")
-	assert.Contains(t, dep.Detail, "never been deployed")
+	assert.Contains(t, dep.Detail, "is not deployed")
 }
 
 // A Missing keys row still blocks the deployment row ahead of the
@@ -205,8 +206,8 @@ func TestCheckProvisionWaitsItsTurnBehindKeys(t *testing.T) {
 
 	r := NewResolver(project.At(root), missingUserCfg(t))
 	r.Control = fakeControl{rep: controlAllReady()}
-	r.ProvisionProbe = func(context.Context, string) (HostFacts, error) {
-		return HostFacts{Remote: true, SSH: true}, nil
+	r.ProvisionProbe = func(context.Context, string) (deploy.HostInfo, error) {
+		return deploy.HostInfo{Remote: true, SSH: true}, nil
 	}
 	rep := r.Check(context.Background())
 

@@ -83,11 +83,11 @@ func checkAccess(ctx context.Context, svc *deploy.Service, envName string, cfg *
 	probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 	defer cancel()
 
-	facts, err := svc.HostFacts(probeCtx, envName)
+	info, err := svc.HostInfo(probeCtx, envName)
 	if err != nil {
 		return fmt.Errorf("cannot reach %s for %s yet: %w", target, envName, err)
 	}
-	if !facts.SSH {
+	if !info.SSH {
 		return fmt.Errorf("%s does not answer over ssh — %s needs working ssh access before domus can provision or deploy it. Verify with 'ssh %s true'; prepare access: %s",
 			target, envName, target, DocsSSH)
 	}
@@ -102,15 +102,15 @@ func checkDependencies(ctx context.Context, svc *deploy.Service, envName string,
 	probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 	defer cancel()
 
-	facts, err := svc.HostFacts(probeCtx, envName)
+	info, err := svc.HostInfo(probeCtx, envName)
 	if err != nil {
 		return fmt.Errorf("cannot deploy %s on %s yet: %w", envName, target, err)
 	}
-	if !facts.SSH {
+	if !info.SSH {
 		return fmt.Errorf("%s did not answer over ssh within %s — deploying %s needs working ssh access (and docker on the far side). Verify with 'ssh %s docker info'; the proofs before the first deploy: %s",
 			target, deploymentTimeout, envName, target, DocsDeploy)
 	}
-	if !facts.Docker {
+	if !info.Docker {
 		return fmt.Errorf("%s answers over ssh but has no docker — deploy %s needs a provisioned machine. Run 'domus onboard -e %s', or the playbook directly: what it does and its root-SSH prerequisite: %s",
 			target, envName, envName, DocsProvision)
 	}
@@ -118,24 +118,22 @@ func checkDependencies(ctx context.Context, svc *deploy.Service, envName string,
 }
 
 // provisionProbe answers the provision row's live question through the
-// deploy service's two dials. The --fast policy skips remote machines
-// exactly like the deployment probe: no verdict, never a guessed one.
+// deploy service's dials. The --fast policy skips remote machines exactly
+// like the deployment probe: no verdict, never a guessed one.
 func provisionProbe(dsvc *deploy.Service, fast bool) onboard.ProvisionProbe {
-	return func(ctx context.Context, envName string) (onboard.HostFacts, error) {
-		cfg, err := dsvc.ConfigFor(envName)
-		if err != nil {
-			return onboard.HostFacts{}, err
-		}
-		if !deploy.UsesRemote(cfg, dsvc.PreferLocal) {
-			return onboard.HostFacts{}, nil // local — nothing to dial, even in fast
-		}
+	return func(ctx context.Context, envName string) (deploy.HostInfo, error) {
 		if fast {
-			return onboard.HostFacts{}, errors.New("remote environment — not probed (fast)")
+			cfg, err := dsvc.ConfigFor(envName)
+			if err != nil {
+				return deploy.HostInfo{}, err
+			}
+			if deploy.UsesRemote(cfg, dsvc.PreferLocal) {
+				return deploy.HostInfo{}, errors.New("remote environment — not probed (fast)")
+			}
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, deploymentTimeout)
 		defer cancel()
-		facts, err := dsvc.HostFacts(probeCtx, envName)
-		return onboard.HostFacts{Remote: true, SSH: facts.SSH, Docker: facts.Docker}, err
+		return dsvc.HostInfo(probeCtx, envName)
 	}
 }
 

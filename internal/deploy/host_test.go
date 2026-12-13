@@ -14,7 +14,7 @@ import (
 
 // scriptedRemote answers each ssh script from a failure table: any
 // script containing the key errors. Silence is recorded, not thrown —
-// the HostFacts contract treats a failed dial as a verdict.
+// the HostInfo contract treats a failed dial as a verdict.
 type scriptedRemote struct {
 	calls    []string
 	failFor  map[string]bool
@@ -57,7 +57,7 @@ func (f *scriptedRemote) RsyncTo(_ context.Context, _ command.RemoteTarget, _ co
 	return nil
 }
 
-func hostFactsService(t *testing.T, remote command.RemoteExecutor) *Service {
+func hostInfoService(t *testing.T, remote command.RemoteExecutor) *Service {
 	t.Helper()
 
 	svc, _, _, _, _ := newTestService(t, remoteDeployYAML)
@@ -65,49 +65,50 @@ func hostFactsService(t *testing.T, remote command.RemoteExecutor) *Service {
 	return svc
 }
 
-func TestHostFactsLocalAnswersTrivially(t *testing.T) {
+func TestHostInfoLocalAnswersTrivially(t *testing.T) {
 	remote := &scriptedRemote{}
-	facts, err := hostFactsService(t, remote).HostFacts(context.Background(), "dev")
+	info, err := hostInfoService(t, remote).HostInfo(context.Background(), "dev")
 
 	require.NoError(t, err)
-	assert.True(t, facts.SSH)
-	assert.True(t, facts.Docker)
-	assert.Empty(t, remote.calls, "this machine is the host: nothing is dialled")
+	assert.False(t, info.Remote, "this machine is the host")
+	assert.True(t, info.SSH)
+	assert.True(t, info.Docker)
+	assert.Empty(t, remote.calls, "nothing is dialled")
 }
 
-func TestHostFactsRemote(t *testing.T) {
+func TestHostInfoRemote(t *testing.T) {
 	t.Run("provisioned host answers both dials", func(t *testing.T) {
 		remote := &scriptedRemote{}
-		facts, err := hostFactsService(t, remote).HostFacts(context.Background(), "prod")
+		info, err := hostInfoService(t, remote).HostInfo(context.Background(), "prod")
 
 		require.NoError(t, err)
-		assert.Equal(t, HostFacts{SSH: true, Docker: true}, facts)
+		assert.Equal(t, HostInfo{Remote: true, SSH: true, Docker: true}, info)
 		require.Len(t, remote.calls, 2)
 		assert.Contains(t, remote.calls[1], "docker info")
 	})
 
 	t.Run("ssh silence is a verdict, not an error", func(t *testing.T) {
 		remote := &scriptedRemote{failFor: map[string]bool{"true": true}}
-		facts, err := hostFactsService(t, remote).HostFacts(context.Background(), "prod")
+		info, err := hostInfoService(t, remote).HostInfo(context.Background(), "prod")
 
 		require.NoError(t, err, "a refused dial tells us something real")
-		assert.False(t, facts.SSH)
+		assert.False(t, info.SSH)
 		assert.Len(t, remote.calls, 1, "the docker question is never asked blind")
 	})
 
 	t.Run("reachable host without docker", func(t *testing.T) {
 		remote := &scriptedRemote{failFor: map[string]bool{"docker info": true}}
-		facts, err := hostFactsService(t, remote).HostFacts(context.Background(), "prod")
+		info, err := hostInfoService(t, remote).HostInfo(context.Background(), "prod")
 
 		require.NoError(t, err)
-		assert.Equal(t, HostFacts{SSH: true, Docker: false}, facts,
+		assert.Equal(t, HostInfo{Remote: true, SSH: true, Docker: false}, info,
 			"this is the exact shape of a fresh, unprovisioned VPS")
 	})
 
 	t.Run("a missing ssh client is a fault, not silence", func(t *testing.T) {
 		remote := &scriptedRemote{failFor: map[string]bool{"true": true},
 			failWith: &exec.Error{Name: "ssh", Err: exec.ErrNotFound}}
-		_, err := hostFactsService(t, remote).HostFacts(context.Background(), "prod")
+		_, err := hostInfoService(t, remote).HostInfo(context.Background(), "prod")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot run the ssh dial")
@@ -117,7 +118,7 @@ func TestHostFactsRemote(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		remote := &scriptedRemote{failFor: map[string]bool{"true": true}}
-		_, err := hostFactsService(t, remote).HostFacts(ctx, "prod")
+		_, err := hostInfoService(t, remote).HostInfo(ctx, "prod")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "did not finish")

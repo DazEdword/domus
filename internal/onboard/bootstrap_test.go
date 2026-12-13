@@ -138,7 +138,7 @@ func TestCheckBootstrapWaitsOnItsOwnDeployment(t *testing.T) {
 	r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
 	r.LookPath = lookAll
 	r.Control = fakeControl{rep: controlAllReady()}
-	// dev: zero verdict (never deployed) → deployment Missing…
+	// dev: zero verdict (nothing deployed) → deployment Missing…
 	r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
 		return compose.HealthReport{}, nil
 	}
@@ -147,7 +147,7 @@ func TestCheckBootstrapWaitsOnItsOwnDeployment(t *testing.T) {
 	rep := r.Check(context.Background())
 
 	dev := rowFor(t, rep, Deployment, "dev")
-	require.Equal(t, Missing, dev.Status, "never deployed")
+	require.Equal(t, Missing, dev.Status, "nothing deployed")
 	row := rowFor(t, rep, Bootstrap, "dev")
 	assert.Equal(t, Blocked, row.Status)
 	assert.Equal(t, "waiting on deployment dev", row.Detail)

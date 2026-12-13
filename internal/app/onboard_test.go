@@ -81,7 +81,7 @@ func TestStepsProbeErrorWording(t *testing.T) {
 		"no timeout claim without a spent timeout")
 }
 
-// sshStub answers the two HostFacts dials. failSSH scripts a host that
+// sshStub answers the two HostInfo dials. failSSH scripts a host that
 // never answers; failDocker scripts one that answers ssh but has no
 // docker — the shape of a fresh, unprovisioned machine.
 type sshStub struct {
@@ -193,7 +193,7 @@ func TestProvisionProbePolicy(t *testing.T) {
 		dsvc.Remote = &sshStub{failDocker: true}
 		facts, err := provisionProbe(dsvc, false)(context.Background(), "prod")
 		require.NoError(t, err)
-		assert.Equal(t, onboard.HostFacts{Remote: true, SSH: true}, facts)
+		assert.Equal(t, deploy.HostInfo{Remote: true, SSH: true}, facts)
 	})
 }
 

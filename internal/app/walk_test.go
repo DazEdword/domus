@@ -12,6 +12,7 @@ import (
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/console"
 	"github.com/dazedword/domus/internal/control"
+	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/dazedword/domus/internal/onboard"
@@ -250,10 +251,10 @@ func newWalkFixture(t *testing.T) *walkFixture {
 }
 
 // scriptProvision answers the provision stage's live question with
-// scripted host facts.
-func (f *walkFixture) scriptProvision(facts func(envName string) onboard.HostFacts) {
-	f.res.ProvisionProbe = func(_ context.Context, envName string) (onboard.HostFacts, error) {
-		return facts(envName), nil
+// scripted host info.
+func (f *walkFixture) scriptProvision(info func(envName string) deploy.HostInfo) {
+	f.res.ProvisionProbe = func(_ context.Context, envName string) (deploy.HostInfo, error) {
+		return info(envName), nil
 	}
 }
 
@@ -678,7 +679,7 @@ func TestWalkLocalTrialYesWalksDevFirst(t *testing.T) {
 		"Set up the vault for homelab?",
 	}, f.ui.prompts, "accepted once, then dev's rows in cascade order, then the real env")
 	require.NotEmpty(t, f.ui.details)
-	assert.Equal(t, "no containers — the stack has never been deployed here", f.ui.details[0],
+	assert.Equal(t, "no containers — the stack is not deployed here", f.ui.details[0],
 		"the fork shows the derived deployment verdict, not a paraphrase")
 }
 
@@ -852,11 +853,11 @@ func TestWalkDeploymentOfferNamesTheTarget(t *testing.T) {
 	w := newWalk(&fakeWalkUI{}, StageActions{}, res)
 
 	q := w.questionFor(onboard.Result{Stage: onboard.Deployment, Env: "prod",
-		Status: onboard.Missing, Detail: "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there"})
+		Status: onboard.Missing, Detail: "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there"})
 
 	assert.Equal(t, "Bring up the prod stack?", q.Title)
 	assert.Equal(t, "Pulls the images and starts the services on cloud-admin@203.0.113.7.", q.Purpose)
-	assert.Contains(t, q.Detail, "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there",
+	assert.Contains(t, q.Detail, "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there",
 		"the row's own verdict rides along")
 	assert.Contains(t, q.Detail, "What the first deploy should have proven: "+DocsDeploy,
 		"the guide is on the confirm screen")
@@ -867,7 +868,7 @@ func TestWalkDeploymentOfferStaysQuietAboutLocalTargets(t *testing.T) {
 	w := newWalk(&fakeWalkUI{}, StageActions{}, &onboard.Resolver{})
 
 	q := w.questionFor(onboard.Result{Stage: onboard.Deployment, Env: "dev",
-		Status: onboard.Missing, Detail: "no containers — the stack has never been deployed here"})
+		Status: onboard.Missing, Detail: "no containers — the stack is not deployed here"})
 
 	assert.Equal(t, "Pulls the images and starts the services.", q.Purpose)
 }
@@ -1086,11 +1087,11 @@ func TestWalkProvisionsFreshHostBeforeDeploy(t *testing.T) {
 	f.advanceAll(t)
 
 	docker := false
-	f.scriptProvision(func(e string) onboard.HostFacts {
+	f.scriptProvision(func(e string) deploy.HostInfo {
 		if e == "dev" {
-			return onboard.HostFacts{} // local: nothing to dial
+			return deploy.HostInfo{} // local: nothing to dial
 		}
-		return onboard.HostFacts{Remote: true, SSH: true, Docker: docker}
+		return deploy.HostInfo{Remote: true, SSH: true, Docker: docker}
 	})
 	behind := f.runner.mutate
 	f.runner.mutate = func(stage, e string) {
@@ -1126,11 +1127,11 @@ func TestWalkProvisionDeclineLeavesDeployBlocked(t *testing.T) {
 	f.vault.cfg = fullVault()
 	f.targets = remoteHomelab
 	f.advanceAll(t)
-	f.scriptProvision(func(e string) onboard.HostFacts {
+	f.scriptProvision(func(e string) deploy.HostInfo {
 		if e == "dev" {
-			return onboard.HostFacts{} // local trial: nothing to provision
+			return deploy.HostInfo{} // local trial: nothing to provision
 		}
-		return onboard.HostFacts{Remote: true, SSH: true}
+		return deploy.HostInfo{Remote: true, SSH: true}
 	})
 	// no trial → entry → vault → no playbook
 	f.ui.answers = []bool{false, true, true, false}

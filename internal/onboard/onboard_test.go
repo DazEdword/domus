@@ -451,9 +451,9 @@ func TestCheckDeploymentRowNamesItsTarget(t *testing.T) {
 	rep := r.Check(context.Background())
 
 	dev := rowFor(t, rep, Deployment, "dev")
-	assert.Equal(t, "no containers — the stack has never been deployed here", dev.Detail)
+	assert.Equal(t, "no containers — the stack is not deployed here", dev.Detail)
 	prod := rowFor(t, rep, Deployment, "prod")
-	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack has never been deployed there",
+	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there",
 		prod.Detail)
 }
 

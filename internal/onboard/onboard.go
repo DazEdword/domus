@@ -263,10 +263,10 @@ type Resolver struct {
 	StepsProbe StepsProbe
 
 	// ProvisionProbe answers what an environment's deployment target
-	// says about itself — ssh, docker (see provision.go). The CLI wires
-	// it to deploy.Service with the --fast policy, like the other live
-	// probes; nil means this build cannot check hosts (an unverified
-	// row, never a guessed one).
+	// says about itself (deploy.HostInfo, see provision.go). The CLI
+	// wires it to deploy.Service with the --fast policy, like the other
+	// live probes; nil means this build cannot check hosts (an
+	// unverified row, never a guessed one).
 	ProvisionProbe ProvisionProbe
 
 	// Targets names where an environment deploys ("root@203.0.113.7");
