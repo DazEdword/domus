@@ -165,10 +165,10 @@ func TestResourcesPerTier(t *testing.T) {
 		"authelia":                {Memory: "256M", CPUs: "0.5"},
 		"lldap":                   {Memory: "128M", CPUs: "0.25"},
 		"radicale":                {Memory: "64M", CPUs: "0.25"},
-		"postgres":                {Memory: "640M", CPUs: "1.0"},
+		"postgres":                {Memory: "1536M", CPUs: "1.0"},
 		"valkey":                  {Memory: "64M", CPUs: "0.25"},
-		"immich-server":           {Memory: "1280M", CPUs: "1.0"},
-		"immich-machine-learning": {Memory: "512M", CPUs: "0.5"},
+		"immich-server":           {Memory: "2G", CPUs: "1.0"},
+		"immich-machine-learning": {Memory: "1G", CPUs: "0.5"},
 		"seafile":                 {Memory: "1G", CPUs: "0.5"},
 		"seafile-db":              {Memory: "256M", CPUs: "0.5"},
 		"affine-migration":        {Memory: "512M", CPUs: "0.5"},
@@ -182,7 +182,7 @@ func TestResourcesPerTier(t *testing.T) {
 		"authelia":                {Memory: "512M", CPUs: "0.5"},
 		"lldap":                   {Memory: "128M", CPUs: "0.25"},
 		"radicale":                {Memory: "128M", CPUs: "0.25"},
-		"postgres":                {Memory: "768M", CPUs: "2.0"},
+		"postgres":                {Memory: "2G", CPUs: "2.0"},
 		"valkey":                  {Memory: "256M", CPUs: "0.25"},
 		"immich-server":           {Memory: "2G", CPUs: "2.0"},
 		"immich-machine-learning": {Memory: "1G", CPUs: "1.0"},
@@ -199,7 +199,7 @@ func TestResourcesPerTier(t *testing.T) {
 		"authelia":                {Memory: "512M", CPUs: "0.5"},
 		"lldap":                   {Memory: "128M", CPUs: "0.25"},
 		"radicale":                {Memory: "128M", CPUs: "0.25"},
-		"postgres":                {Memory: "1G", CPUs: "2.0"},
+		"postgres":                {Memory: "3G", CPUs: "2.0"},
 		"valkey":                  {Memory: "512M", CPUs: "0.5"},
 		"immich-server":           {Memory: "4G", CPUs: "4.0"},
 		"immich-machine-learning": {Memory: "2G", CPUs: "2.0"},
@@ -253,12 +253,12 @@ func TestResourceTiersFollowUserCount(t *testing.T) {
 		users  int
 		memory string
 	}{
-		{1, "640M"}, // small
-		{2, "640M"}, // small boundary
-		{3, "768M"}, // medium boundary
-		{6, "768M"}, // medium
-		{7, "1G"},   // large boundary
-		{12, "1G"},  // large
+		{1, "1536M"}, // small
+		{2, "1536M"}, // small boundary
+		{3, "2G"},    // medium boundary
+		{6, "2G"},    // medium
+		{7, "3G"},    // large boundary
+		{12, "3G"},   // large
 	}
 	for _, tc := range cases {
 		s := testSpec(HostingHomelab)

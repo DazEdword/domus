@@ -131,6 +131,12 @@ var bootstrapPair = []string{"postgres", "immich-server"}
 // an empirical band, not a law; it therefore warns and never blocks.
 const oversubscribedRatio = 3 // of 5
 
+// immichMinimumMB is Immich's documented machine minimum (6GB RAM) for a
+// smooth experience. domus runs a shared family stack, not a dedicated
+// photo server, so this is stated as advice with the vendor's own escape
+// hatch (machine learning off), never as a gate.
+const immichMinimumMB = 6144
+
 // AssessResourceFit grades cfg's memory limits against the probed host.
 // fatal is non-nil only for the guaranteed-OOM case (the bootstrap pair
 // alone does not fit); warnings name the risky-but-runnable states.
@@ -141,9 +147,13 @@ func AssessResourceFit(cfg *config.Deployment, mem HostMemory) (warnings []strin
 	}
 	var capsTotal int64
 	pairTotal, pairKnown := int64(0), 0
+	immichPresent := false
 	for service, res := range cfg.Compose.Resources {
 		if res == nil {
 			continue
+		}
+		if service == "immich-server" {
+			immichPresent = true
 		}
 		mb, ok := parseMemoryMB(res.Memory)
 		if !ok {
@@ -163,12 +173,25 @@ func AssessResourceFit(cfg *config.Deployment, mem HostMemory) (warnings []strin
 			strings.Join(bootstrapPair, " + "), pairTotal, mem.Usable(), mem.TotalMB, mem.SwapMB)
 	}
 	if capsTotal == 0 {
-		return nil, nil
+		return warningsFor(immichPresent, mem), nil
 	}
 	if capsTotal*oversubscribedRatio/5 > mem.Usable() {
 		warnings = append(warnings, fmt.Sprintf(
 			"resource preflight: this environment's service caps total %dMB but the host has %dMB RAM + %dMB swap — concurrent bootstrap spikes (immich migrations, ML downloads, seafile init) can OOM-kill services. Adding ~%dMB of swap, or shrinking unused services' caps in project.yaml, removes the risk",
 			capsTotal, mem.TotalMB, mem.SwapMB, capsTotal*oversubscribedRatio/5-mem.Usable()))
 	}
-	return warnings, nil
+	return append(warnings, warningsFor(immichPresent, mem)...), nil
+}
+
+// warningsFor carries the host-size advice that does not depend on the cap
+// math: Immich's documented 6GB machine minimum, with the vendor's own
+// sub-6GB posture (machine learning off) as the named remedy. Advisory
+// only — a shared family box below it is a trade, not a misconfiguration.
+func warningsFor(immichPresent bool, mem HostMemory) []string {
+	if !immichPresent || mem.Usable() >= immichMinimumMB || mem.Usable() <= 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf(
+		"resource preflight: this host has %dMB RAM + %dMB swap — Immich documents a 6GB machine minimum for a smooth experience. Below it, turn off its heavy mode (immich_machine_learning: false in project.yaml) or expect restart churn on ingest-heavy days",
+		mem.TotalMB, mem.SwapMB)}
 }

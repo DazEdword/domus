@@ -71,7 +71,7 @@ func fitCfg(limits map[string]string) *config.Deployment {
 
 func TestAssessResourceFit(t *testing.T) {
 	demoStack := map[string]string{ // small tier, the full limitCatalog
-		"postgres": "640M", "immich-server": "1280M", "immich-machine-learning": "512M",
+		"postgres": "1536M", "immich-server": "2G", "immich-machine-learning": "1G",
 		"seafile": "1G", "seafile-db": "256M", "authelia": "256M", "caddy": "128M",
 		"lldap": "128M", "radicale": "64M", "valkey": "64M", "affine": "1G",
 		"affine-migration": "512M", "firefly-app": "512M", "firefly-cron": "64M",
@@ -97,19 +97,19 @@ func TestAssessResourceFit(t *testing.T) {
 	})
 
 	t.Run("the bootstrap pair alone not fitting is a hard failure", func(t *testing.T) {
-		// 1536MB host cannot hold postgres (640M) + immich (1280M) at cap,
+		// 1536MB host cannot hold postgres (1536M) + immich (2G) at cap,
 		// no matter what the other services do.
 		_, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536})
 		require.Error(t, f)
-		assert.Contains(t, f.Error(), "postgres + immich-server together need 1920MB")
+		assert.Contains(t, f.Error(), "postgres + immich-server together need 3584MB")
 		assert.Contains(t, f.Error(), "1536MB this host has")
 		assert.Contains(t, f.Error(), "compose.resources", "the remedy names the manifest key")
 	})
 
-	t.Run("swap counts toward the pair budget", func(t *testing.T) {
-		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536, SwapMB: 4096})
-		require.NoError(t, f, "1536MB RAM + 4096MB swap holds the 1920MB pair")
-		assert.Empty(t, w, "and 5632MB usable clears 60% of the 6720MB cap total")
+	t.Run("swap counts toward every budget", func(t *testing.T) {
+		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536, SwapMB: 5120})
+		require.NoError(t, f, "1536MB RAM + 5120MB swap holds the 3584MB pair")
+		assert.Empty(t, w, "and 6656MB usable clears 60% of the 8896MB cap total and immich's 6144MB floor")
 	})
 
 	t.Run("oversubscribed caps warn without blocking", func(t *testing.T) {
@@ -117,18 +117,30 @@ func TestAssessResourceFit(t *testing.T) {
 		// does not. Exactly the configuration that OOM-churned immich.
 		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 3789})
 		require.NoError(t, f, "warning only: caps are caps, not reservations")
-		require.Len(t, w, 1)
-		assert.Contains(t, w[0], "service caps total 6720MB")
+		require.Len(t, w, 2, "one for the cap sum, one for immich's documented machine minimum")
+		assert.Contains(t, w[0], "service caps total 8896MB")
 		assert.Contains(t, w[0], "swap")
 		assert.Contains(t, w[0], "project.yaml")
+		assert.Contains(t, w[1], "6GB machine minimum")
+		assert.Contains(t, w[1], "immich_machine_learning: false")
+	})
+
+	t.Run("a sub-6GB host hears the immich advice even with sane caps", func(t *testing.T) {
+		w, f := AssessResourceFit(fitCfg(map[string]string{
+			"postgres": "1536M", "immich-server": "2G", "immich-machine-learning": "1G",
+		}), HostMemory{TotalMB: 5500})
+		require.NoError(t, f)
+		require.Len(t, w, 1)
+		assert.Contains(t, w[0], "immich_machine_learning: false")
 	})
 
 	t.Run("unparseable or absent limits are not counted", func(t *testing.T) {
 		w, f := AssessResourceFit(fitCfg(map[string]string{
-			"postgres": "640M", "immich-server": "1280M", "mystery": "lots",
+			"postgres": "1536M", "immich-server": "2G", "mystery": "lots",
 		}), HostMemory{TotalMB: 3789})
 		require.NoError(t, f)
-		assert.Empty(t, w, "1920MB of counted caps fits comfortably in 3789MB")
+		require.Len(t, w, 1, "3584MB of counted caps fits 3789MB; only the host-size advice remains")
+		assert.Contains(t, w[0], "6GB machine minimum")
 	})
 }
 
