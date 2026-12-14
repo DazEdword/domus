@@ -116,6 +116,7 @@ entries:
   - copy: deploy/configs/affine/entrypoint.sh
   - copy: deploy/configs/immich/entrypoint.sh
   - copy: deploy/configs/seafile/entrypoint.sh
+  - copy: deploy/configs/seafile/db_check.py
   - copy: deploy/configs/backup/entrypoint.sh
   - copy: deploy/configs/backup/pre-backup.sh
     mode: "755"

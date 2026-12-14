@@ -192,6 +192,7 @@ services:
       - seafile_data:/shared
       - ../configs/seafile/seahub_oauth.py:/etc/seafile/seahub_oauth.py:ro
       - ../configs/seafile/entrypoint.sh:/etc/seafile/entrypoint.sh:ro
+      - ../configs/seafile/db_check.py:/etc/seafile/db_check.py:ro
     entrypoint:
       - bash
       - /etc/seafile/entrypoint.sh
