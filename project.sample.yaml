@@ -206,9 +206,9 @@ environments:
         lldap: { memory: 128M, cpus: "0.25" }
         radicale: { memory: 64M, cpus: "0.25" }
         mailpit: { memory: 64M, cpus: "0.25" }
-        postgres: { memory: 384M, cpus: "1.0" }
+        postgres: { memory: 640M, cpus: "1.0" }
         valkey: { memory: 128M, cpus: "0.25" }
-        immich-server: { memory: 1G, cpus: "1.0" }
+        immich-server: { memory: 1280M, cpus: "1.0" }
         immich-machine-learning: { memory: 512M, cpus: "0.5" }
         seafile: { memory: 1G, cpus: "0.5" }
         seafile-db: { memory: 256M, cpus: "0.5" }
@@ -306,9 +306,9 @@ environments:
       mailpit: false
       avatars: false
       local_backup: false
-      shared_buffers: 64MB
+      shared_buffers: 128MB
       valkey_memory: 256mb
-      immich_node_options: --max-old-space-size=512
+      immich_node_options: --max-old-space-size=768
       seafile_smtp_override: true
       seafile_smtp_host: smtp.example.net
       seafile_smtp_port: 587
@@ -319,9 +319,9 @@ environments:
         authelia: { memory: 256M, cpus: "0.5" }
         lldap: { memory: 128M, cpus: "0.25" }
         radicale: { memory: 64M, cpus: "0.25" }
-        postgres: { memory: 384M, cpus: "1.0" }
+        postgres: { memory: 640M, cpus: "1.0" }
         valkey: { memory: 64M, cpus: "0.25" }
-        immich-server: { memory: 1G, cpus: "1.0" }
+        immich-server: { memory: 1280M, cpus: "1.0" }
         immich-machine-learning: { memory: 512M, cpus: "0.5" }
         seafile: { memory: 1G, cpus: "0.5" }
         seafile-db: { memory: 256M, cpus: "0.5" }

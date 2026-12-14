@@ -212,7 +212,13 @@ func (s Spec) tier() int {
 func dbTuning(tier int) (sharedBuffers, valkeyMemory, immichNodeOptions string) {
 	switch tier {
 	case 0:
-		return "64MB", "256mb", "--max-old-space-size=512"
+		// The small postgres cap is sized so a full bootstrap (7 databases,
+		// immich's pgvector/vchord migrations) fits in one cgroup: 128MB of
+		// shared_buffers plus ~500MB of backend/maintenance headroom. The
+		// old 64MB/384M pair OOM-killed postgres mid-migration on 3.7G
+		// boxes, which is what turned a partial bootstrap into a restart
+		// cascade.
+		return "128MB", "256mb", "--max-old-space-size=768"
 	case 1:
 		return "128MB", "512mb", "--max-old-space-size=1024"
 	default:
@@ -235,9 +241,9 @@ var limitCatalog = []tierLimits{
 	{"authelia", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}}},
 	{"lldap", [3]config.ServiceResource{{Memory: "128M", CPUs: "0.25"}, {Memory: "128M", CPUs: "0.25"}, {Memory: "128M", CPUs: "0.25"}}},
 	{"radicale", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.25"}, {Memory: "128M", CPUs: "0.25"}, {Memory: "128M", CPUs: "0.25"}}},
-	{"postgres", [3]config.ServiceResource{{Memory: "384M", CPUs: "1.0"}, {Memory: "768M", CPUs: "2.0"}, {Memory: "1G", CPUs: "2.0"}}},
+	{"postgres", [3]config.ServiceResource{{Memory: "640M", CPUs: "1.0"}, {Memory: "768M", CPUs: "2.0"}, {Memory: "1G", CPUs: "2.0"}}},
 	{"valkey", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.25"}, {Memory: "256M", CPUs: "0.25"}, {Memory: "512M", CPUs: "0.5"}}},
-	{"immich-server", [3]config.ServiceResource{{Memory: "1G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}, {Memory: "4G", CPUs: "4.0"}}},
+	{"immich-server", [3]config.ServiceResource{{Memory: "1280M", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}, {Memory: "4G", CPUs: "4.0"}}}, // small tier: first-boot migrations ride the Node heap (see dbTuning)
 	{"immich-machine-learning", [3]config.ServiceResource{{Memory: "512M", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}}},
 	{"seafile", [3]config.ServiceResource{{Memory: "1G", CPUs: "0.5"}, {Memory: "1536M", CPUs: "1.0"}, {Memory: "2G", CPUs: "1.5"}}},
 	{"seafile-db", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}}},

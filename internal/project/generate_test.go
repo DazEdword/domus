@@ -98,7 +98,7 @@ func TestProjectHomelab(t *testing.T) {
 	assert.Equal(t, "sha256", home.Authelia.TotpAlgorithm)
 	assert.Equal(t, "tcp://0.0.0.0:9959", home.Authelia.MetricsAddress)
 	assert.Equal(t, "http://lldap:17170", home.Compose.LLDAPURL)
-	assert.Equal(t, "64MB", home.Compose.SharedBuffers) // 2 users -> small tier
+	assert.Equal(t, "128MB", home.Compose.SharedBuffers) // 2 users -> small tier
 }
 
 func TestProjectVPS(t *testing.T) {
@@ -165,9 +165,9 @@ func TestResourcesPerTier(t *testing.T) {
 		"authelia":                {Memory: "256M", CPUs: "0.5"},
 		"lldap":                   {Memory: "128M", CPUs: "0.25"},
 		"radicale":                {Memory: "64M", CPUs: "0.25"},
-		"postgres":                {Memory: "384M", CPUs: "1.0"},
+		"postgres":                {Memory: "640M", CPUs: "1.0"},
 		"valkey":                  {Memory: "64M", CPUs: "0.25"},
-		"immich-server":           {Memory: "1G", CPUs: "1.0"},
+		"immich-server":           {Memory: "1280M", CPUs: "1.0"},
 		"immich-machine-learning": {Memory: "512M", CPUs: "0.5"},
 		"seafile":                 {Memory: "1G", CPUs: "0.5"},
 		"seafile-db":              {Memory: "256M", CPUs: "0.5"},
@@ -253,8 +253,8 @@ func TestResourceTiersFollowUserCount(t *testing.T) {
 		users  int
 		memory string
 	}{
-		{1, "384M"}, // small
-		{2, "384M"}, // small boundary
+		{1, "640M"}, // small
+		{2, "640M"}, // small boundary
 		{3, "768M"}, // medium boundary
 		{6, "768M"}, // medium
 		{7, "1G"},   // large boundary

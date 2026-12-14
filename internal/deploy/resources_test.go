@@ -1,0 +1,170 @@
+package deploy
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/dazedword/domus/internal/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseMeminfo(t *testing.T) {
+	mem, err := parseMeminfo(`MemTotal:        3882564 kB
+MemFree:         2616320 kB
+SwapTotal:             0 kB
+`)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3791), mem.TotalMB)
+	assert.Equal(t, int64(0), mem.SwapMB)
+
+	t.Run("missing swap line is zero swap, not a fault", func(t *testing.T) {
+		mem, err := parseMeminfo("MemTotal: 16465408 kB\n")
+		require.NoError(t, err)
+		assert.Equal(t, int64(16079), mem.TotalMB)
+		assert.Equal(t, int64(0), mem.SwapMB)
+	})
+
+	t.Run("no MemTotal is no verdict", func(t *testing.T) {
+		_, err := parseMeminfo("MemFree: 123 kB\n")
+		require.Error(t, err)
+	})
+}
+
+func TestParseMemoryMB(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"640M", 640, true},
+		{"1G", 1024, true},
+		{"1536m", 1536, true},
+		{"256mb", 256, true},
+		{"1048576", 1, true}, // bare number is bytes, docker compose rules
+		{"1k", 0, true},      // sub-MB truncates, it never mis-adds
+		{"", 0, false},
+		{"big", 0, false},
+		{"-1G", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := parseMemoryMB(tc.in)
+		assert.Equalf(t, tc.ok, ok, "parse %q", tc.in)
+		if ok {
+			assert.Equalf(t, tc.want, got, "parse %q", tc.in)
+		}
+	}
+}
+
+// fitCfg builds a deployment carrying only the compose resource map — the
+// single input AssessResourceFit reads.
+func fitCfg(limits map[string]string) *config.Deployment {
+	res := make(map[string]*config.ServiceResource, len(limits))
+	for svc, mem := range limits {
+		m := mem
+		res[svc] = &config.ServiceResource{Memory: m}
+	}
+	return &config.Deployment{Compose: config.ComposeConfig{Resources: res}}
+}
+
+func TestAssessResourceFit(t *testing.T) {
+	demoStack := map[string]string{ // small tier, the full limitCatalog
+		"postgres": "640M", "immich-server": "1280M", "immich-machine-learning": "512M",
+		"seafile": "1G", "seafile-db": "256M", "authelia": "256M", "caddy": "128M",
+		"lldap": "128M", "radicale": "64M", "valkey": "64M", "affine": "1G",
+		"affine-migration": "512M", "firefly-app": "512M", "firefly-cron": "64M",
+		"restic-scheduler": "256M",
+	}
+
+	t.Run("nothing declared or nothing measured gives no opinion", func(t *testing.T) {
+		w, f := AssessResourceFit(nil, HostMemory{TotalMB: 4096})
+		assert.Empty(t, w)
+		require.NoError(t, f)
+		w, f = AssessResourceFit(fitCfg(nil), HostMemory{TotalMB: 4096})
+		assert.Empty(t, w)
+		require.NoError(t, f)
+		w, f = AssessResourceFit(fitCfg(demoStack), HostMemory{})
+		assert.Empty(t, w)
+		require.NoError(t, f)
+	})
+
+	t.Run("a comfortable host is silent", func(t *testing.T) {
+		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 16384})
+		assert.Empty(t, w)
+		require.NoError(t, f)
+	})
+
+	t.Run("the bootstrap pair alone not fitting is a hard failure", func(t *testing.T) {
+		// 1536MB host cannot hold postgres (640M) + immich (1280M) at cap,
+		// no matter what the other services do.
+		_, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536})
+		require.Error(t, f)
+		assert.Contains(t, f.Error(), "postgres + immich-server together need 1920MB")
+		assert.Contains(t, f.Error(), "1536MB this host has")
+		assert.Contains(t, f.Error(), "compose.resources", "the remedy names the manifest key")
+	})
+
+	t.Run("swap counts toward the pair budget", func(t *testing.T) {
+		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536, SwapMB: 4096})
+		require.NoError(t, f, "1536MB RAM + 4096MB swap holds the 1920MB pair")
+		assert.Empty(t, w, "and 5632MB usable clears 60% of the 6720MB cap total")
+	})
+
+	t.Run("oversubscribed caps warn without blocking", func(t *testing.T) {
+		// The demo box: 3789MB RAM, zero swap — the pair fits, the sum
+		// does not. Exactly the configuration that OOM-churned immich.
+		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 3789})
+		require.NoError(t, f, "warning only: caps are caps, not reservations")
+		require.Len(t, w, 1)
+		assert.Contains(t, w[0], "service caps total 6720MB")
+		assert.Contains(t, w[0], "swap")
+		assert.Contains(t, w[0], "project.yaml")
+	})
+
+	t.Run("unparseable or absent limits are not counted", func(t *testing.T) {
+		w, f := AssessResourceFit(fitCfg(map[string]string{
+			"postgres": "640M", "immich-server": "1280M", "mystery": "lots",
+		}), HostMemory{TotalMB: 3789})
+		require.NoError(t, f)
+		assert.Empty(t, w, "1920MB of counted caps fits comfortably in 3789MB")
+	})
+}
+
+func TestHostMemoryRemote(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+	remote.output = "MemTotal:  3882564 kB\nSwapTotal: 2097152 kB\n"
+
+	mem, err := svc.HostMemory(context.Background(), "prod")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3791), mem.TotalMB)
+	assert.Equal(t, int64(2048), mem.SwapMB)
+	require.NotEmpty(t, remote.find("ssh"))
+	assert.Contains(t, remote.find("ssh")[0].Script, "/proc/meminfo")
+
+	t.Run("a probe failure is an error, never a silent zero", func(t *testing.T) {
+		svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+		remote.err = os.ErrPermission
+		_, err := svc.HostMemory(context.Background(), "prod")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "2001:db8::1", "the failure names the host it could not read")
+	})
+}
+
+func TestHostMemoryLocalReadsMeminfoFixture(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "meminfo")
+	require.NoError(t, os.WriteFile(path,
+		[]byte("MemTotal: 8192000 kB\nMemAvailable: 4096000 kB\nSwapTotal: 0 kB\n"), 0o600))
+	orig := meminfoPath
+	meminfoPath = path
+	t.Cleanup(func() { meminfoPath = orig })
+
+	svc, _, remote, _, _ := newTestService(t, localDeployYAML)
+	mem, err := svc.HostMemory(context.Background(), "dev")
+	require.NoError(t, err)
+	assert.Equal(t, int64(8000), mem.TotalMB)
+	assert.Equal(t, int64(0), mem.SwapMB)
+	assert.Empty(t, remote.calls, "a local environment never dials out")
+}
