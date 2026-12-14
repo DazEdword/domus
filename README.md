@@ -220,6 +220,12 @@ These behaviors are enforced in code:
   `~/Library/Application Support/domus/config.yaml`. Variables
   owned by other tools (`SOPS_AGE_KEY_FILE`, `EDITOR`, `NO_COLOR`) are read
   directly, never namespaced.
+- **Editor handoff** (`secrets edit`, `config edit`): opens `$VISUAL` then
+  `$EDITOR` (falling back to `vi`) and passes the value through verbatim.
+  GUI editors that return immediately (VS Code, Sublime, gedit, ...) must
+  require their wait flag `EDITOR="code --wait"` or the caller sees an
+  untouched temp file and the edit is lost. Quitting the editor without
+  changes exits cleanly and rewrites nothing.
 - **Protected environments** (`prod`, `homelab`): destructive or disruptive
   verbs confirm first; `--force` (`-y`) skips the prompt in automation.
 - **Generated `deploy/` tree**: `env generate` renders it from `project.yaml`,

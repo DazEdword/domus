@@ -4,6 +4,14 @@
 // `config edit` launches the editor itself (Open), while flows that delegate
 // launching to a subprocess (sops) take the resolved value via Value so the
 // answer is identical everywhere.
+//
+// The resolved value is passed through verbatim: the editor's arguments are
+// the user's business. One consequence for GUI editors — relays like VS Code
+// hand the file to a running instance and return immediately, so the caller
+// sees an untouched file and any later edits are lost when the temp file is
+// deleted. Configure the wait flag yourself:
+//
+//	export EDITOR="code --wait"   # likewise codium, subl, atom, gedit, bbedit
 package editor
 
 import (
@@ -17,7 +25,7 @@ import (
 )
 
 // Command returns the editor as program plus arguments: $VISUAL then
-// $EDITOR (whitespace-split, so multi-word editors like "code -w" work),
+// $EDITOR (whitespace-split, so multi-word editors like "code --wait" work),
 // falling back to vi.
 func Command() []string {
 	for _, name := range []string{"VISUAL", "EDITOR"} {

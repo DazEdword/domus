@@ -108,9 +108,12 @@ func (s *Service) checkPrereqs(envName string) error {
 	return s.requireFile(s.ageKeyPath(envName), "Age key not found")
 }
 
+const sopsExitUnchanged = 200
+
 // Edit decrypts the encrypted secrets file into a temporary buffer, opens it in
 // the user's editor (see internal/editor: $VISUAL then $EDITOR, fallback vi),
-// and re-encrypts on save.
+// and re-encrypts on save. Closing the editor without changes is a clean
+// no-op: nothing is written and no error is returned.
 func (s *Service) Edit(ctx context.Context, envName string) error {
 	if err := s.checkPrereqs(envName); err != nil {
 		return err
@@ -121,7 +124,7 @@ func (s *Service) Edit(ctx context.Context, envName string) error {
 	ed := editor.Value()
 
 	s.prog().Step("Editing encrypted secrets for " + envName)
-	return s.Exec.RunStream(ctx, command.StreamOptions{
+	err := s.Exec.RunStream(ctx, command.StreamOptions{
 		Env: map[string]string{
 			"SOPS_AGE_KEY_FILE": ageKeyFile,
 			"EDITOR":            ed,
@@ -131,6 +134,14 @@ func (s *Service) Edit(ctx context.Context, envName string) error {
 		Stdout: s.Streams.Out(),
 		Stderr: s.Streams.Err(),
 	}, "sops", "edit", secretsEnc)
+	if err != nil {
+		if command.ExitCode(err) == sopsExitUnchanged {
+			s.prog().Note("No changes made — " + secretsEnc + " was not rewritten.")
+			return nil
+		}
+		return fmt.Errorf("sops edit failed: %w", err)
+	}
+	return nil
 }
 
 // Encrypt bootstraps a new environment's encrypted secrets file from a freshly
