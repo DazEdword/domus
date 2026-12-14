@@ -22,11 +22,13 @@ import (
 // validate in the sign-off guide, not the registry.
 var knownStepServices = map[string]bool{
 	"auth": true, "drive": true, "photos": true, "backup": true,
+	"db": true, // the shared postgres cluster: no URL, but a real first-startup surface
 }
 
 // registryIDs pins the steps registered in this build: a new step must
 // land here beside its Done/Run tests.
 var registryIDs = map[string]bool{
+	"pg-databases":    true,
 	"lldap-admin":     true,
 	"seafile-restart": true,
 	"photos-admin":    true,
@@ -105,6 +107,90 @@ func TestStepStatusProbePaths(t *testing.T) {
 		assert.Equal(t, StepUnknown, status)
 		assert.Equal(t, "unverified", status.String())
 	})
+}
+
+func pgDeps(dbs, exts []string, dbErr, extErr error) StepDeps {
+	return StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
+		if service != "postgres" || cmd[0] != "sh" || cmd[1] != "-c" {
+			panic("pg probe must list databases via sh -c inside postgres, got " + service)
+		}
+		if cmd[2] == pgListDatabases {
+			return strings.Join(dbs, "\n"), dbErr
+		}
+		return strings.Join(exts, "\n"), extErr
+	}}
+}
+
+func TestPGDatabasesDone(t *testing.T) {
+	all := []string{"postgres", "template1", "authelia", "immich", "affine", "firefly", "kitchenowl", "lldap"}
+	both := []string{"vector", "vchord"}
+
+	t.Run("complete cluster is done", func(t *testing.T) {
+		got, err := stepPGDatabases().Done(context.Background(), pgDeps(all, both, nil, nil))
+		require.NoError(t, err)
+		assert.True(t, got)
+	})
+
+	t.Run("conditional databases are only expected when their vault password is set", func(t *testing.T) {
+		// Same missing databases, no passwords: the init script skipped
+		// them too, so the row is legitimately done.
+		deps := pgDeps([]string{"authelia", "immich", "affine"}, both, nil, nil)
+		got, err := stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.True(t, got)
+
+		deps.Vault = map[string]string{"FIREFLY_DB_PASSWORD": "x"}
+		got, err = stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.False(t, got, "the vault promises firefly: the row is open, not done")
+	})
+
+	t.Run("half-created init: databases without the immich extensions", func(t *testing.T) {
+		deps := pgDeps(all, []string{"vector"}, nil, nil)
+		got, err := stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.False(t, got, "vchord missing is repairable, so open — not unknown")
+	})
+
+	t.Run("a dead listing is unknown, never open", func(t *testing.T) {
+		_, err := stepPGDatabases().Done(context.Background(), pgDeps(nil, nil, assert.AnError, nil))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "did not answer")
+
+		_, err = stepPGDatabases().Done(context.Background(), pgDeps(all, nil, nil, assert.AnError))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "extension listing failed")
+	})
+}
+
+func TestPGDatabasesRun(t *testing.T) {
+	t.Run("re-runs the idempotent init script", func(t *testing.T) {
+		var got []string
+		deps := StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
+			got = append(got, service+" "+strings.Join(cmd, " "))
+			return "PostgreSQL initialization complete.", nil
+		}}
+		require.NoError(t, stepPGDatabases().Run(context.Background(), deps))
+		assert.Equal(t, []string{"postgres bash /docker-entrypoint-initdb.d/init-databases.sh"}, got)
+	})
+
+	t.Run("failure carries the script's own diagnosis", func(t *testing.T) {
+		deps := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
+			return "Verifying PostgreSQL initialization...\nPostgreSQL initialization INCOMPLETE — missing: kitchenowl",
+				errors.New("exit status 1")
+		}}
+		err := stepPGDatabases().Run(context.Background(), deps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "INCOMPLETE — missing: kitchenowl")
+	})
+}
+
+func TestStepsDatabasesLead(t *testing.T) {
+	// The cascade this step exists to break: postgres half-initialized,
+	// then lldap/immich/affine each failing as mysteries. Databases first.
+	steps := Steps(nil)
+	require.NotEmpty(t, steps)
+	assert.Equal(t, "pg-databases", steps[0].ID)
 }
 
 // ---------------------------------------------------------------------------

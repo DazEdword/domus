@@ -16,8 +16,9 @@ func TestDeployBootstrapCheckRendersDegradedTable(t *testing.T) {
 	out, err := run(t, "", "deploy", "bootstrap", "--check", "--dir", root, "--plain")
 	require.NoError(t, err, "--check must exit 0 even with no verdicts to show")
 
-	assert.Contains(t, out, "Bootstrap: dev — 4 first-startup steps")
+	assert.Contains(t, out, "Bootstrap: dev — 5 first-startup steps")
 	assert.Contains(t, out, "Step status unavailable")
+	assert.Contains(t, out, "db/pg-databases")
 	assert.Contains(t, out, "auth/lldap-admin")
 	assert.Contains(t, out, "backup/backup-init")
 	assert.Contains(t, out, "unverified")

@@ -103,11 +103,16 @@ func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
 	return StepOpen, nil
 }
 
-// Steps returns the ordered registry: identity, then applications, then
-// backups. The backup step appears only when restic is enabled — or when
-// cfg is nil (degraded table), so its row stays visible as unverified.
+// Steps returns the ordered registry: databases, then identity, then
+// applications, then backups. The database step leads because every step
+// below needs its schema home — and a bootstrap that died mid-init is
+// exactly the damage the rest of the registry would otherwise inherit as
+// mystery app failures. The backup step appears only when restic is
+// enabled — or when cfg is nil (degraded table), so its row stays visible
+// as unverified.
 func Steps(cfg *config.Deployment) []Step {
 	steps := []Step{
+		stepPGDatabases(),
 		stepLLDAPSeed(),
 		stepSeafileRestart(),
 		stepPhotosAdmin(),
@@ -117,6 +122,83 @@ func Steps(cfg *config.Deployment) []Step {
 		steps = append(steps, stepBackupInit())
 	}
 	return steps
+}
+
+// pgListDatabases / pgListImmichExtensions ask the live cluster from
+// inside the postgres container over its Unix socket (POSTGRES_USER is
+// the container's own compose-injected env). They are READ-ONLY listing
+// queries; the repair path is the idempotent init script itself.
+const (
+	pgListDatabases        = `psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database"`
+	pgListImmichExtensions = `psql -U "$POSTGRES_USER" -d immich -Atc "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'vchord')"`
+)
+
+// expectedPGDatabases mirrors configs/postgresql/init-databases.sh:
+// authelia, immich and affine always; lldap, firefly and kitchenowl only
+// when their passwords reach the container (same conditions, same vault
+// keys). Change one side and the script's own end-of-run verification
+// names the drift — keep them in step deliberately.
+func expectedPGDatabases(d StepDeps) []string {
+	dbs := []string{"authelia", "immich", "affine"}
+	for _, c := range []struct{ env, db string }{
+		{"LLDAP_DB_PASSWORD", "lldap"},
+		{"FIREFLY_DB_PASSWORD", "firefly"},
+		{"KITCHENOWL_DB_PASSWORD", "kitchenowl"},
+	} {
+		if d.Vault[c.env] != "" {
+			dbs = append(dbs, c.db)
+		}
+	}
+	return dbs
+}
+
+func stepPGDatabases() Step {
+	return Step{
+		ID: "pg-databases", Service: "db", Title: "Finish the PostgreSQL databases and extensions",
+		Guidance: "An interrupted first init (an OOM-killed postgres mid-migration) can leave databases " +
+			"or immich's vector/vchord extensions half-created. domus re-runs the init script inside the " +
+			"postgres container: create-if-not-exists, never destructive, and the script ENDS by naming " +
+			"anything still missing. By hand: domus deploy shell postgres -e <env> → " +
+			"bash /docker-entrypoint-initdb.d/init-databases.sh.",
+		Done: probePGDatabases,
+		Run: func(ctx context.Context, d StepDeps) error {
+			out, err := d.Exec(ctx, "postgres", []string{"bash", "/docker-entrypoint-initdb.d/init-databases.sh"})
+			if err != nil {
+				// The script's own section echoes and INCOMPLETE line carry
+				// the diagnosis; hand them to the operator verbatim.
+				return fmt.Errorf("postgres init re-run failed: %w — %s", err, strings.TrimSpace(out))
+			}
+			return nil
+		},
+	}
+}
+
+func probePGDatabases(ctx context.Context, d StepDeps) (bool, error) {
+	out, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListDatabases})
+	if err != nil {
+		return false, fmt.Errorf("postgres did not answer the database listing — is it up? %w", err)
+	}
+	live := map[string]bool{}
+	for _, name := range strings.Fields(out) {
+		live[name] = true
+	}
+	for _, db := range expectedPGDatabases(d) {
+		if !live[db] {
+			// A repairable gap is OPEN (the Run closes it), never an error.
+			return false, nil
+		}
+	}
+	exts, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListImmichExtensions})
+	if err != nil {
+		return false, fmt.Errorf("immich database exists but its extension listing failed: %w", err)
+	}
+	hay := " " + strings.Join(strings.Fields(exts), " ") + " "
+	for _, want := range []string{"vector", "vchord"} {
+		if !strings.Contains(hay, " "+want+" ") {
+			return false, nil // half-created init: databases without extensions
+		}
+	}
+	return true, nil
 }
 
 // lldapListingScript logs in as the directory admin with the container's own
