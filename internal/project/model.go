@@ -239,6 +239,16 @@ func (a *Answers) DefaultRemoteDir() string {
 // DefaultRealm falls back to the project name.
 func (a *Answers) DefaultRealm() string { return orDefault(a.Realm, a.ProjectName) }
 
+// MailEnv names the environment the collected relay settings belong to:
+// the source environment the wizard personalizes, falling back to the
+// hosting profile's own name.
+func (a *Answers) MailEnv() string {
+	if a.Source != "" {
+		return a.Source
+	}
+	return a.Hosting.EnvName()
+}
+
 // ShowSMTPFields gates the relay detail prompts: deferring the mandatory
 // section skips the fields, never the consequence (the checklist's mail
 // row stays Missing until a relay is configured and verified).

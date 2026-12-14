@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"strings"
@@ -140,6 +141,25 @@ func TestSeedTimezone(t *testing.T) {
 	a = &project.Answers{Timezone: "Asia/Tokyo"}
 	seedTimezone(a, &config.Project{Shared: config.Shared{AppTimezone: "Asia/Tokyo"}})
 	assert.Equal(t, "Asia/Tokyo", a.Timezone, "the file outranks the machine")
+}
+
+func TestMailSectionNeverCollectsThePassword(t *testing.T) {
+	var out bytes.Buffer
+	w := &projectWizard{
+		Session: forms.New(context.Background(), forms.Options{
+			Accessible: true,
+			Input:      strings.NewReader("y\nsmtp.test\n587\nhello@cloud.test\n"),
+			Output:     &out,
+		}),
+	}
+	a := &project.Answers{SMTPEnabled: true, SMTPPort: project.DefaultSMTPPort,
+		Source: "homelab", Domain: "cloud.test"}
+	require.NoError(t, w.mail(a))
+	assert.Equal(t, "smtp.test", a.SMTPHost)
+	assert.Contains(t, out.String(), "Keep the app password at hand",
+		"the settings screen itself carries the later-stage handoff note")
+	assert.Contains(t, out.String(), "domus secrets edit -e homelab")
+	assert.NotContains(t, out.String(), "Paste", "no prompt ever asks the wizard for the password")
 }
 
 func TestGuardedInputRejectsUntilValid(t *testing.T) {

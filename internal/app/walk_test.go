@@ -860,7 +860,7 @@ func TestWalkTrialStaleOnceRealDeployStarted(t *testing.T) {
 		assert.NotContains(t, p, "locally", "the stale fork is never re-posed")
 	}
 	require.NotEmpty(t, f.ui.notes)
-	assert.Contains(t, f.ui.notes[0], "trial moment has passed")
+	assert.Contains(t, f.ui.notes[0], "Skipping the dev trial")
 	assert.Contains(t, f.ui.notes[0], "domus onboard -e dev", "the escape hatch is named")
 	assert.Equal(t, []string{"deploy"}, f.runner.calls, "dev rows retired; the real env walks on")
 	st, ok := rowStatus(f.ui.last, onboard.Keys, "dev")
@@ -950,7 +950,7 @@ func TestWalkOrderGenerateThenTrialThenEntry(t *testing.T) {
 	assert.Equal(t, []string{
 		"Run project generation?",
 		"Try the dev stack locally first?",
-		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7. Continue?",
 	}, f.ui.prompts)
 	assert.Equal(t, []string{"generate"}, f.runner.calls, "the declined fork and unconfirmed entry ran nothing")
 	assert.Zero(t, f.dials, "the entry was posed; its proof runs only on a yes")
@@ -997,7 +997,7 @@ func TestWalkProdEntryAnnouncesTargetThenProbes(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"Try the dev stack locally first?",
-		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7. Continue?",
 		"Set up the vault for homelab?",
 		"Bring up the homelab stack?",
 	}, f.ui.prompts)
@@ -1039,7 +1039,7 @@ func TestWalkProdEntryDeclineSkipsEnv(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"Try the dev stack locally first?",
-		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7. Continue?",
 	}, f.ui.prompts)
 	assert.Contains(t, f.ui.notes[1], "Skipping homelab")
 	assert.Zero(t, f.dials, "a declined entry never dials")
@@ -1154,7 +1154,7 @@ func TestWalkProvisionsFreshHostBeforeDeploy(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"Try the dev stack locally first?",
-		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7. Continue?",
 		"Set up the vault for homelab?",
 		"Provision the homelab host?",
 		"Bring up the homelab stack?",
@@ -1186,7 +1186,7 @@ func TestWalkProvisionDeclineLeavesDeployBlocked(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"Try the dev stack locally first?",
-		"Getting ready to deploy homelab on cloud-admin@203.0.113.7 — continue?",
+		"Getting ready to deploy homelab on cloud-admin@203.0.113.7. Continue?",
 		"Set up the vault for homelab?",
 		"Provision the homelab host?",
 	}, f.ui.prompts)

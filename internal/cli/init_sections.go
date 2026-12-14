@@ -201,22 +201,18 @@ func (w *projectWizard) mail(a *project.Answers) error {
 		w.guardedInput("SMTP port", &a.SMTPPort, project.ValidatePort).
 			Description("587 (STARTTLS) or 465 (implicit TLS) at most providers."),
 		w.Input("SMTP user / from address", &a.SMTPUser).Placeholder(a.DefaultSMTPUser()),
+
+		huh.NewNote().
+			Title("Keep the app password at hand, you'll need it later!").
+			Description("This wizard prepares the app manifest only (project.yaml) which does not store secrets.\n"+
+				"Instead, the password is collected via 'domus onboard' (and 'domus secrets edit -e "+a.MailEnv()+"')"),
 	); err != nil {
 		return err
 	}
 	if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
 		return err
 	}
-	if err := project.ValidateHost(a.SMTPHost); err != nil {
-		return err
-	}
-	return w.Group("SMTP settings",
-		huh.NewNote().
-			Title("The relay password is a vault secret, not a wizard answer").
-			Description("Fill SMTP_PASSWORD when 'domus onboard' opens the secrets editor — it never\n"+
-				"touches project.yaml. The walk's mail row then handshakes the relay (it never\n"+
-				"sends an email) to prove the whole configuration actually works."),
-	)
+	return project.ValidateHost(a.SMTPHost)
 }
 
 func (w *projectWizard) family(a *project.Answers) error {
