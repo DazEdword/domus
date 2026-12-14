@@ -69,54 +69,6 @@ internal/project    env    config    compose file command console state assets
 - **domain-floor**: the bottom block describes things, imports nothing
   from above it.
 
-### Plugging in a second front end
-
-The seam a React (or CI, or JSON-RPC) host uses already exists:
-
-1. Build an `app.Session` (paths, env, settings) and implement `app.UI`
-   (+ `app.WalkUI` for the onboarding journey) — confirmations answer from
-   the wire, `Show*` methods serialize typed domain results.
-2. Call the same `app.*` functions. Nothing in `internal/app` knows a
-   terminal exists.
-3. Typed outcomes are already the contract: `deploy.UpResult`,
-   `onboard.Report`, `backup.RestorePlan`, `app.Risk`, `app.Offer` are
-   plain data; progress streams over `console.Progress`; every interactive
-   verb also runs non-interactively (`--yes`/`--force`/`--stage`).
-
-Terminal-only surfaces (subprocess streaming via `console.Streams`, raw
-`deploy shell`/`logs`, the spinner) simply stay unimplemented elsewhere —
-the ports never require what a host cannot do.
-
-`internal/onboard` imports the floor directly; deploy is reached through
-the `StepsProbe`/`PsProbe` seams wired by `app.NewResolver` (a
-convention, not a law — the resolver builds a render service directly
-where honest).
-
-The **control-tools** stage is the machine check: the project's generated
-`mise.toml` pins sops, age, and ansible-core (mise's `github:`/`pipx:`
-backends — the only sanctioned install path), while git and rsync are
-floored against the OS. `internal/control` computes it; `domus control
-check|install|uninstall` and this row are the same computation, and the
-env-scoped rows that shell out to those tools block behind it.
-
-The **provision** stage contains the remote machine's preparation: the deploy
-target must run docker before a stack lands on it.
-
-The **mail** verifies the outbound relay. The stage is not purely informational:
-deferring SMTP in the wizard is allowed, but when inconclusive it keeps sign-off
-and `--strict` blocked until the relay is configured AND verified.
-
-The **bootstrap** stage is the first-startup step registry
-(`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Every registered
-step is automated — it carries `Done`+`Run` (LLDAP seed, Seafile first-run
-restart, Immich admin signup, restic init). The human validation checks that
-used to ride along as guidance rows now live in the sign-off guide
-(`how-to/sign-off-the-stack`), so the table and the `--check` exit only speak
-of machine-work. The runner is onboarding-scoped: it is offered by
-the journey and by its own verb, never hooked into `deploy up`, and every
-Run is create-if-not-exists so re-running on a settled stack converges
-nothing. The checklist row judges every registered step.
-
 ## Sign-off
 
 After Domus completes the preparation, installation, and verification of the stack,
