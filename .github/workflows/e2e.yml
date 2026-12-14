@@ -72,10 +72,12 @@ jobs:
         run: mage demo:bootstrap
 
       - name: Add dev.home domains to /etc/hosts
+        # extract service urls from caddy file and insert into hosts
         run: |
-          echo "127.0.0.1 auth.dev.home calendar.dev.home contacts.dev.home \
-            photos.dev.home drive.dev.home wiki.dev.home accounting.dev.home" \
-            | sudo tee -a /etc/hosts
+          domains=$(grep -ohE '[a-z][a-z0-9-]+\.dev\.home' \
+            demo/deploy/configs/caddy/Caddyfile.dev | sort -u | tr '\n' ' ')
+          echo "127.0.0.1 $domains" | sudo tee -a /etc/hosts
+          cat /etc/hosts
 
       - name: Install E2E dependencies
         working-directory: tests/e2e
