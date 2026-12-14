@@ -3,18 +3,34 @@
 // resolution is shared by every domus flow that hands a file to a human:
 // `config edit` launches the editor itself (Open), while flows that delegate
 // launching to a subprocess (sops) take the resolved value via Value so the
-// answer is identical everywhere.
+// answer is identical everywhere. Known GUI editors are normalized with
+// their wait flag so every flow blocks until the file is actually closed.
 package editor
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/dazedword/domus/internal/command"
 	"github.com/dazedword/domus/internal/console"
 )
+
+var guiWaitFlags = map[string]string{
+	"code":              "--wait",
+	"code-insiders":     "--wait",
+	"codium":            "--wait",
+	"codium-insiders":   "--wait",
+	"vscodium":          "--wait",
+	"subl":              "--wait",
+	"sublime_text":      "--wait",
+	"atom":              "--wait",
+	"gedit":             "--wait",
+	"gnome-text-editor": "--wait",
+	"bbedit":            "--wait",
+}
 
 // Command returns the editor as program plus arguments: $VISUAL then
 // $EDITOR (whitespace-split, so multi-word editors like "code -w" work),
@@ -22,10 +38,29 @@ import (
 func Command() []string {
 	for _, name := range []string{"VISUAL", "EDITOR"} {
 		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return strings.Fields(v)
+			return withWaitFlag(strings.Fields(v))
 		}
 	}
 	return []string{"vi"}
+}
+
+// withWaitFlag appends the wait flag for known GUI editors that do not
+// already carry one.
+func withWaitFlag(words []string) []string {
+	flag, isGUI := guiWaitFlags[filepath.Base(words[0])]
+	if !isGUI || hasWaitFlag(words[1:]) {
+		return words
+	}
+	return append(words, flag)
+}
+
+func hasWaitFlag(args []string) bool {
+	for _, a := range args {
+		if a == "-w" || a == "--wait" {
+			return true
+		}
+	}
+	return false
 }
 
 // Value returns the resolved editor as a single string, for subprocesses

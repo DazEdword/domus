@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -77,6 +78,17 @@ func TestManagerRunIncludesStderr(t *testing.T) {
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
 	assert.Equal(t, 3, exitErr.ExitCode())
+}
+
+func TestExitCode(t *testing.T) {
+	m := &Manager{}
+	err := m.Run(context.Background(), "sh", "-c", "exit 200")
+	require.Error(t, err)
+	assert.Equal(t, 200, ExitCode(err))
+
+	// Non-exit errors (and nil) have no code to report.
+	assert.Equal(t, -1, ExitCode(nil))
+	assert.Equal(t, -1, ExitCode(errors.New("exec: not found")))
 }
 
 func TestRunWithEnvIncludesStderr(t *testing.T) {

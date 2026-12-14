@@ -23,7 +23,11 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	var editForce bool
 	edit := &cobra.Command{
 		Use:   "edit",
-		Short: "Edit encrypted secrets in place via SOPS ($EDITOR)",
+		Short: "Edit encrypted secrets in place via SOPS",
+		Long: `Opens the decrypted vault in $VISUAL (then $EDITOR, falling back to
+vi) via SOPS and re-encrypts on save. GUI editors that return immediately
+(code, subl, …) are launched with their wait flag, so the file stays open
+until you close it. Quitting the editor without changes exits cleanly.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sess, err := session()
 			if err != nil {

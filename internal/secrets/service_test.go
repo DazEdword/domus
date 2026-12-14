@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -33,6 +34,13 @@ func (f *fakeExec) RunStream(_ context.Context, opts command.StreamOptions, name
 	f.calls = append(f.calls, recordedCall{Name: name, Args: args, Env: opts.Env, Stderr: opts.Stderr})
 	return f.err
 }
+
+// exitError stands in for *exec.ExitError: command.ExitCode reads it through
+// the same ExitCode() method the real type satisfies.
+type exitError struct{ code int }
+
+func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
+func (e exitError) ExitCode() int { return e.code }
 
 const testSopsYAML = `creation_rules:
   - path_regex: secrets\.dev\.enc\.(yaml|json)$
@@ -151,6 +159,49 @@ func TestEditDefaultsEditorToVi(t *testing.T) {
 
 	require.Len(t, fe.calls, 1)
 	assert.Equal(t, "vi", fe.calls[0].Env["EDITOR"])
+}
+
+// TestEditWaitsForGuiEditors is the regression guard for EDITOR=code: a GUI
+// editor must reach sops with its wait flag, otherwise sops reads back an
+// untouched temp file and the edit is silently lost.
+func TestEditWaitsForGuiEditors(t *testing.T) {
+	svc, fe, root, _ := newTestService(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml"), []byte("enc\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", "dev", "keys.txt"), []byte("key\n"), 0o600))
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "code")
+
+	require.NoError(t, svc.Edit(context.Background(), "dev"))
+
+	require.Len(t, fe.calls, 1)
+	assert.Equal(t, "code --wait", fe.calls[0].Env["EDITOR"])
+	assert.Equal(t, "code --wait", fe.calls[0].Env["VISUAL"])
+}
+
+// TestEditUnchangedIsGraceful: sops signals "editor closed without changes"
+// with exit code 200. That is a normal cancel, not a failure.
+func TestEditUnchangedIsGraceful(t *testing.T) {
+	svc, fe, root, rec := newTestService(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml"), []byte("enc\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", "dev", "keys.txt"), []byte("key\n"), 0o600))
+	fe.err = exitError{code: 200}
+
+	require.NoError(t, svc.Edit(context.Background(), "dev"))
+
+	assert.Contains(t, rec.Output(), "No changes made")
+}
+
+func TestEditOtherFailureSurfaces(t *testing.T) {
+	svc, fe, root, rec := newTestService(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml"), []byte("enc\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", "dev", "keys.txt"), []byte("key\n"), 0o600))
+	fe.err = exitError{code: 1}
+
+	err := svc.Edit(context.Background(), "dev")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sops edit failed")
+	assert.NotContains(t, rec.Output(), "No changes made")
 }
 
 func TestEditMissingEncryptedFile(t *testing.T) {
