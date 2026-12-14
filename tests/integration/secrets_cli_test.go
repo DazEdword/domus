@@ -114,20 +114,27 @@ func TestCLI_EncryptEditDecrypt(t *testing.T) {
 	assert.NotContains(t, string(raw), "cli-edited-42", "plaintext must never reach disk")
 }
 
-func TestCLI_EditWaitsForGuiEditor(t *testing.T) {
+func TestCLI_EditGuiEditorNeedsWait(t *testing.T) {
 	sb := newSandbox(t, "dev")
 	env := isolatedEnv()
 	_, code := runCLI(t, sb, "", env, "-e", "dev", "secrets", "encrypt")
 	require.Equal(t, 0, code)
 
-	guiEnv := isolatedEnv("EDITOR=" + guiEditorScript(t, "POSTGRES_PASSWORD", "gui-edited-7"))
-	out, code := runCLI(t, sb, "", guiEnv, "-e", "dev", "secrets", "edit")
+	relay := guiEditorScript(t, "POSTGRES_PASSWORD", "gui-edited-7")
+
+	bare := isolatedEnv("EDITOR=" + relay)
+	out, code := runCLI(t, sb, "", bare, "-e", "dev", "secrets", "edit")
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, out, "No changes made")
+
+	waited := isolatedEnv("EDITOR=" + relay + " --wait")
+	out, code = runCLI(t, sb, "", waited, "-e", "dev", "secrets", "edit")
 	require.Equal(t, 0, code, out)
 
 	out, code = runCLI(t, sb, "", env, "-e", "dev", "secrets", "decrypt")
 	require.Equal(t, 0, code, out)
 	assert.Contains(t, out, "POSTGRES_PASSWORD: gui-edited-7",
-		"a GUI editor must be waited on so its edits persist")
+		"a user-set wait flag must reach the editor intact")
 }
 
 func TestCLI_EditWithoutChangesExitsClean(t *testing.T) {

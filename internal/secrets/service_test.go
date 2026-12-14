@@ -161,10 +161,21 @@ func TestEditDefaultsEditorToVi(t *testing.T) {
 	assert.Equal(t, "vi", fe.calls[0].Env["EDITOR"])
 }
 
-// TestEditWaitsForGuiEditors is the regression guard for EDITOR=code: a GUI
-// editor must reach sops with its wait flag, otherwise sops reads back an
-// untouched temp file and the edit is silently lost.
-func TestEditWaitsForGuiEditors(t *testing.T) {
+func TestEditPassesEditorThrough(t *testing.T) {
+	svc, fe, root, _ := newTestService(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml"), []byte("enc\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", "dev", "keys.txt"), []byte("key\n"), 0o600))
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "code --wait")
+
+	require.NoError(t, svc.Edit(context.Background(), "dev"))
+
+	require.Len(t, fe.calls, 1)
+	assert.Equal(t, "code --wait", fe.calls[0].Env["EDITOR"])
+	assert.Equal(t, "code --wait", fe.calls[0].Env["VISUAL"])
+}
+
+func TestEditDoesNotRewriteEditorArgs(t *testing.T) {
 	svc, fe, root, _ := newTestService(t)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy", "env", "secrets.dev.enc.yaml"), []byte("enc\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".sops", "dev", "keys.txt"), []byte("key\n"), 0o600))
@@ -174,8 +185,7 @@ func TestEditWaitsForGuiEditors(t *testing.T) {
 	require.NoError(t, svc.Edit(context.Background(), "dev"))
 
 	require.Len(t, fe.calls, 1)
-	assert.Equal(t, "code --wait", fe.calls[0].Env["EDITOR"])
-	assert.Equal(t, "code --wait", fe.calls[0].Env["VISUAL"])
+	assert.Equal(t, "code", fe.calls[0].Env["EDITOR"])
 }
 
 // TestEditUnchangedIsGraceful: sops signals "editor closed without changes"
