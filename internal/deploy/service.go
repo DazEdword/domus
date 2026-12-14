@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -44,6 +45,11 @@ type UpResult struct {
 	Containers []compose.ContainerSummary
 	Health     compose.HealthReport
 	Remote     bool
+	// Domains is the through-the-edge verification pass: one check per
+	// internal access URL, run only when Up waited for health. Empty
+	// means the pass never ran (no wait, or no internal URLs) — callers
+	// must read it as "no verdict", never as "all good".
+	Domains []DomainCheck
 }
 
 // StatusResult is the typed payload of Ps and Health: the container list for
@@ -68,6 +74,12 @@ type Service struct {
 
 	// Compose creates a compose manager; host "" targets the local daemon.
 	Compose func(host string) (ComposeAPI, error)
+
+	// HTTPClient builds the client for the through-the-edge domain
+	// verification (nil-safe: defaults to NewProbeClient, which relaxes
+	// TLS only for `tls: internal` environments). Tests inject canned
+	// transports so cold-path retries never wait on real time.
+	HTTPClient func(cfg *config.Deployment) *http.Client
 
 	// Wait blocks for the given duration (overridable in tests).
 	Wait func(ctx context.Context, d time.Duration)
@@ -103,6 +115,7 @@ func NewService(paths project.Paths, progress console.Progress, streams console.
 			}
 			return compose.NewManagerWithHost(paths.ProjectRoot, host)
 		},
+		HTTPClient: NewProbeClient,
 		Wait: func(ctx context.Context, d time.Duration) {
 			select {
 			case <-ctx.Done():
@@ -209,36 +222,45 @@ func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult,
 
 	s.prog().Step("Deploying " + envName + " Environment")
 
+	var res *UpResult
 	if s.useRemote(cfg) {
 		containers, report, err := s.deployRemote(ctx, cfg, wait)
 		if err != nil {
 			return nil, err
 		}
-		return &UpResult{Deployment: cfg, Containers: containers, Health: report, Remote: true}, nil
+		res = &UpResult{Deployment: cfg, Containers: containers, Health: report, Remote: true}
+	} else {
+		cm, secrets, err := s.localStack(ctx, envName)
+		if err != nil {
+			return nil, err
+		}
+
+		s.prog().Step("Building/Pulling Docker Images")
+		if err := cm.Pull(ctx, envName, secrets); err != nil {
+			return nil, err
+		}
+		s.prog().Success("Docker images updated")
+
+		s.prog().Step("Starting Services")
+		if err := cm.Up(ctx, envName, secrets); err != nil {
+			return nil, err
+		}
+		s.prog().Success("Services started")
+
+		containers, report, err := s.awaitHealthy(ctx, cm, envName, secrets, wait)
+		if err != nil {
+			return nil, err
+		}
+		res = &UpResult{Deployment: cfg, Containers: containers, Health: report}
 	}
 
-	cm, secrets, err := s.localStack(ctx, envName)
-	if err != nil {
-		return nil, err
+	// Containers healthy is the process truth; the edge pass is the
+	// family's truth. Only a waited deploy has a settled verdict to
+	// verify — --no-wait returns before the stack is even promised green.
+	if wait {
+		res.Domains = s.VerifyDomains(ctx, cfg)
 	}
-
-	s.prog().Step("Building/Pulling Docker Images")
-	if err := cm.Pull(ctx, envName, secrets); err != nil {
-		return nil, err
-	}
-	s.prog().Success("Docker images updated")
-
-	s.prog().Step("Starting Services")
-	if err := cm.Up(ctx, envName, secrets); err != nil {
-		return nil, err
-	}
-	s.prog().Success("Services started")
-
-	containers, report, err := s.awaitHealthy(ctx, cm, envName, secrets, wait)
-	if err != nil {
-		return nil, err
-	}
-	return &UpResult{Deployment: cfg, Containers: containers, Health: report}, nil
+	return res, nil
 }
 
 // awaitHealthy samples compose ps once (--no-wait) or polls it to the

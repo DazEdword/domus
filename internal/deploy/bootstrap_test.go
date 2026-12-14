@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,11 +22,13 @@ import (
 // validate in the sign-off guide, not the registry.
 var knownStepServices = map[string]bool{
 	"auth": true, "drive": true, "photos": true, "backup": true,
+	"db": true, // the shared postgres cluster: no URL, but a real first-startup surface
 }
 
 // registryIDs pins the steps registered in this build: a new step must
 // land here beside its Done/Run tests.
 var registryIDs = map[string]bool{
+	"pg-databases":    true,
 	"lldap-admin":     true,
 	"seafile-restart": true,
 	"photos-admin":    true,
@@ -104,6 +107,90 @@ func TestStepStatusProbePaths(t *testing.T) {
 		assert.Equal(t, StepUnknown, status)
 		assert.Equal(t, "unverified", status.String())
 	})
+}
+
+func pgDeps(dbs, exts []string, dbErr, extErr error) StepDeps {
+	return StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
+		if service != "postgres" || cmd[0] != "sh" || cmd[1] != "-c" {
+			panic("pg probe must list databases via sh -c inside postgres, got " + service)
+		}
+		if cmd[2] == pgListDatabases {
+			return strings.Join(dbs, "\n"), dbErr
+		}
+		return strings.Join(exts, "\n"), extErr
+	}}
+}
+
+func TestPGDatabasesDone(t *testing.T) {
+	all := []string{"postgres", "template1", "authelia", "immich", "affine", "firefly", "kitchenowl", "lldap"}
+	both := []string{"vector", "vchord"}
+
+	t.Run("complete cluster is done", func(t *testing.T) {
+		got, err := stepPGDatabases().Done(context.Background(), pgDeps(all, both, nil, nil))
+		require.NoError(t, err)
+		assert.True(t, got)
+	})
+
+	t.Run("conditional databases are only expected when their vault password is set", func(t *testing.T) {
+		// Same missing databases, no passwords: the init script skipped
+		// them too, so the row is legitimately done.
+		deps := pgDeps([]string{"authelia", "immich", "affine"}, both, nil, nil)
+		got, err := stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.True(t, got)
+
+		deps.Vault = map[string]string{"FIREFLY_DB_PASSWORD": "x"}
+		got, err = stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.False(t, got, "the vault promises firefly: the row is open, not done")
+	})
+
+	t.Run("half-created init: databases without the immich extensions", func(t *testing.T) {
+		deps := pgDeps(all, []string{"vector"}, nil, nil)
+		got, err := stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.False(t, got, "vchord missing is repairable, so open — not unknown")
+	})
+
+	t.Run("a dead listing is unknown, never open", func(t *testing.T) {
+		_, err := stepPGDatabases().Done(context.Background(), pgDeps(nil, nil, assert.AnError, nil))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "did not answer")
+
+		_, err = stepPGDatabases().Done(context.Background(), pgDeps(all, nil, nil, assert.AnError))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "extension listing failed")
+	})
+}
+
+func TestPGDatabasesRun(t *testing.T) {
+	t.Run("re-runs the idempotent init script", func(t *testing.T) {
+		var got []string
+		deps := StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
+			got = append(got, service+" "+strings.Join(cmd, " "))
+			return "PostgreSQL initialization complete.", nil
+		}}
+		require.NoError(t, stepPGDatabases().Run(context.Background(), deps))
+		assert.Equal(t, []string{"postgres bash /docker-entrypoint-initdb.d/init-databases.sh"}, got)
+	})
+
+	t.Run("failure carries the script's own diagnosis", func(t *testing.T) {
+		deps := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
+			return "Verifying PostgreSQL initialization...\nPostgreSQL initialization INCOMPLETE — missing: kitchenowl",
+				errors.New("exit status 1")
+		}}
+		err := stepPGDatabases().Run(context.Background(), deps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "INCOMPLETE — missing: kitchenowl")
+	})
+}
+
+func TestStepsDatabasesLead(t *testing.T) {
+	// The cascade this step exists to break: postgres half-initialized,
+	// then lldap/immich/affine each failing as mysteries. Databases first.
+	steps := Steps(nil)
+	require.NotEmpty(t, steps)
+	assert.Equal(t, "pg-databases", steps[0].ID)
 }
 
 // ---------------------------------------------------------------------------
@@ -387,23 +474,38 @@ func TestImmichNameFallsBackToEmail(t *testing.T) {
 
 func TestResticProbe(t *testing.T) {
 	cases := []struct {
-		name    string
-		out     string
-		execErr error
-		want    bool
-		wantErr string
+		name     string
+		out      string
+		execErr  error
+		mountOut string
+		mountErr error
+		want     bool
+		wantErr  string
 	}{
 		{name: "repo answers with a config", out: "version 4\nid abc\n", want: true},
 		{name: "restic names the remedy", execErr: errors.New("exit status 1: did you forget to run 'restic init'?")},
 		{name: "config does not exist", execErr: errors.New("Create(read): config does not exist")},
 		{name: "transport failure is no verdict", execErr: errors.New("connection reset by peer"), wantErr: "probe failed"},
+		{
+			name:     "repo ready but mounts drifted is unverified, not done",
+			out:      "version 4\nid abc\n",
+			mountErr: errors.New("exit status 1: FATAL: the compose file mounts these into restic-scheduler but they are absent in the running container: /data/seafile"),
+			wantErr:  "mount contract violated",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
 				assert.Equal(t, "restic-scheduler", service)
-				assert.Equal(t, []string{"restic", "cat", "config"}, cmd)
-				return tc.out, tc.execErr
+				switch cmd[0] {
+				case "restic":
+					assert.Equal(t, []string{"restic", "cat", "config"}, cmd)
+					return tc.out, tc.execErr
+				default:
+					// the mount contract is verified by its owner, the script.
+					assert.Equal(t, []string{"/usr/local/bin/run-backup.sh", "--check"}, cmd)
+					return tc.mountOut, tc.mountErr
+				}
 			}}
 			got, err := stepBackupInit().Done(context.Background(), deps)
 			if tc.wantErr != "" {
@@ -418,25 +520,37 @@ func TestResticProbe(t *testing.T) {
 }
 
 func TestResticInitRun(t *testing.T) {
-	var called []string
-	deps := StepDeps{Exec: func(_ context.Context, _ string, cmd []string) (string, error) {
-		called = cmd
-		return "create exclusive /data/keys/abc: file already exists", nil
-	}}
+	// execScript routes the step's two execs (init, mount check) from a
+	// table so each case reads as one scenario.
+	execScript := func(t *testing.T, initOut string, initErr, mountErr error) (*[]string, StepDeps) {
+		t.Helper()
+		var called []string
+		return &called, StepDeps{Exec: func(_ context.Context, _ string, cmd []string) (string, error) {
+			called = append(called, strings.Join(cmd, " "))
+			if cmd[0] == "restic" {
+				return initOut, initErr
+			}
+			return "", mountErr
+		}}
+	}
+
+	called, deps := execScript(t, "create exclusive /data/keys/abc: file already exists", nil, nil)
 	require.NoError(t, stepBackupInit().Run(context.Background(), deps))
-	assert.Equal(t, []string{"restic", "init"}, called)
+	assert.Equal(t, []string{"restic init", "/usr/local/bin/run-backup.sh --check"}, *called)
 
 	// "already initialized" arriving as an error (restic's own wording,
-	// exit non-zero) is the converged state, not a failure.
-	converged := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
-		return "", errors.New("exit status 1: repository already initialized")
-	}}
+	// exit non-zero) is the converged state, not a failure — and the
+	// mount check still runs.
+	_, converged := execScript(t, "", errors.New("exit status 1: repository already initialized"), nil)
 	require.NoError(t, stepBackupInit().Run(context.Background(), converged))
 
-	bad := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
-		return "", errors.New("authorization failure")
-	}}
+	_, bad := execScript(t, "", errors.New("authorization failure"), nil)
 	assert.Error(t, stepBackupInit().Run(context.Background(), bad))
+
+	_, drifted := execScript(t, "", nil, errors.New("exit status 1: FATAL: ... /data/seafile_db"))
+	err := stepBackupInit().Run(context.Background(), drifted)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "domus deploy up", "the failure ships the recreation order, since re-running cannot fix drift")
 }
 
 // ---------------------------------------------------------------------------
@@ -471,6 +585,41 @@ func TestSeafileRestart(t *testing.T) {
 
 	failing := StepDeps{RestartService: func(context.Context, string) error { return assert.AnError }}
 	assert.ErrorIs(t, stepSeafileRestart().Run(context.Background(), failing), assert.AnError)
+
+	t.Run("the restart is verified through the proxy, not just issued", func(t *testing.T) {
+		oldGrace, oldBeat := stepVerifyGrace, verifyBeat
+		stepVerifyGrace, verifyBeat = 100*time.Millisecond, time.Millisecond
+		t.Cleanup(func() { stepVerifyGrace, verifyBeat = oldGrace, oldBeat })
+
+		live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer live.Close()
+
+		var restarted string
+		deps := StepDeps{
+			RestartService: func(_ context.Context, service string) error { restarted = service; return nil },
+			AccessURLs:     map[string]string{"Drive": live.URL},
+			HTTP:           live.Client(),
+		}
+		require.NoError(t, stepSeafileRestart().Run(context.Background(), deps))
+		assert.Equal(t, "seafile", restarted)
+
+		dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer dead.Close()
+
+		deps = StepDeps{
+			RestartService: func(context.Context, string) error { return nil },
+			AccessURLs:     map[string]string{"Drive": dead.URL},
+			HTTP:           dead.Client(),
+		}
+		err := stepSeafileRestart().Run(context.Background(), deps)
+		require.Error(t, err, "a restart that leaves 502s is not a done step")
+		assert.Contains(t, err.Error(), "HTTP 502")
+		assert.Contains(t, err.Error(), "domus deploy logs seafile", "the error ships its own next command")
+	})
 }
 
 func TestAdminCandidatesFromManifest(t *testing.T) {

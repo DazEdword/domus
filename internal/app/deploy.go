@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
@@ -42,12 +44,47 @@ func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOpti
 			return false, err
 		}
 	}
+	if err := resourcePreflight(ctx, s, svc, cfg); err != nil {
+		return false, err
+	}
 	res, err := svc.Up(ctx, envName, opts.Wait)
 	if err != nil {
 		return false, err
 	}
 	s.UI.ShowDeployOutcome(res)
+	// A waited deploy ends with the edge's checks
+	if failed := deploy.FailingDomains(res.Domains); len(failed) > 0 {
+		names := make([]string, 0, len(failed))
+		for _, c := range failed {
+			names = append(names, fmt.Sprintf("%s → %s (%s)", c.Label, c.URL, c.Answer()))
+		}
+		return true, fmt.Errorf("%s deployed, but %d domain(s) fail behind the proxy: %s — the containers report healthy, the route does not serve; inspect: domus deploy logs -e %s",
+			envName, len(failed), strings.Join(names, "; "), envName)
+	}
 	return true, nil
+}
+
+// resourcePreflight grades the environment's memory limits against the
+// target host before any container starts. A guaranteed-OOM stack fails the
+// deploy with the numbers named; a merely oversubscribed one warns and
+// proceeds, because limits are caps, not reservations. A host that cannot
+// answer the probe is no verdict at all — the deploy continues, and the
+// health tail keeps its own honest deadline.
+func resourcePreflight(ctx context.Context, s *Session, svc *deploy.Service, cfg *config.Deployment) error {
+	mem, err := svc.HostMemory(ctx, cfg.Name)
+	if err != nil {
+		// A host with no meminfo to read (non-Linux dev box) is nothing to
+		// report; anything stranger deserves one honest line.
+		if !errors.Is(err, os.ErrNotExist) {
+			s.UI.Note("resource preflight unavailable — " + err.Error() + " (continuing)")
+		}
+		return nil
+	}
+	warnings, fatal := deploy.AssessResourceFit(cfg, mem)
+	for _, w := range warnings {
+		s.UI.Warn(w)
+	}
+	return fatal
 }
 
 // DeployDown stops the environment's stack behind the protected-environment

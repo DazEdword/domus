@@ -103,11 +103,16 @@ func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
 	return StepOpen, nil
 }
 
-// Steps returns the ordered registry: identity, then applications, then
-// backups. The backup step appears only when restic is enabled — or when
-// cfg is nil (degraded table), so its row stays visible as unverified.
+// Steps returns the ordered registry: databases, then identity, then
+// applications, then backups. The database step leads because every step
+// below needs its schema home — and a bootstrap that died mid-init is
+// exactly the damage the rest of the registry would otherwise inherit as
+// mystery app failures. The backup step appears only when restic is
+// enabled — or when cfg is nil (degraded table), so its row stays visible
+// as unverified.
 func Steps(cfg *config.Deployment) []Step {
 	steps := []Step{
+		stepPGDatabases(),
 		stepLLDAPSeed(),
 		stepSeafileRestart(),
 		stepPhotosAdmin(),
@@ -117,6 +122,83 @@ func Steps(cfg *config.Deployment) []Step {
 		steps = append(steps, stepBackupInit())
 	}
 	return steps
+}
+
+// pgListDatabases / pgListImmichExtensions ask the live cluster from
+// inside the postgres container over its Unix socket (POSTGRES_USER is
+// the container's own compose-injected env). They are READ-ONLY listing
+// queries; the repair path is the idempotent init script itself.
+const (
+	pgListDatabases        = `psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database"`
+	pgListImmichExtensions = `psql -U "$POSTGRES_USER" -d immich -Atc "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'vchord')"`
+)
+
+// expectedPGDatabases mirrors configs/postgresql/init-databases.sh:
+// authelia, immich and affine always; lldap, firefly and kitchenowl only
+// when their passwords reach the container (same conditions, same vault
+// keys). Change one side and the script's own end-of-run verification
+// names the drift — keep them in step deliberately.
+func expectedPGDatabases(d StepDeps) []string {
+	dbs := []string{"authelia", "immich", "affine"}
+	for _, c := range []struct{ env, db string }{
+		{"LLDAP_DB_PASSWORD", "lldap"},
+		{"FIREFLY_DB_PASSWORD", "firefly"},
+		{"KITCHENOWL_DB_PASSWORD", "kitchenowl"},
+	} {
+		if d.Vault[c.env] != "" {
+			dbs = append(dbs, c.db)
+		}
+	}
+	return dbs
+}
+
+func stepPGDatabases() Step {
+	return Step{
+		ID: "pg-databases", Service: "db", Title: "Finish the PostgreSQL databases and extensions",
+		Guidance: "An interrupted first init (an OOM-killed postgres mid-migration) can leave databases " +
+			"or immich's vector/vchord extensions half-created. domus re-runs the init script inside the " +
+			"postgres container: create-if-not-exists, never destructive, and the script ENDS by naming " +
+			"anything still missing. By hand: domus deploy shell postgres -e <env> → " +
+			"bash /docker-entrypoint-initdb.d/init-databases.sh.",
+		Done: probePGDatabases,
+		Run: func(ctx context.Context, d StepDeps) error {
+			out, err := d.Exec(ctx, "postgres", []string{"bash", "/docker-entrypoint-initdb.d/init-databases.sh"})
+			if err != nil {
+				// The script's own section echoes and INCOMPLETE line carry
+				// the diagnosis; hand them to the operator verbatim.
+				return fmt.Errorf("postgres init re-run failed: %w — %s", err, strings.TrimSpace(out))
+			}
+			return nil
+		},
+	}
+}
+
+func probePGDatabases(ctx context.Context, d StepDeps) (bool, error) {
+	out, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListDatabases})
+	if err != nil {
+		return false, fmt.Errorf("postgres did not answer the database listing — is it up? %w", err)
+	}
+	live := map[string]bool{}
+	for _, name := range strings.Fields(out) {
+		live[name] = true
+	}
+	for _, db := range expectedPGDatabases(d) {
+		if !live[db] {
+			// A repairable gap is OPEN (the Run closes it), never an error.
+			return false, nil
+		}
+	}
+	exts, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListImmichExtensions})
+	if err != nil {
+		return false, fmt.Errorf("immich database exists but its extension listing failed: %w", err)
+	}
+	hay := " " + strings.Join(strings.Fields(exts), " ") + " "
+	for _, want := range []string{"vector", "vchord"} {
+		if !strings.Contains(hay, " "+want+" ") {
+			return false, nil // half-created init: databases without extensions
+		}
+	}
+	return true, nil
 }
 
 // lldapListingScript logs in as the directory admin with the container's own
@@ -397,18 +479,37 @@ func immichPost(ctx context.Context, d StepDeps, path, body string) (int, string
 func stepBackupInit() Step {
 	return Step{
 		ID: "backup-init", Service: "backup", Title: "Initialize the backup repository",
-		Guidance: "domus runs restic init inside restic-scheduler (idempotent). By hand: " +
-			"domus deploy bootstrap -e <env> offers this step; confirm it, then domus backup list -e <env> " +
-			"proves the repository answers.",
-		Done: probeResticRepo,
+		Guidance: "domus runs restic init inside restic-scheduler (idempotent), then asks the backup " +
+			"script itself (run-backup.sh --check) whether every declared data mount is present. " +
+			"Missing mounts mean the running container predates the compose config: 'domus deploy up' " +
+			"recreates it. By hand: domus deploy bootstrap -e <env> offers this step; confirm it, then " +
+			"domus backup list -e <env> proves the repository answers.",
+		Done: func(ctx context.Context, d StepDeps) (bool, error) {
+			ok, err := probeResticRepo(ctx, d)
+			if err != nil || !ok {
+				return ok, err
+			}
+
+			if drift := verifyBackupMounts(ctx, d); drift != nil {
+				return false, drift
+			}
+			return true, nil
+		},
 		Run: func(ctx context.Context, d StepDeps) error {
 			out, err := d.Exec(ctx, "restic-scheduler", []string{"restic", "init"})
-			if err != nil && resticAlreadyInitialized(out+err.Error()) {
-				return nil // converged between probe and run
+			if err != nil && !resticAlreadyInitialized(out+err.Error()) {
+				return err
 			}
-			return err
+			return verifyBackupMounts(ctx, d)
 		},
 	}
+}
+
+func verifyBackupMounts(ctx context.Context, d StepDeps) error {
+	if _, err := d.Exec(ctx, "restic-scheduler", []string{"/usr/local/bin/run-backup.sh", "--check"}); err != nil {
+		return fmt.Errorf("backup mount contract violated (recreate restic-scheduler with 'domus deploy up'): %w", err)
+	}
+	return nil
 }
 
 func probeResticRepo(ctx context.Context, d StepDeps) (bool, error) {
@@ -439,8 +540,9 @@ const seafileSettingsProbe = `grep -q '^ENABLE_OAUTH = True' /shared/seafile/con
 func stepSeafileRestart() Step {
 	return Step{
 		ID: "seafile-restart", Service: "drive", Title: "Restart Seafile after first-run init",
-		Guidance: "Seafile's first boot overwrites the OAuth settings fragment; one restart re-applies it. " +
-			"domus runs it once, when the probe says the fragment is missing. By hand: docker restart seafile.",
+		Guidance: "Seafile's first boot overwrites the OAuth settings fragment; one restart re-applies it, " +
+			"and the step then waits for the drive URL to answer through the proxy (non-5xx) before it " +
+			"reports done. A restart that leaves 502s is a failure.",
 		Done: func(ctx context.Context, d StepDeps) (bool, error) {
 			out, err := d.Exec(ctx, "seafile", []string{"sh", "-c", seafileSettingsProbe})
 			if err != nil {
@@ -456,7 +558,24 @@ func stepSeafileRestart() Step {
 			}
 		},
 		Run: func(ctx context.Context, d StepDeps) error {
-			return d.RestartService(ctx, "seafile")
+			if err := d.RestartService(ctx, "seafile"); err != nil {
+				return err
+			}
+			url := d.AccessURLs["Drive"]
+			if url == "" {
+				// Nothing to verify against: the flow's post-run Done
+				// probe still decides the row, and an env without a
+				// Drive URL (custom access_urls) is told nothing false.
+				return nil
+			}
+			if d.HTTP == nil {
+				return fmt.Errorf("seafile-restart: restarted, but no HTTP client is wired to verify the drive route")
+			}
+			check := verifyDomain(ctx, d.HTTP, "Drive", url, time.Now().Add(stepVerifyGrace))
+			if !check.OK {
+				return fmt.Errorf("seafile restarted but %s still answers %s behind the proxy — check 'domus deploy logs seafile'", url, check.Answer())
+			}
+			return nil
 		},
 	}
 }

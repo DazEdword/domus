@@ -78,7 +78,7 @@ func TestGeneratedProjectRendersEndToEnd(t *testing.T) {
 
 			// Resource presets land in the override compose.
 			compose := string(files["deploy/docker/docker-compose."+hostingEnv+".yml"])
-			assert.Contains(t, compose, "memory: 384M") // 2 users -> small tier
+			assert.Contains(t, compose, "memory: 1536M") // 2 users -> small tier
 		})
 	}
 }

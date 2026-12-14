@@ -192,6 +192,7 @@ services:
       - seafile_data:/shared
       - ../configs/seafile/seahub_oauth.py:/etc/seafile/seahub_oauth.py:ro
       - ../configs/seafile/entrypoint.sh:/etc/seafile/entrypoint.sh:ro
+      - ../configs/seafile/db_check.py:/etc/seafile/db_check.py:ro
     entrypoint:
       - bash
       - /etc/seafile/entrypoint.sh
@@ -473,6 +474,7 @@ services:
       - B2_ACCOUNT_ID=${B2_ACCOUNT_ID}
       - B2_ACCOUNT_KEY=${B2_ACCOUNT_KEY}
       - PGPASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_USER=${POSTGRES_USER:-{{ .Shared.Postgres.User }}}
       - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
     entrypoint: ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
     command: ["supercronic", "/etc/crontab"]

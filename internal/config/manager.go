@@ -404,6 +404,20 @@ func (d Deployment) URL(service string) string {
 	return "https://" + host
 }
 
+func (d *Deployment) InternalAccessURLs() map[string]string {
+	if len(d.AccessURLs) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(d.AccessURLs))
+	for label, url := range d.AccessURLs {
+		out[label] = url
+	}
+	for name := range d.ExternalServices {
+		delete(out, accessLabel(name))
+	}
+	return out
+}
+
 // resolve fills derived defaults (access URLs) on a loaded environment.
 // Subdomains come from Shared (injected by Manager.loadConfigs); access
 // URLs derive from them unless the environment declares access_urls.

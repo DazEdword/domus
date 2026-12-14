@@ -2,10 +2,8 @@ package app
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/dazedword/domus/internal/compose"
@@ -292,19 +290,6 @@ func bootstrapDeps(ctx context.Context, s *Session, envName string) (deploy.Step
 		RestartService: func(c context.Context, service string) error {
 			return svc.RestartService(c, envName, service)
 		},
-		HTTP: bootstrapHTTP(cfg),
+		HTTP: deploy.NewProbeClient(cfg),
 	}, nil
-}
-
-// bootstrapHTTP builds the probes' client. `tls: internal` environments
-// run on self-signed certificates by definition — dev.home hostnames
-// live in /etc/hosts, not in any trust store — so verification is
-// relaxed exactly there, never for ACME or deSEC deployments.
-func bootstrapHTTP(cfg *config.Deployment) *http.Client {
-	tr := &http.Transport{}
-	if cfg != nil && cfg.TLS == "internal" {
-		//nolint:gosec // self-signed internal stacks are the documented TLS mode
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	}
-	return &http.Client{Timeout: 15 * time.Second, Transport: tr}
 }
