@@ -226,6 +226,10 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 		t.Focused.ErrorMessage = t.Focused.ErrorMessage.Foreground(errColor)
 		t.Focused.TextInput.Prompt = t.Focused.TextInput.Prompt.Foreground(info)
 
+		t.Focused.NoteTitle = t.Focused.NoteTitle.Foreground(info).Bold(true).
+			MarginBottom(1)
+		t.Blurred.NoteTitle = t.Blurred.NoteTitle.Foreground(info).Bold(true)
+
 		// huh styles a confirm's CHOSEN answer with FocusedButton and the
 		// other with BlurredButton (keyed on value, not focus): highlighted
 		// vs. plain text is the "which did I pick" signal. Both sets get

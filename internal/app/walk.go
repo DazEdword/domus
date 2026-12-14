@@ -104,6 +104,11 @@ var stageAsk = map[onboard.ID]askShape{
 		purpose: "Names the required keys that are unset, then opens the editor; SOPS re-encrypts on save.",
 		inside:  true,
 	},
+	onboard.Mail: {
+		title:   "Verify %s's mail config?",
+		purpose: "Dials the configured SMTP relay and verifies the handshake works.",
+		docs:    "What to gather, provider quirks, and SPF/DKIM: " + DocsSMTP,
+	},
 	onboard.Provision: {
 		title:   "Provision the %s host?",
 		purpose: "Runs the first-run Ansible playbook — installs docker, creates the admin user, hardens ssh and the firewall. It assumes root SSH on port 22.",
@@ -298,8 +303,8 @@ func (w *walk) loop(ctx context.Context) error {
 				// The fork is behind them: the journey promised dev
 				// first, so it is neither asked nor walked after prod.
 				w.skipEnv(rep, next.Env)
-				w.note("A real deployment has already started — the " + next.Env +
-					" trial moment has passed. To walk it anyway: domus onboard -e " + next.Env)
+				w.note("An existing non-dev deployment been detected as already started. Skipping the " + next.Env +
+					" trial. To walk it anyway: domus onboard -e " + next.Env)
 				continue
 			}
 			run, err := w.ask(trialOffer(next, rep))
@@ -595,9 +600,9 @@ func (w *walk) needsPermission(envName string) bool {
 // link. The dial runs only after a yes.
 func entryOffer(envName, target string) Offer {
 	return Offer{
-		Title:   "Getting ready to deploy " + envName + " on " + target + " — continue?",
-		Purpose: "Every remaining " + envName + " row targets that host: the vault it gets sealed for, the daemon docker is dialed through, the stack that runs there. Domus will first prove ssh access — as " + target + ", or, on a never-provisioned host, as root on port 22.",
-		Detail:  "Deployment requirements and pre-flight proofs: " + DocsDeploy,
+		Title:   "Getting ready to deploy " + envName + " on " + target + ". Continue?",
+		Purpose: "Every remaining " + envName + " action targets that host. Domus will first prove ssh access as " + target + ", or, on a never-provisioned host, as root on port 22.",
+		Detail:  "Deployment requirements and pre-flight checks: " + DocsDeploy,
 		Affirm:  "Continue",
 	}
 }

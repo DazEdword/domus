@@ -165,8 +165,8 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 	r := NewResolver(project.At(root), userCfg)
 	rep := r.Check(context.Background())
 
-	// 4 non-env rows + 5 env-scoped stages × 2 environments.
-	require.Len(t, rep, 4+5*2)
+	// 4 non-env rows + 6 env-scoped stages × 2 environments.
+	require.Len(t, rep, 4+6*2)
 
 	projectRow := rowFor(t, rep, Project, "")
 	assert.Equal(t, Done, projectRow.Status)
@@ -190,6 +190,12 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 		sec := rowFor(t, rep, Secrets, envName)
 		assert.Equal(t, Blocked, sec.Status)
 		assert.Equal(t, "waiting on generation", sec.Detail)
+
+		// Mail waits on the vault like everything downstream of it: the
+		// relay handshake needs the decrypted password.
+		mail := rowFor(t, rep, Mail, envName)
+		assert.Equal(t, Blocked, mail.Status)
+		assert.Equal(t, "waiting on generation", mail.Detail)
 
 		// Provisioning needs the generated ansible tree as much as the
 		// vault needs sops: with the tree unrendered the row is blocked,

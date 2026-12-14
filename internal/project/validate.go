@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -79,6 +80,20 @@ func validateHostLabels(host string) error {
 		if !domainLabelPattern.MatchString(label) {
 			return fmt.Errorf("label %q: letters, digits and interior hyphens only, 1-63 characters", label)
 		}
+	}
+	return nil
+}
+
+// ValidatePort is the wizard guard for the raw port string: a plain
+// decimal in the legal range, nothing else (the scheme, the host, and
+// the brackets all belong to other prompts).
+func ValidatePort(raw string) error {
+	p, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return errors.New("a port number (587 or 465 at most relays)")
+	}
+	if p < 1 || p > 65535 {
+		return errors.New("a port between 1 and 65535")
 	}
 	return nil
 }

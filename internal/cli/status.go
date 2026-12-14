@@ -23,8 +23,8 @@ Rows read:
 --strict exits non-zero when a required stage is missing or blocked,
 for scripts and CI; the informational user-config row never fails.
 -e narrows the environment-scoped rows to one environment. --fast
-skips remote deployment probes — each one dials the remote Docker
-daemon over SSH; local listings are cheap and always run.`,
+skips the probes that dial out — remote deployment listings over SSH
+and the SMTP relay handshake; local checks are cheap and always run.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := root.projectPaths()
@@ -35,6 +35,6 @@ daemon over SSH; local listings are cheap and always run.`,
 		},
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit non-zero when a required stage is missing or blocked")
-	cmd.Flags().BoolVar(&fast, "fast", false, "skip probes that dial remote environments (deployment listing and bootstrap steps; local checks always run)")
+	cmd.Flags().BoolVar(&fast, "fast", false, "skip probes that dial out (remote deployment listing, bootstrap steps, the SMTP relay handshake; local checks always run)")
 	return cmd
 }

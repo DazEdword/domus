@@ -84,8 +84,7 @@ func renderHandoff(root *RootCommand) {
 	root.render.Blank()
 }
 
-// runInitWizard drives the form, writes project.yaml, seeds the safety
-// .gitignore. The init command and the walk share it.
+// runInitWizard drives the form, writes project.yaml, seeds the safe .gitignore.
 func runInitWizard(ctx context.Context, root *RootCommand, paths project.Paths) (*wizardResult, error) {
 	res, err := runProjectWizard(ctx, paths, root.config, root.wizardOptions())
 	if err != nil {

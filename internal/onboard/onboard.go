@@ -38,6 +38,7 @@ const (
 	ControlTools ID = "control-tools"
 	Keys         ID = "keys"       // per env: age key + creation rule + encrypted secrets
 	Secrets      ID = "secrets"    // per env: decrypts, and every required key is set
+	Mail         ID = "mail"       // per env: an SMTP relay is configured and its handshake answers
 	Provision    ID = "provision"  // per env: the remote machine is ready (docker answers over ssh)
 	Deployment   ID = "deployment" // per env: stack up and running
 	Bootstrap    ID = "bootstrap"  // per env: the AUTOMATED first-startup steps, verified
@@ -163,6 +164,13 @@ var table = []stageDef{
 	// does NOT block Deployment — a stack can be up with empty keys, and
 	// the checklist reports both truths side by side.
 	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys, ControlTools}},
+	// Outbound mail is mandatory for the platform to work — password
+	// resets, invites and alerts all ride on it — so the row is a real
+	// verdict, not an informational note: skipping it in the walk leaves
+	// it Missing and blocks sign-off until a relay is configured AND the
+	// handshake proves it. Dev's Mailpit answers Done without a dial:
+	// the capture box is the relay there.
+	{id: Mail, scope: EnvScope, hint: "domus init", upstream: []ID{Project, Generation, Keys, Secrets, ControlTools}},
 	// Provisioning is the remote machine's own row: a deploy target must
 	// be able to RUN docker before a stack can land on it. Local
 	// environments answer trivially (this machine is the host); remote
@@ -269,6 +277,13 @@ type Resolver struct {
 	// live probes; nil means this build cannot check hosts (an
 	// unverified row, never a guessed one).
 	ProvisionProbe ProvisionProbe
+
+	// MailProbe runs the relay handshake for an environment's configured
+	// SMTP block (see mail.go). The CLI wires it to internal/notifications
+	// over the decrypted vault; nil means this build cannot dial relays —
+	// a configured relay then reads unverified, an unconfigured one still
+	// reads missing from project.yaml alone.
+	MailProbe MailProbe
 
 	// Targets names where an environment deploys ("root@203.0.113.7");
 	// "" means this machine. Rows and offers name the WHERE; nil speaks
@@ -392,6 +407,8 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, r.checkKeys(def, name))
 			case Secrets:
 				rep = append(rep, r.checkSecrets(ctx, def, name))
+			case Mail:
+				rep = append(rep, r.checkMail(ctx, def, name))
 			case Provision:
 				rep = append(rep, r.checkProvision(ctx, def, name))
 			case Deployment:

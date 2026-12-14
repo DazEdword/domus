@@ -22,6 +22,8 @@ const (
 	DocsSMTP    = DocsBase + "how-to/prepare-smtp/"
 	DocsB2      = DocsBase + "how-to/prepare-backblaze-b2/"
 
+	DocsPasswordBreakGlass = DocsBase + "how-to/reset-a-password-break-glass/"
+
 	// Stage guides: what each open row does and requires.
 	DocsStartProject = DocsBase + "how-to/start-a-project/"
 	DocsToolchain    = DocsBase + "explanation/mise-toolchain/"

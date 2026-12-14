@@ -167,10 +167,23 @@ func TestChosenConfirmIsHighlighted(t *testing.T) {
 	}
 }
 
-// TestLineReaderKeepsEveryPastedLine pins the accessible-stdin fix: a
-// consumer that buffers aggressively (huh builds a fresh bufio.Scanner
-// per prompt) must still see strictly one line per prompt — nothing
-// pasted may be swallowed and dropped between prompts.
+func TestNoteTitlesCarryTheInfoAccent(t *testing.T) {
+	theme := paletteTheme(Palette{})
+	for _, tc := range []struct {
+		scheme Palette
+		styles map[string]*huh.FieldStyles
+	}{
+		{darkScheme, map[string]*huh.FieldStyles{"focused": &theme.Theme(true).Focused, "blurred": &theme.Theme(true).Blurred}},
+		{lightScheme, map[string]*huh.FieldStyles{"focused": &theme.Theme(false).Focused, "blurred": &theme.Theme(false).Blurred}},
+	} {
+		for state, f := range tc.styles {
+			assert.Equal(t, strings.ToUpper(tc.scheme.Info), fmtColor(f.NoteTitle.GetForeground()), state+" note title carries the info accent")
+			assert.NotEqual(t, strings.ToUpper(tc.scheme.Dim), fmtColor(f.NoteTitle.GetForeground()), state+" note title never falls back to the blurred gray")
+			assert.True(t, f.NoteTitle.GetBold(), state+" note title is bold")
+		}
+	}
+}
+
 func TestLineReaderKeepsEveryPastedLine(t *testing.T) {
 	r := newLineReader(strings.NewReader("alpha\nbeta\ngamma\n"))
 
@@ -185,9 +198,6 @@ func TestLineReaderKeepsEveryPastedLine(t *testing.T) {
 	}
 }
 
-// TestSessionInputOverrideDrivesAccessibleReads pins the injectable
-// input: a session built with Options.Input answers its line prompts
-// from that reader, which is how whole-wizard tests run without a TTY.
 func TestSessionInputOverrideDrivesAccessibleReads(t *testing.T) {
 	s := New(context.Background(), Options{
 		Accessible: true,

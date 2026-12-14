@@ -68,6 +68,7 @@ func (nopUI) ShowContainers([]compose.ContainerSummary)   {}
 func (nopUI) ShowHealth(compose.HealthReport, string)     {}
 func (nopUI) ShowAccess(*config.Deployment)               {}
 func (nopUI) ShowBootstrap(string, []BootstrapRow, int)   {}
+func (nopUI) ShowMailVerify(string, MailVerifySummary)    {}
 func (nopUI) ShowRestorePlan(*backup.RestorePlan)         {}
 func (nopUI) ShowDestroyPlan(*backup.DestroyTarget)       {}
 func (nopUI) ShowSecretsAudit(string, *env.SecretsReport) {}
