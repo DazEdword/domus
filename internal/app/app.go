@@ -44,6 +44,7 @@ type UI interface {
 	ShowHealth(rep compose.HealthReport, envName string)
 	ShowAccess(cfg *config.Deployment)
 	ShowBootstrap(envName string, rows []BootstrapRow, total int)
+	ShowMailVerify(envName string, res MailVerifySummary)
 	ShowRestorePlan(plan *backup.RestorePlan)
 	ShowDestroyPlan(target *backup.DestroyTarget)
 	ShowSecretsAudit(envName string, rep *env.SecretsReport)

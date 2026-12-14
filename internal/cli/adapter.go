@@ -81,6 +81,10 @@ func (u terminalUI) ShowBootstrap(envName string, rows []app.BootstrapRow, total
 	views.RenderBootstrapTable(u.render, envName, rows, total)
 }
 
+func (u terminalUI) ShowMailVerify(envName string, res app.MailVerifySummary) {
+	views.RenderMailVerify(u.render, envName, res)
+}
+
 func (u terminalUI) ShowSecretsAudit(envName string, rep *env.SecretsReport) {
 	views.RenderSecretsAudit(u.render, envName, rep)
 }

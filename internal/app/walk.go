@@ -104,6 +104,11 @@ var stageAsk = map[onboard.ID]askShape{
 		purpose: "Names the required keys that are unset, then opens the editor; SOPS re-encrypts on save.",
 		inside:  true,
 	},
+	onboard.Mail: {
+		title:   "Verify %s's mail config?",
+		purpose: "Dials the configured SMTP relay and verifies the handshake works.",
+		docs:    "What to gather, provider quirks, and SPF/DKIM: " + DocsSMTP,
+	},
 	onboard.Provision: {
 		title:   "Provision the %s host?",
 		purpose: "Runs the first-run Ansible playbook — installs docker, creates the admin user, hardens ssh and the firewall. It assumes root SSH on port 22.",

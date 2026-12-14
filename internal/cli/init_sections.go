@@ -168,16 +168,27 @@ func (w *projectWizard) hostnames(a *project.Answers) error {
 	return w.Group("Custom service hostnames", fields...)
 }
 
+// mail is the wizard's mail config setup
 func (w *projectWizard) mail(a *project.Answers) error {
 	if err := w.Group("Outbound mail",
-		huh.NewConfirm().Title("Configure outbound SMTP?").
-			Description("The relay sends password resets and alerts. What to gather first:\n→ "+app.DocsSMTP).
+		huh.NewConfirm().
+			Title("Configure the outbound SMTP relay now?").
+			Description("Required. Password resets, invites and alerts all send through this relay.\n"+
+				"Deferring leaves those flows broken until a relay is configured and verified.\n"+
+				"See the guide:\n→ "+app.DocsSMTP).
+			Affirmative("Configure now").Negative("Defer").
 			Value(&a.SMTPEnabled),
 	); err != nil {
 		return err
 	}
 	if !a.ShowSMTPFields() {
-		return nil
+		return w.Group("Outbound mail deferred",
+			huh.NewNote().
+				Title("Password resets and alerts will not work until a relay is set up").
+				Description("'domus onboard' and 'domus status' keep a mail row open for every environment\n"+
+					"until the relay is configured and its handshake verified. While it stays missing,\n"+
+					"the manual break-glass route still resets a password by hand:\n→ "+app.DocsPasswordBreakGlass),
+		)
 	}
 	if a.SMTPPort == "" {
 		a.SMTPPort = project.DefaultSMTPPort
@@ -186,8 +197,9 @@ func (w *projectWizard) mail(a *project.Answers) error {
 	a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 	if err := w.Group("SMTP settings",
 		w.guardedInput("SMTP host", &a.SMTPHost, project.ValidateHost).
-			Description("Your email server's hostname (e.g. smtp.fastmail.com) or IP."),
-		w.Input("SMTP port", &a.SMTPPort),
+			Description("Your email server's hostname (e.g. smtp.fastmail.com) or IP.\nProvider endpoints and app-password quirks:\n→ "+app.DocsSMTP),
+		w.guardedInput("SMTP port", &a.SMTPPort, project.ValidatePort).
+			Description("587 (STARTTLS) or 465 (implicit TLS) at most providers."),
 		w.Input("SMTP user / from address", &a.SMTPUser).Placeholder(a.DefaultSMTPUser()),
 	); err != nil {
 		return err
@@ -195,7 +207,16 @@ func (w *projectWizard) mail(a *project.Answers) error {
 	if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
 		return err
 	}
-	return project.ValidateHost(a.SMTPHost)
+	if err := project.ValidateHost(a.SMTPHost); err != nil {
+		return err
+	}
+	return w.Group("SMTP settings",
+		huh.NewNote().
+			Title("The relay password is a vault secret, not a wizard answer").
+			Description("Fill SMTP_PASSWORD when 'domus onboard' opens the secrets editor — it never\n"+
+				"touches project.yaml. The walk's mail row then handshakes the relay (it never\n"+
+				"sends an email) to prove the whole configuration actually works."),
+	)
 }
 
 func (w *projectWizard) family(a *project.Answers) error {

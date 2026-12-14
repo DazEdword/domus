@@ -73,6 +73,15 @@ func TestValidateHost(t *testing.T) {
 	}
 }
 
+func TestValidatePort(t *testing.T) {
+	for _, good := range []string{"25", "465", "587", " 587 ", "2525", "65535"} {
+		require.NoError(t, ValidatePort(good), good)
+	}
+	for _, bad := range []string{"", " ", "0", "-1", "65536", "99999", "smtp", "587a", "5 87"} {
+		assert.Error(t, ValidatePort(bad), "must reject %q", bad)
+	}
+}
+
 // TestSpecValidateGuardsSharedWithPrompts pins the doctrine: whatever the
 // wizard prompts for must satisfy the SAME guards the generator runs.
 func TestSpecValidateGuardsSharedWithPrompts(t *testing.T) {

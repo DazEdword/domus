@@ -102,6 +102,10 @@ env-scoped rows that shell out to those tools block behind it.
 The **provision** stage contains the remote machine's preparation: the deploy
 target must run docker before a stack lands on it.
 
+The **mail** verifies the outbound relay. The stage is not purely informational:
+deferring SMTP in the wizard is allowed, but when inconclusive it keeps sign-off
+and `--strict` blocked until the relay is configured AND verified.
+
 The **bootstrap** stage is the first-startup step registry
 (`internal/deploy/bootstrap.go`, `domus deploy bootstrap`). Every registered
 step is automated — it carries `Done`+`Run` (LLDAP seed, Seafile first-run
@@ -118,6 +122,9 @@ nothing. The checklist row judges every registered step.
 After Domus completes the preparation, installation, and verification of the stack,
 control is handed over to the instance's administrator. The doc's guidance steps (`auth-portal`, `calendar-check`,
 `smtp-proof`…) are work that belongs to the domus instance administrator, according to their instance's needs.
+`smtp-proof` remains the manual DELIVERABILITY check (a real reset email arriving);
+the relay's CONFIGURATION is no longer human homework — the machine-verified **mail**
+row above proves the handshake before sign-off can fire.
 
 The `how-to/sign-off-the-stack` page links to common next steps and hints to ensure non-automatable steps don't get in the way of a functioning instance.
 

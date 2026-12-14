@@ -47,6 +47,7 @@ func NewResolver(s *Session, fast bool) *onboard.Resolver {
 	res.PsProbe = deploymentProbe(dsvc, fast)
 	res.StepsProbe = stepsProbe(s, dsvc, fast)
 	res.ProvisionProbe = provisionProbe(dsvc, fast)
+	res.MailProbe = mailProbe(s, fast)
 	return res
 }
 

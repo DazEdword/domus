@@ -15,6 +15,7 @@ import (
 	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
+	"github.com/dazedword/domus/internal/notifications"
 	"github.com/dazedword/domus/internal/onboard"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
@@ -97,6 +98,7 @@ func (r *fakeRunner) actions() StageActions {
 		onboard.ControlTools: rec("control"),
 		onboard.Keys:         rec("scaffold"),
 		onboard.Secrets:      rec("edit"),
+		onboard.Mail:         rec("mail"),
 		onboard.Provision:    rec("provision"),
 		onboard.Deployment:   rec("deploy"),
 		onboard.Bootstrap:    rec("bootstrap"),
@@ -147,6 +149,34 @@ func (p *fakePs) ps(_ context.Context, envName string) (compose.HealthReport, er
 	return compose.Health(p.containers), nil
 }
 
+// fakeMail scripts the relay handshake seam. The report is returned
+// verbatim; envs in skipProbes read as unconfigured relay (no probe,
+// Missing row) the way checkMail treats an empty host before ever
+// dialling.
+type fakeMail struct {
+	rep   notifications.Report
+	err   error
+	calls int
+}
+
+func (m *fakeMail) verify(_ context.Context, _ string) (notifications.Report, error) {
+	m.calls++
+	if m.err != nil {
+		return notifications.Report{}, m.err
+	}
+	return m.rep, nil
+}
+
+// verifiedRelay lays out a full passed ladder for the fixture relay.
+func verifiedRelay() notifications.Report {
+	rep := notifications.NewReport(notifications.Relay{Host: "smtp.example.test", Port: 587, User: "hello@example.test"})
+	for _, s := range []notifications.Step{notifications.Resolve, notifications.Connect,
+		notifications.Secure, notifications.Capabilities, notifications.Authenticate} {
+		rep.Set(s, notifications.Passed, "scripted")
+	}
+	return rep
+}
+
 // --- fixture ---
 
 const seqProjectYAML = `shared:
@@ -162,7 +192,10 @@ environments:
 `
 
 // twoEnvProjectYAML ships the trial environment alongside a real
-// deployment: the local-trial fork exists exactly for this shape.
+// deployment: the local-trial fork exists exactly for this shape. The
+// homelab relay is verified by the fixture's default mail probe (see
+// fakeMail), so mail reads Done and does not perturb the sequencing
+// tests; mail-specific tests rewrite the verdict or clear the relay.
 const twoEnvProjectYAML = `shared:
   subdomains: {}
 environments:
@@ -172,6 +205,11 @@ environments:
       mailpit: true
   homelab:
     name: homelab
+    smtp:
+      host: smtp.example.test
+      port: 587
+      user: hello@example.test
+      from: hello@example.test
 `
 
 type walkFixture struct {
@@ -180,6 +218,7 @@ type walkFixture struct {
 	runner *fakeRunner
 	vault  *fakeVault
 	ps     *fakePs
+	mail   *fakeMail
 	// control is the scripted control-node verdict the resolver sees: the
 	// walk's cascade must never depend on the machine's real mise install
 	// (the seam NewResolver wires to internal/control in production).
@@ -231,6 +270,11 @@ func newWalkFixture(t *testing.T) *walkFixture {
 	// The fake probe answers directly — no dials, no fast-skip policy
 	// to test here (that wiring lives in deploymentProbe's own test).
 	res.PsProbe = f.ps.ps
+	// Default mail verdict: a relay that verifies. Sequencing tests are
+	// about WHEN the walk runs stages, not the mail check itself; the
+	// mail-specific tests override f.mail to script open verdicts.
+	f.mail = &fakeMail{rep: verifiedRelay()}
+	res.MailProbe = f.mail.verify
 	// Same isolation for the control node: scripted ready unless a test
 	// swaps f.control, so the toolchain row never shells out to mise.
 	f.control = readyControl()
@@ -609,6 +653,8 @@ func TestWalkEnvFilterTouchesOneEnvironment(t *testing.T) {
 environments:
   dev:
     name: dev
+    compose:
+      mailpit: true
   prod:
     name: prod
 `), 0o600))
@@ -1018,7 +1064,7 @@ func TestWalkProdEntryYesStillDials(t *testing.T) {
 	assert.Contains(t, err.Error(), "did not answer over ssh")
 }
 
-var envStages = []onboard.ID{onboard.Keys, onboard.Secrets, onboard.Deployment, onboard.Bootstrap}
+var envStages = []onboard.ID{onboard.Keys, onboard.Secrets, onboard.Mail, onboard.Deployment, onboard.Bootstrap}
 
 // Every walkable stage gets prose in its own terms; unlisted stages fall
 // back to the row label.
@@ -1174,6 +1220,94 @@ func TestWalkProvisionOfferNamesHostAndGuide(t *testing.T) {
 		"the derived verdict rides untouched")
 }
 
+// --- the mandatory mail stage ---
+
+// An environment whose relay refuses the credentials keeps the mail row
+// open: the walk offers verification before the stack work (table order),
+// and running the action leaves the row honest — the action reports, the
+// checklist records. Homelab's vault is already in place, so the dev
+// trial is stale and the walk opens on the real environment's mail row.
+func TestWalkMailOfferedBeforeDeploy(t *testing.T) {
+	f := newWalkFixture(t)
+	f.writeTwo(t)
+	f.generate(t)
+	f.keys(t, "dev")
+	f.keys(t, "homelab")
+	f.vault.cfg = fullVault()
+	// The relay answers — and says no.
+	bad := verifiedRelay()
+	bad.Set(notifications.Authenticate, notifications.Failed, "relay refused the credentials (535 invalid)")
+	f.mail.rep = bad
+	f.advanceAll(t)
+	f.ui.answers = []bool{true, true} // run mail → deploy homelab
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	require.Len(t, f.ui.prompts, 2)
+	assert.Equal(t, "Verify homelab's mail config?", f.ui.prompts[0],
+		"the mandatory relay is asked before the stack is brought up")
+	assert.Contains(t, f.ui.details[0], "authenticate: relay refused the credentials",
+		"the offer carries the derived rung, not a paraphrase")
+	assert.Equal(t, []string{"mail", "deploy"}, f.runner.calls)
+	mail := rowFor(f.ui.last, onboard.Mail, "homelab")
+	assert.Equal(t, onboard.Missing, mail.Status, "running the probe is not a pass — the verdict re-derives")
+	assert.Equal(t, "domus secrets edit -e homelab", mail.Hint, "a credential refusal is vault work")
+}
+
+// The relay-missing half is stated from project.yaml alone: the row is
+// Missing even before any dial, the hint is the wizard, and the probe is
+// never consulted for a relay that does not exist. Declining the offer
+// keeps the row open — skipped is not done.
+func TestWalkMailMissingStatesTheWizardRoute(t *testing.T) {
+	f := newWalkFixture(t)
+	// Homelab without a relay (the fixture default carries one).
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "project.yaml"), []byte(`shared:
+  subdomains: {}
+environments:
+  dev:
+    name: dev
+    compose:
+      mailpit: true
+  homelab:
+    name: homelab
+`), 0o600))
+	f.generate(t)
+	f.keys(t, "dev")
+	f.keys(t, "homelab")
+	f.vault.cfg = fullVault()
+	f.advanceAll(t)
+	f.ui.answers = []bool{false, true} // defer mail → deploy homelab
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	require.NotEmpty(t, f.ui.prompts)
+	assert.Equal(t, "Verify homelab's mail config?", f.ui.prompts[0])
+	assert.Contains(t, f.ui.details[0], "no SMTP relay")
+	mail := rowFor(f.ui.last, onboard.Mail, "homelab")
+	assert.Equal(t, onboard.Missing, mail.Status)
+	assert.Equal(t, "domus init", mail.Hint)
+	assert.Zero(t, f.mail.calls, "an unconfigured relay is a fact; the probe never dialled")
+}
+
+// Mailpit dev mail passes without a dial — the trial never meets a mail
+// question.
+func TestWalkMailpitMailNeedsNoDial(t *testing.T) {
+	f := newWalkFixture(t)
+	f.write(t) // seqProjectYAML: dev only, mailpit
+	f.generate(t)
+	f.keys(t, "dev")
+	f.vault.cfg = fullVault()
+	f.ui.answers = []bool{true} // just the deploy
+
+	require.NoError(t, f.walk.run(context.Background(), WalkOptions{}))
+
+	for _, p := range f.ui.prompts {
+		assert.NotContains(t, p, "mail config")
+	}
+	requireRowDone(t, f.ui.last, onboard.Mail, "dev")
+	assert.Zero(t, f.mail.calls, "mailpit answers from the config alone")
+}
+
 // signOffNotes are the four fixed outro lines; the sign-off names no
 // environment — the checklist above it already does.
 func signOffNotes() []string {
@@ -1213,6 +1347,18 @@ func TestSignOff(t *testing.T) {
 		}
 		w.signOff()
 		assert.Empty(t, ui.notes, "an open required stage is not the outro moment")
+	})
+
+	t.Run("an open mail row gates the outro", func(t *testing.T) {
+		ui := &fakeWalkUI{}
+		w := newWalk(ui, StageActions{}, &onboard.Resolver{})
+		w.last = onboard.Report{
+			doneDeploy("homelab"),
+			{Stage: onboard.Bootstrap, Env: "homelab", Status: onboard.Done},
+			{Stage: onboard.Mail, Env: "homelab", Status: onboard.Missing, Detail: "no SMTP relay"},
+		}
+		w.signOff()
+		assert.Empty(t, ui.notes, "mail is mandatory: the journey is not finished without it")
 	})
 
 	t.Run("a stack that never came up is nobody's sign-off", func(t *testing.T) {

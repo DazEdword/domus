@@ -77,7 +77,7 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 			"",         // TLS email — Enter keeps the admin answer
 			"",         // timezone — Enter keeps the detected zone
 			"",         // standard hostnames
-			"",         // SMTP off
+			"n",        // SMTP: defer — the mandatory relay, postponed with a warning
 			"",         // user count keeps 2
 			"Jane Doe", // display name leads, login is built from it
 			"", "", "", // login keeps derived jane-doe; email keeps the admin pre-fill; admin pre-set Yes
@@ -100,6 +100,9 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 	assert.Equal(t, "admin@cloud.example.test", a.AcmeEmail,
 		"the admin answer IS the TLS registration suggestion")
 	assert.Equal(t, "Europe/Lisbon", a.Timezone, "the machine zone rode through untouched")
+	assert.False(t, a.SMTPEnabled, "the explicit 'n' deferral is honored")
+	assert.Contains(t, a.Summary(), "smtp:       deferred — required",
+		"the review never reads the relay as optional")
 
 	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is inferred from the display name")
 	assert.Equal(t, "jane", a.Users[1].ID, "Jane alone infers jane")

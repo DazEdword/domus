@@ -111,9 +111,10 @@ func NewAnswers(existing *config.Project) *Answers {
 		Timezone:   orDefault(existing.Shared.AppTimezone, config.DefaultTimezone),
 		Subdomains: subdomainRows(existing.Shared.Subdomains),
 
-		UserCount:  2,
-		SMTPPort:   DefaultSMTPPort,
-		RemotePort: DefaultSSHPort,
+		UserCount:   2,
+		SMTPEnabled: true,
+		SMTPPort:    DefaultSMTPPort,
+		RemotePort:  DefaultSSHPort,
 
 		Sources: existing.SortedEnvironmentNames(),
 	}
@@ -172,7 +173,13 @@ func (a *Answers) ApplySource(existing *config.Project) {
 	a.AdminEmail = env.AdminEmail
 	a.AcmeEmail = env.ACMEEmail
 
-	a.SMTPEnabled = smtpUsable(env.SMTP)
+	// A usable relay pre-answers "configure it"; an absent one does NOT
+	// answer "defer" — the wizard's mandatory framing defaults to setting
+	// it up, and the checklist keeps nagging until it is configured and
+	// verified regardless.
+	if smtpUsable(env.SMTP) {
+		a.SMTPEnabled = true
+	}
 	a.SMTPHost = env.SMTP.Host
 	if env.SMTP.Port >= 1 && env.SMTP.Port <= 65535 {
 		a.SMTPPort = strconv.Itoa(env.SMTP.Port)
@@ -232,7 +239,9 @@ func (a *Answers) DefaultRemoteDir() string {
 // DefaultRealm falls back to the project name.
 func (a *Answers) DefaultRealm() string { return orDefault(a.Realm, a.ProjectName) }
 
-// ShowSMTPFields gates the relay detail prompts.
+// ShowSMTPFields gates the relay detail prompts: deferring the mandatory
+// section skips the fields, never the consequence (the checklist's mail
+// row stays Missing until a relay is configured and verified).
 func (a *Answers) ShowSMTPFields() bool { return a.SMTPEnabled }
 
 // ShowLocalBackup applies to homelab only — a VPS has no on-site disk.
@@ -471,7 +480,7 @@ func (a *Answers) Summary() string {
 	fmt.Fprintf(&b, "  domain:     %s (admin %s)\n", a.Domain, a.AdminEmail)
 	fmt.Fprintf(&b, "  timezone:   %s\n", a.Timezone)
 	fmt.Fprintf(&b, "  users:      %d (groups %v)\n", len(users), a.Groups)
-	fmt.Fprintf(&b, "  smtp:       %s\n", orDefault(a.SMTPHost, "none"))
+	fmt.Fprintf(&b, "  smtp:       %s\n", a.smtpSummary())
 	fmt.Fprintf(&b, "  backups:    %s\n", orDefault(a.ResticRepository, "disabled"))
 	fmt.Fprintf(&b, "  remote:     %s@%s:%s %s", a.RemoteUser, a.RemoteHost, a.RemotePort, a.RemoteDir)
 	return b.String()
@@ -485,6 +494,16 @@ func (a *Answers) projectSummary() string {
 		return a.ProjectSlug
 	}
 	return a.ProjectSlug + " — " + a.ProjectName
+}
+
+// smtpSummary renders the review's relay line. A deferred relay never
+// reads "none": the requirement does not disappear, the human postponed
+// it — and the mail row stays open until it is configured AND verified.
+func (a *Answers) smtpSummary() string {
+	if !a.SMTPEnabled || a.SMTPHost == "" {
+		return "deferred — required for password resets"
+	}
+	return a.SMTPHost
 }
 
 // subdomainRows orders the (possibly partial) hostname map by the

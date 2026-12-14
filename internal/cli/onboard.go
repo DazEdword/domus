@@ -23,7 +23,8 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 		Short: "Run the project's onboarding that leads toward a working stack.",
 		Long: `The guided path from empty directory to running stack. Onboard shows
 the operational checklist, then offers to run every pending stage, such as the wizard for
-project.yaml when it is missing, env generate, deploy setup, secret audit, provisioning the
+project.yaml when it is missing, env generate, deploy setup, secret audit, the mandatory
+outbound-mail relay check, provisioning the
 host (the Ansible playbook that prepares a remote machine), deploy up, and the automated
 first-startup bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
 homelab). When the checklist runs out of machine work, the journey closes with a sign-off:
@@ -127,7 +128,7 @@ func onboardWelcome() views.Welcome {
 			{Item: "Choose a hosting model", Note: "homelab (own machine in your local network) or VPS (remote server)", Guide: app.DocsHosting},
 			{Item: "Prepare your domain and ensure DNS access", Note: "you will point the domain at the host's address", Guide: app.DocsDomain},
 			{Item: "Gain SSH access to the target machine", Note: "a fresh host must answer root SSH on port 22 — connect manually once to accept its host key", Guide: app.DocsSSH},
-			{Item: "Configure outbound mail relay", Note: "host, port, user, and an app password", Guide: app.DocsSMTP},
+			{Item: "Configure outbound mail relay", Note: "required — password resets, invites and alerts depend on it", Guide: app.DocsSMTP},
 			{Item: "Create a backup bucket (recommended)", Note: "Backblaze B2: bucket name, key id, and application key", Guide: app.DocsB2},
 		},
 	}
@@ -170,6 +171,7 @@ func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 		onboard.ControlTools: a.ControlTools,
 		onboard.Keys:         a.Scaffold,
 		onboard.Secrets:      a.EditSecrets,
+		onboard.Mail:         a.MailVerify,
 		onboard.Bootstrap:    a.Bootstrap,
 	}
 	if !skipDeploy {
@@ -216,6 +218,13 @@ func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 		return app.ErrDeclined
 	}
 	return nil
+}
+
+// MailVerify runs the same handshake the mail row derives from; it never
+// sends mail and never records a verdict — the checklist re-derives on
+// the walk's next pass.
+func (a stageRunner) MailVerify(ctx context.Context, envName string) error {
+	return app.MailVerify(ctx, a.sess, envName)
 }
 
 // Provision runs the same performer as the verb: the plan, the
