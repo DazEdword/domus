@@ -103,3 +103,48 @@ func TestRenderDeployOutcomeDegradedAdvertisesEscapeHatches(t *testing.T) {
 	assert.Contains(t, got, "domus deploy ps --raw -e prod")
 	assert.Contains(t, got, "domus deploy logs radicale -e prod", "a failed service outranks an open one for the logs pointer")
 }
+
+// The edge verdict rides the same outcome: green only when the routes
+// serve, and an unrun pass (no --wait) says nothing rather than "all good".
+func TestRenderDeployOutcomeDomainChecks(t *testing.T) {
+	containers := []compose.ContainerSummary{
+		{Name: "p-caddy-1", Service: "caddy", Status: "Up 5 minutes"},
+	}
+	base := func(domains []deploy.DomainCheck) *deploy.UpResult {
+		return &deploy.UpResult{
+			Deployment: &config.Deployment{Name: "prod"},
+			Containers: containers,
+			Health:     compose.Health(containers),
+			Domains:    domains,
+		}
+	}
+
+	t.Run("a failing domain is named with its URL and answer", func(t *testing.T) {
+		var out bytes.Buffer
+		RenderDeployOutcome(ui.NewPlain(&out, nil), base([]deploy.DomainCheck{
+			{Label: "Drive", URL: "https://drive.example", Status: 502},
+			{Label: "Photos", URL: "https://photos.example", Status: 200, OK: true},
+		}))
+		got := out.String()
+		assert.Contains(t, got, "1 of 2 domains fail behind the proxy")
+		assert.Contains(t, got, "Drive → https://drive.example : HTTP 502")
+		assert.NotContains(t, got, "Photos → https://photos.example", "healthy routes are not itemized")
+		assert.Contains(t, got, "domus deploy logs -e prod")
+	})
+
+	t.Run("all serving is one green line", func(t *testing.T) {
+		var out bytes.Buffer
+		RenderDeployOutcome(ui.NewPlain(&out, nil), base([]deploy.DomainCheck{
+			{Label: "Drive", URL: "https://drive.example", Status: 302, OK: true},
+			{Label: "Photos", URL: "https://photos.example", Status: 200, OK: true},
+		}))
+		assert.Contains(t, out.String(), "All 2 domains serve through the proxy")
+	})
+
+	t.Run("an unrun pass stays silent", func(t *testing.T) {
+		var out bytes.Buffer
+		RenderDeployOutcome(ui.NewPlain(&out, nil), base(nil))
+		assert.NotContains(t, out.String(), "behind the proxy")
+		assert.NotContains(t, out.String(), "serve through the proxy")
+	})
+}

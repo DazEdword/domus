@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
@@ -51,6 +52,15 @@ func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOpti
 		return false, err
 	}
 	s.UI.ShowDeployOutcome(res)
+	// A waited deploy ends with the edge's checks
+	if failed := deploy.FailingDomains(res.Domains); len(failed) > 0 {
+		names := make([]string, 0, len(failed))
+		for _, c := range failed {
+			names = append(names, fmt.Sprintf("%s → %s (%s)", c.Label, c.URL, c.Answer()))
+		}
+		return true, fmt.Errorf("%s deployed, but %d domain(s) fail behind the proxy: %s — the containers report healthy, the route does not serve; inspect: domus deploy logs -e %s",
+			envName, len(failed), strings.Join(names, "; "), envName)
+	}
 	return true, nil
 }
 

@@ -439,8 +439,9 @@ const seafileSettingsProbe = `grep -q '^ENABLE_OAUTH = True' /shared/seafile/con
 func stepSeafileRestart() Step {
 	return Step{
 		ID: "seafile-restart", Service: "drive", Title: "Restart Seafile after first-run init",
-		Guidance: "Seafile's first boot overwrites the OAuth settings fragment; one restart re-applies it. " +
-			"domus runs it once, when the probe says the fragment is missing. By hand: docker restart seafile.",
+		Guidance: "Seafile's first boot overwrites the OAuth settings fragment; one restart re-applies it, " +
+			"and the step then waits for the drive URL to answer through the proxy (non-5xx) before it " +
+			"reports done. A restart that leaves 502s is a failure.",
 		Done: func(ctx context.Context, d StepDeps) (bool, error) {
 			out, err := d.Exec(ctx, "seafile", []string{"sh", "-c", seafileSettingsProbe})
 			if err != nil {
@@ -456,7 +457,24 @@ func stepSeafileRestart() Step {
 			}
 		},
 		Run: func(ctx context.Context, d StepDeps) error {
-			return d.RestartService(ctx, "seafile")
+			if err := d.RestartService(ctx, "seafile"); err != nil {
+				return err
+			}
+			url := d.AccessURLs["Drive"]
+			if url == "" {
+				// Nothing to verify against: the flow's post-run Done
+				// probe still decides the row, and an env without a
+				// Drive URL (custom access_urls) is told nothing false.
+				return nil
+			}
+			if d.HTTP == nil {
+				return fmt.Errorf("seafile-restart: restarted, but no HTTP client is wired to verify the drive route")
+			}
+			check := verifyDomain(ctx, d.HTTP, "Drive", url, time.Now().Add(stepVerifyGrace))
+			if !check.OK {
+				return fmt.Errorf("seafile restarted but %s still answers %s behind the proxy — check 'domus deploy logs seafile'", url, check.Answer())
+			}
+			return nil
 		},
 	}
 }

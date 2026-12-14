@@ -471,6 +471,41 @@ func TestSeafileRestart(t *testing.T) {
 
 	failing := StepDeps{RestartService: func(context.Context, string) error { return assert.AnError }}
 	assert.ErrorIs(t, stepSeafileRestart().Run(context.Background(), failing), assert.AnError)
+
+	t.Run("the restart is verified through the proxy, not just issued", func(t *testing.T) {
+		oldGrace, oldBeat := stepVerifyGrace, verifyBeat
+		stepVerifyGrace, verifyBeat = 100*time.Millisecond, time.Millisecond
+		t.Cleanup(func() { stepVerifyGrace, verifyBeat = oldGrace, oldBeat })
+
+		live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer live.Close()
+
+		var restarted string
+		deps := StepDeps{
+			RestartService: func(_ context.Context, service string) error { restarted = service; return nil },
+			AccessURLs:     map[string]string{"Drive": live.URL},
+			HTTP:           live.Client(),
+		}
+		require.NoError(t, stepSeafileRestart().Run(context.Background(), deps))
+		assert.Equal(t, "seafile", restarted)
+
+		dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer dead.Close()
+
+		deps = StepDeps{
+			RestartService: func(context.Context, string) error { return nil },
+			AccessURLs:     map[string]string{"Drive": dead.URL},
+			HTTP:           dead.Client(),
+		}
+		err := stepSeafileRestart().Run(context.Background(), deps)
+		require.Error(t, err, "a restart that leaves 502s is not a done step")
+		assert.Contains(t, err.Error(), "HTTP 502")
+		assert.Contains(t, err.Error(), "domus deploy logs seafile", "the error ships its own next command")
+	})
 }
 
 func TestAdminCandidatesFromManifest(t *testing.T) {
