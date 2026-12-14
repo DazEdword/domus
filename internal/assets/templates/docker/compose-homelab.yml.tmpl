@@ -379,6 +379,7 @@ services:
       - {{ .Cfg.Compose.LocalBackupMount }}:/local-backup
     environment:
       - PGPASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_USER=${POSTGRES_USER:-{{ .Shared.Postgres.User }}}
       - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
       - RESTIC_REPOSITORY=${RESTIC_REPOSITORY}
       - RESTIC_PASSWORD=${RESTIC_PASSWORD}

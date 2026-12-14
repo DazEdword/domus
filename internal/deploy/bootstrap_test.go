@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -387,23 +388,38 @@ func TestImmichNameFallsBackToEmail(t *testing.T) {
 
 func TestResticProbe(t *testing.T) {
 	cases := []struct {
-		name    string
-		out     string
-		execErr error
-		want    bool
-		wantErr string
+		name     string
+		out      string
+		execErr  error
+		mountOut string
+		mountErr error
+		want     bool
+		wantErr  string
 	}{
 		{name: "repo answers with a config", out: "version 4\nid abc\n", want: true},
 		{name: "restic names the remedy", execErr: errors.New("exit status 1: did you forget to run 'restic init'?")},
 		{name: "config does not exist", execErr: errors.New("Create(read): config does not exist")},
 		{name: "transport failure is no verdict", execErr: errors.New("connection reset by peer"), wantErr: "probe failed"},
+		{
+			name:     "repo ready but mounts drifted is unverified, not done",
+			out:      "version 4\nid abc\n",
+			mountErr: errors.New("exit status 1: FATAL: the compose file mounts these into restic-scheduler but they are absent in the running container: /data/seafile"),
+			wantErr:  "mount contract violated",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
 				assert.Equal(t, "restic-scheduler", service)
-				assert.Equal(t, []string{"restic", "cat", "config"}, cmd)
-				return tc.out, tc.execErr
+				switch cmd[0] {
+				case "restic":
+					assert.Equal(t, []string{"restic", "cat", "config"}, cmd)
+					return tc.out, tc.execErr
+				default:
+					// the mount contract is verified by its owner, the script.
+					assert.Equal(t, []string{"/usr/local/bin/run-backup.sh", "--check"}, cmd)
+					return tc.mountOut, tc.mountErr
+				}
 			}}
 			got, err := stepBackupInit().Done(context.Background(), deps)
 			if tc.wantErr != "" {
@@ -418,25 +434,37 @@ func TestResticProbe(t *testing.T) {
 }
 
 func TestResticInitRun(t *testing.T) {
-	var called []string
-	deps := StepDeps{Exec: func(_ context.Context, _ string, cmd []string) (string, error) {
-		called = cmd
-		return "create exclusive /data/keys/abc: file already exists", nil
-	}}
+	// execScript routes the step's two execs (init, mount check) from a
+	// table so each case reads as one scenario.
+	execScript := func(t *testing.T, initOut string, initErr, mountErr error) (*[]string, StepDeps) {
+		t.Helper()
+		var called []string
+		return &called, StepDeps{Exec: func(_ context.Context, _ string, cmd []string) (string, error) {
+			called = append(called, strings.Join(cmd, " "))
+			if cmd[0] == "restic" {
+				return initOut, initErr
+			}
+			return "", mountErr
+		}}
+	}
+
+	called, deps := execScript(t, "create exclusive /data/keys/abc: file already exists", nil, nil)
 	require.NoError(t, stepBackupInit().Run(context.Background(), deps))
-	assert.Equal(t, []string{"restic", "init"}, called)
+	assert.Equal(t, []string{"restic init", "/usr/local/bin/run-backup.sh --check"}, *called)
 
 	// "already initialized" arriving as an error (restic's own wording,
-	// exit non-zero) is the converged state, not a failure.
-	converged := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
-		return "", errors.New("exit status 1: repository already initialized")
-	}}
+	// exit non-zero) is the converged state, not a failure — and the
+	// mount check still runs.
+	_, converged := execScript(t, "", errors.New("exit status 1: repository already initialized"), nil)
 	require.NoError(t, stepBackupInit().Run(context.Background(), converged))
 
-	bad := StepDeps{Exec: func(context.Context, string, []string) (string, error) {
-		return "", errors.New("authorization failure")
-	}}
+	_, bad := execScript(t, "", errors.New("authorization failure"), nil)
 	assert.Error(t, stepBackupInit().Run(context.Background(), bad))
+
+	_, drifted := execScript(t, "", nil, errors.New("exit status 1: FATAL: ... /data/seafile_db"))
+	err := stepBackupInit().Run(context.Background(), drifted)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "domus deploy up", "the failure ships the recreation order, since re-running cannot fix drift")
 }
 
 // ---------------------------------------------------------------------------

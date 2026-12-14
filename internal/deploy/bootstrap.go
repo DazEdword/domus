@@ -397,18 +397,37 @@ func immichPost(ctx context.Context, d StepDeps, path, body string) (int, string
 func stepBackupInit() Step {
 	return Step{
 		ID: "backup-init", Service: "backup", Title: "Initialize the backup repository",
-		Guidance: "domus runs restic init inside restic-scheduler (idempotent). By hand: " +
-			"domus deploy bootstrap -e <env> offers this step; confirm it, then domus backup list -e <env> " +
-			"proves the repository answers.",
-		Done: probeResticRepo,
+		Guidance: "domus runs restic init inside restic-scheduler (idempotent), then asks the backup " +
+			"script itself (run-backup.sh --check) whether every declared data mount is present. " +
+			"Missing mounts mean the running container predates the compose config: 'domus deploy up' " +
+			"recreates it. By hand: domus deploy bootstrap -e <env> offers this step; confirm it, then " +
+			"domus backup list -e <env> proves the repository answers.",
+		Done: func(ctx context.Context, d StepDeps) (bool, error) {
+			ok, err := probeResticRepo(ctx, d)
+			if err != nil || !ok {
+				return ok, err
+			}
+
+			if drift := verifyBackupMounts(ctx, d); drift != nil {
+				return false, drift
+			}
+			return true, nil
+		},
 		Run: func(ctx context.Context, d StepDeps) error {
 			out, err := d.Exec(ctx, "restic-scheduler", []string{"restic", "init"})
-			if err != nil && resticAlreadyInitialized(out+err.Error()) {
-				return nil // converged between probe and run
+			if err != nil && !resticAlreadyInitialized(out+err.Error()) {
+				return err
 			}
-			return err
+			return verifyBackupMounts(ctx, d)
 		},
 	}
+}
+
+func verifyBackupMounts(ctx context.Context, d StepDeps) error {
+	if _, err := d.Exec(ctx, "restic-scheduler", []string{"/usr/local/bin/run-backup.sh", "--check"}); err != nil {
+		return fmt.Errorf("backup mount contract violated (recreate restic-scheduler with 'domus deploy up'): %w", err)
+	}
+	return nil
 }
 
 func probeResticRepo(ctx context.Context, d StepDeps) (bool, error) {
