@@ -8,8 +8,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write # create the release and upload assets
-  id-token: write # required for keyless cosign
+  contents: read
 
 concurrency:
   # dispatches on the same tag must not race goreleaser on one release
@@ -20,6 +19,9 @@ jobs:
   release:
     name: Create Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload assets
+      id-token: write # required for keyless cosign
     # a push event also fires when a v* tag is *deleted*; the checkout would
     # then die on "reference does not exist". Skip those runs instead.
     # Dispatched runs have no github.event.created and must pass through.
