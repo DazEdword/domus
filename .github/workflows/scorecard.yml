@@ -1,12 +1,8 @@
 name: Scorecard
 
-# The README badge reads api.securityscorecards.dev, which only has data once
-# this workflow publishes runs. Weekly schedule + on-merge gives the badge a
-# fresh score without blocking PRs.
-
 on:
   schedule:
-    - cron: "17 2 * * 4" # Thursdays
+    - cron: "0 6 * * 4"
   push:
     branches: [main]
   workflow_dispatch:
