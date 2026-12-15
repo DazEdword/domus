@@ -360,6 +360,13 @@ domus deploy up -e dev
   4. Plaintext secrets exist only in memory during deploy
 ```
 
+For remote environments the principles apply to the remote: the export lines are
+streamed into the remote shell's stdin (`sh -s`), never ssh argv, so `ps`
+is empty of values on both machines; an interactive `deploy shell` stages
+them on the target's tmpfs (RAM, 0600, deleted on exit) instead. The
+primitive lives in `internal/command/ssh.go` (`SecretScript`,
+`SSH.RunPipeline`, `SSH.Put`).
+
 The operator-facing flows (editing, key backups, lost-key recovery) are at
 [domuscloud.cc/docs/how-to/manage-secrets](https://domuscloud.cc/docs/how-to/manage-secrets/).
 

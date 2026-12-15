@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,19 @@ func (s *sshStub) Output(ctx context.Context, t command.RemoteTarget, script str
 
 func (s *sshStub) RunStream(ctx context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
 	return s.Run(ctx, t, script)
+}
+
+func (s *sshStub) RunPipeline(ctx context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
+	return s.Run(ctx, t, script)
+}
+
+func (s *sshStub) OutputPipeline(ctx context.Context, t command.RemoteTarget, script string) (string, error) {
+	return "", s.Run(ctx, t, script)
+}
+
+func (s *sshStub) Put(_ context.Context, _ command.RemoteTarget, _ string, content io.Reader) error {
+	_, err := io.Copy(io.Discard, content)
+	return err
 }
 
 func (s *sshStub) RsyncTo(context.Context, command.RemoteTarget, command.StreamOptions, string, string, ...string) error {

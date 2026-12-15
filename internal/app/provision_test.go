@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,16 +17,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// identityRemote answers by SSH identity: a doomed identity's ssh exits
+// fakeIdentityRemote answers by SSH identity: a doomed identity's ssh exits
 // 255 (refused — a fact), every other dial succeeds. It records who was
 // dialled, in order, because the identity ladder is exactly about that.
-type identityRemote struct {
+type fakeIdentityRemote struct {
 	calls   []command.RemoteTarget
 	doomed  map[string]bool
 	failErr error // when set, failed dials return it instead of an ssh exit
 }
 
-func (r *identityRemote) dial(t command.RemoteTarget) error {
+func (r *fakeIdentityRemote) dial(t command.RemoteTarget) error {
 	r.calls = append(r.calls, t)
 	if !r.doomed[t.User+"@"+t.Host+":"+t.Port] {
 		return nil
@@ -36,19 +37,34 @@ func (r *identityRemote) dial(t command.RemoteTarget) error {
 	return errors.New("exit status 255")
 }
 
-func (r *identityRemote) Run(_ context.Context, t command.RemoteTarget, _ string) error {
+func (r *fakeIdentityRemote) Run(_ context.Context, t command.RemoteTarget, _ string) error {
 	return r.dial(t)
 }
 
-func (r *identityRemote) Output(_ context.Context, t command.RemoteTarget, _ string) (string, error) {
+func (r *fakeIdentityRemote) Output(_ context.Context, t command.RemoteTarget, _ string) (string, error) {
 	return "", r.dial(t)
 }
 
-func (r *identityRemote) RunStream(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, _ string) error {
+func (r *fakeIdentityRemote) RunStream(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, _ string) error {
 	return r.dial(t)
 }
 
-func (r *identityRemote) RsyncTo(context.Context, command.RemoteTarget, command.StreamOptions, string, string, ...string) error {
+func (r *fakeIdentityRemote) RunPipeline(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, _ string) error {
+	return r.dial(t)
+}
+
+func (r *fakeIdentityRemote) OutputPipeline(_ context.Context, t command.RemoteTarget, _ string) (string, error) {
+	return "", r.dial(t)
+}
+
+func (r *fakeIdentityRemote) Put(_ context.Context, t command.RemoteTarget, _ string, content io.Reader) error {
+	if _, err := io.Copy(io.Discard, content); err != nil {
+		return err
+	}
+	return r.dial(t)
+}
+
+func (r *fakeIdentityRemote) RsyncTo(context.Context, command.RemoteTarget, command.StreamOptions, string, string, ...string) error {
 	return nil
 }
 
@@ -66,7 +82,7 @@ func TestDetectFreshHost(t *testing.T) {
 	)
 
 	t.Run("a reachable deploy identity needs no switch", func(t *testing.T) {
-		remote := &identityRemote{}
+		remote := &fakeIdentityRemote{}
 		v := detectFreshHost(context.Background(), ladderService(t, remote), "prod")
 
 		assert.False(t, v.bootstrap)
@@ -74,7 +90,7 @@ func TestDetectFreshHost(t *testing.T) {
 	})
 
 	t.Run("only root on 22 answers: steer into bootstrap", func(t *testing.T) {
-		remote := &identityRemote{doomed: map[string]bool{deployID: true}}
+		remote := &fakeIdentityRemote{doomed: map[string]bool{deployID: true}}
 		v := detectFreshHost(context.Background(), ladderService(t, remote), "prod")
 
 		assert.True(t, v.bootstrap, "a host that answers root:22 and not the deploy identity is fresh")
@@ -87,7 +103,7 @@ func TestDetectFreshHost(t *testing.T) {
 	})
 
 	t.Run("nothing answers: warn, do not switch", func(t *testing.T) {
-		remote := &identityRemote{doomed: map[string]bool{deployID: true, bootID: true}}
+		remote := &fakeIdentityRemote{doomed: map[string]bool{deployID: true, bootID: true}}
 		v := detectFreshHost(context.Background(), ladderService(t, remote), "prod")
 
 		assert.False(t, v.bootstrap, "silence on both identities proves nothing")
@@ -96,7 +112,7 @@ func TestDetectFreshHost(t *testing.T) {
 	})
 
 	t.Run("a probe that cannot ask declines to judge", func(t *testing.T) {
-		remote := &identityRemote{doomed: map[string]bool{deployID: true},
+		remote := &fakeIdentityRemote{doomed: map[string]bool{deployID: true},
 			failErr: &exec.Error{Name: "ssh", Err: exec.ErrNotFound}}
 		v := detectFreshHost(context.Background(), ladderService(t, remote), "prod")
 
@@ -105,7 +121,7 @@ func TestDetectFreshHost(t *testing.T) {
 	})
 
 	t.Run("local targets skip the ladder", func(t *testing.T) {
-		svc := ladderService(t, &identityRemote{})
+		svc := ladderService(t, &fakeIdentityRemote{})
 		svc.PreferLocal = true
 		v := detectFreshHost(context.Background(), svc, "prod")
 
@@ -113,7 +129,7 @@ func TestDetectFreshHost(t *testing.T) {
 	})
 
 	t.Run("environments without a playbook are never dialled", func(t *testing.T) {
-		remote := &identityRemote{}
+		remote := &fakeIdentityRemote{}
 		v := detectFreshHost(context.Background(), ladderService(t, remote), "")
 
 		assert.Equal(t, hostVerdict{}, v)

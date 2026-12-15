@@ -43,8 +43,7 @@ func (o *OtelService) Up(ctx context.Context, envName string) error {
 	if s.useRemote(cfg) {
 		s.prog().Step(fmt.Sprintf("Starting OTEL stack on (%s)", cfg.RemoteHost))
 		args := append(remoteOtelArgs(cfg), "up", "-d")
-		script := command.RemoteCommand(secrets, "docker", args...)
-		if err := s.ssh(ctx, cfg, nil, script); err != nil {
+		if err := s.sshPipeline(ctx, cfg, command.SecretScript(secrets, "docker", args...)); err != nil {
 			return err
 		}
 		s.prog().Success("OTEL stack started")
@@ -86,8 +85,7 @@ func (o *OtelService) Down(ctx context.Context, envName string) error {
 	if s.useRemote(cfg) {
 		s.prog().Step(fmt.Sprintf("Stopping OTEL stack on (%s)", cfg.RemoteHost))
 		args := append(remoteOtelArgs(cfg), "down")
-		script := command.RemoteCommand(secrets, "docker", args...)
-		if err := s.ssh(ctx, cfg, nil, script); err != nil {
+		if err := s.sshPipeline(ctx, cfg, command.SecretScript(secrets, "docker", args...)); err != nil {
 			return err
 		}
 		s.prog().Success("OTEL stack stopped")

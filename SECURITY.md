@@ -65,9 +65,12 @@ before triage.
   scanning both enforce they never get committed). Plaintext is materialized
   only in-process, never in the repo or on the target host.
 - **The target host never holds the keys.** For remote (`prod`/`homelab`)
-  deploys, domus decrypts locally and injects values into the remote
-  `docker compose` invocation over the SSH control channel; the repo sync
-  deliberately excludes `.sops/`.
+  deploys, domus decrypts locally and streams the values into the remote
+  `docker compose` invocation through the SSH channel's stdin — never as
+  process arguments, so nothing secret appears in `ps` on either side of the
+  hop. Interactive sessions stage the environment into a RAM-only tmpfs file
+  on the target for the session's duration (removed on exit; plaintext never
+  touches disk). The repo sync deliberately excludes `.sops/`.
 - **Backups are encrypted end-to-end** (restic) before anything reaches
   Backblaze B2 or the local backup disk.
 - **SSH hardening at provision time** and TLS at the edge only (Caddy +
