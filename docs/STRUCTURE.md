@@ -507,31 +507,6 @@ ONE peer — Caddy's container IP — for the entire internet. Left unhandled,
 three mistyped passwords anywhere would lock every human out of the whole
 stack, and audit logs could never name the actual source.
 
-`authelia/configuration.yml.tmpl` therefore declares `server.client_ip.trusted_proxies`
-over the RFC1918 ranges. Semantics:
-
-- **Only connections arriving from those CIDRs may assert a client IP via
-  `X-Forwarded-For`** (which Caddy's `reverse_proxy` sets); everything else
-  falls back to the socket address. This is the "never trust client headers"
-  rule, with trust placed on the one hop you own.
-- **Why all of RFC1918:** domus does not pin compose subnets, and Docker
-  allocates user networks from the daemon's pools — `172.16.0.0/12` by
-  default, `192.168.x`/`10.x` on hosts with custom `default-address-pools`.
-  Enumerating the union keeps the config honest across operator setups.
-- **Why that is safe to trust:** Authelia publishes no host port; the only
-  peers that can reach `authelia:9091` from those ranges are this stack's
-  own containers. Inside the network, Caddy is the only ingress.
-- **Accepted residual:** Caddy appends to a client-supplied
-  `X-Forwarded-For`, so a sophisticated attacker can rotate the
-  left-most claimed IP to dodge regulation bans (or aim a ban at a random
-  address). Regulation is a speed bump — password policy and TOTP are the
-  wall — and the pre-fix state (guaranteed family-wide lockout per bot
-  sweep) was strictly worse. A future hardening can have Caddy overwrite
-  the header (`header_up X-Forwarded-For {remote_host}`) to make the chain
-  unforgeable at its root.
-
-The shape is locked by `TestAutheliaTrustsTheEdge` (internal/render), which
-renders all three environments and asserts the keys and ranges survive.
 
 ### The Project Manifest
 

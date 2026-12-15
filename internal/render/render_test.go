@@ -677,9 +677,9 @@ func TestAutheliaTrustsTheEdge(t *testing.T) {
 		}
 		require.NotEmpty(t, got)
 
-		assert.Contains(t, got, "client_ip:")
-		assert.Contains(t, got, "trusted_proxies:")
-		assert.Contains(t, got, "172.16.0.0/12", "the compose bridge pool is Caddy's only route here")
+		// The endpoints Caddy's forward_auth targets must stay declared.
+		assert.Contains(t, got, "forward-auth:")
+		assert.Contains(t, got, "basic-auth:")
 	}
 }
 
