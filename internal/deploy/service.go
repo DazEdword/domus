@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ type ComposeAPI interface {
 // Executor runs local commands with streamed IO.
 type Executor interface {
 	RunStream(ctx context.Context, opts command.StreamOptions, name string, args ...string) error
+	RunWithOutput(ctx context.Context, name string, args ...string) (string, error)
 }
 
 // UpResult reports the outcome of a deploy so callers can present it: the
@@ -244,7 +246,7 @@ func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult,
 
 		s.prog().Step("Starting Services")
 		if err := cm.Up(ctx, envName, secrets); err != nil {
-			return nil, err
+			return nil, s.upFailure(ctx, cfg, err)
 		}
 		s.prog().Success("Services started")
 
@@ -262,6 +264,39 @@ func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult,
 		res.Domains = s.VerifyDomains(ctx, cfg)
 	}
 	return res, nil
+}
+
+// exitedContainerRe matches compose's dependency-abort wording, e.g.
+// "dependency failed to start: container kitchenowl_back exited (1)".
+var exitedContainerRe = regexp.MustCompile(`container ([A-Za-z0-9_.-]+) exited \(\d+\)`)
+
+// upFailure decorates a failed `compose up` with the crashed dependency's
+// log tail. Compose reports THAT a container exited, never why, and CI logs
+// without the traceback cost a debug cycle per failure. The fetch is
+// best-effort: the original error is always preserved and returned verbatim
+// when no container can be identified or its logs cannot be read.
+func (s *Service) upFailure(ctx context.Context, cfg *config.Deployment, err error) error {
+	m := exitedContainerRe.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	name := m[1]
+	script := "docker logs --tail 40 " + command.ShellQuote(name) + " 2>&1"
+
+	var out string
+	var fetchErr error
+	if s.useRemote(cfg) {
+		out, fetchErr = s.Remote.Output(ctx, s.target(cfg), script)
+	} else {
+		out, fetchErr = s.Exec.RunWithOutput(ctx, "sh", "-c", script)
+	}
+	if tail := strings.TrimSpace(out); tail != "" {
+		return fmt.Errorf("%w\nlast logs from %s:\n%s", err, name, tail)
+	}
+	if fetchErr != nil {
+		s.logger().Debug("up-failure log fetch failed", "container", name, "error", fetchErr)
+	}
+	return err
 }
 
 // awaitHealthy samples compose ps once (--no-wait) or polls it to the
@@ -346,7 +381,7 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 
 	s.prog().Step(fmt.Sprintf("Starting services on (%s)", cfg.RemoteHost))
 	if err := s.remoteCompose(ctx, cfg, secrets, "up", "-d"); err != nil {
-		return nil, compose.HealthReport{}, err
+		return nil, compose.HealthReport{}, s.upFailure(ctx, cfg, err)
 	}
 	s.prog().Success("Services started")
 

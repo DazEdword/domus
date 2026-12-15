@@ -470,7 +470,7 @@ func TestComposeOverrides(t *testing.T) {
 		{
 			env:  "dev",
 			path: "deploy/docker/docker-compose.dev.yml",
-			want: []string{"mailpit:", "restart: no", "17170:17170", "auth.dev.test:host-gateway"},
+			want: []string{"mailpit:", "restart: no", "on-failure:5", "17170:17170", "auth.dev.test:host-gateway"},
 			notWant: []string{
 				// No compose.resources in the fixture: no service gets a
 				// deploy block (caps render only for listed services).
@@ -534,6 +534,13 @@ func TestComposeOverrides(t *testing.T) {
 	for _, n := range leakedDevDefaults {
 		assert.NotContains(t, gotBase, n, "base compose must not embed dev-flavored defaults")
 	}
+
+	// kitchenowl-back fetches the issuer's OIDC discovery document at
+	// startup and exits when it is unreachable; authelia must be SERVING,
+	// not merely started — dev's restart:no turns that race into a failed
+	// deploy (the cold-start e2e abort CI saw).
+	assert.Contains(t, gotBase, "authelia:\n        condition: service_healthy",
+		"kitchenowl-back must wait on authelia health, not just start")
 }
 
 func TestDevResourceCapsAndMachineLearning(t *testing.T) {
