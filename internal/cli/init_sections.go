@@ -7,6 +7,7 @@ import (
 
 	"charm.land/huh/v2"
 
+	"github.com/dazedword/domus/internal/app"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/project"
 )
@@ -61,8 +62,10 @@ func (w *projectWizard) start(a *project.Answers, existing *config.Project) erro
 	// along as a note under the hosting choice instead of a screen of its
 	// own — the note is informational, the select is the only interaction.
 	if err := w.Group("project.Hosting and existing configuration",
-		huh.NewSelect[string]().Title("Where will this family cloud live?").Options(hostOptions...).Value(&hosting),
-		huh.NewNote().Title("dev will be configured automatically with local TLS, Mailpit, and test users."),
+		huh.NewSelect[string]().
+			Title("Where will this family cloud live?").
+			Description("The choice decides DNS, TLS, and backups — the comparison is here:\n→ "+app.DocsHosting).
+			Options(hostOptions...).Value(&hosting),
 	); err != nil {
 		return err
 	}
@@ -101,21 +104,51 @@ func (w *projectWizard) yourProject(a *project.Answers) error {
 }
 
 func (w *projectWizard) identity(a *project.Answers) error {
+	domainDesc := "A top-level domain (example.com) or a subdomain (cloud.example.com).\nYou will need access to its DNS: " + app.DocsDomain
+	if a.Hosting == project.HostingHomelab {
+		domainDesc += "\nHomelab certificates answer the deSEC DNS-01 challenge: " + app.DocsDesec
+	}
 	if err := w.Group("Identity and network",
-		w.RequiredInput("Primary domain", &a.Domain),
+		w.guardedInput("Primary domain", &a.Domain, project.ValidateDomain).
+			Description(domainDesc),
 		w.Input("Auth realm", &a.Realm).
-			Description("The name shown on login pages — every environment uses it."),
-		w.Input("Admin email", &a.AdminEmail).Placeholder(a.DefaultAdminEmail()),
-		w.Input("TLS registration email", &a.AcmeEmail).Placeholder(a.DefaultAcmeEmail()),
-		w.Input("Local timezone", &a.Timezone),
+			Description("The name shown on login pages."),
 	); err != nil {
 		return err
 	}
 	if err := requireAnswered("Primary domain", a.Domain); err != nil {
 		return err
 	}
+
+	if a.AdminEmail == "" {
+		a.AdminEmail = "admin@" + a.Domain
+	}
+	if err := w.Group("Identity and network",
+		w.guardedInput("Admin email", &a.AdminEmail, project.ValidateEmail).
+			Description("Family admin — owner of certificate notices, backups and support mail."),
+	); err != nil {
+		return err
+	}
+	// The admin answer becomes the TLS email suggestion
+	if a.AcmeEmail == "" {
+		a.AcmeEmail = a.AdminEmail
+	}
+
+	if err := w.Group("Identity and network",
+		w.guardedInput("TLS registration email", &a.AcmeEmail, project.ValidateEmail).
+			Description("Where the certificate authority sends expiry notices."),
+		w.guardedInput("Local timezone", &a.Timezone, project.ValidateTimezone).
+			Description("Where the family lives (e.g. Europe/Madrid)."),
+	); err != nil {
+		return err
+	}
+
 	a.Normalize()
-	return nil
+
+	if err := project.ValidateDomain(a.Domain); err != nil {
+		return err
+	}
+	return project.ValidateTimezone(a.Timezone)
 }
 
 func (w *projectWizard) hostnames(a *project.Answers) error {
@@ -135,35 +168,57 @@ func (w *projectWizard) hostnames(a *project.Answers) error {
 	return w.Group("Custom service hostnames", fields...)
 }
 
+// mail is the wizard's mail config setup
 func (w *projectWizard) mail(a *project.Answers) error {
 	if err := w.Group("Outbound mail",
-		huh.NewConfirm().Title("Configure outbound SMTP?").Value(&a.SMTPEnabled),
+		huh.NewConfirm().
+			Title("Configure the outbound SMTP relay now?").
+			Description("Required. Password resets, invites and alerts all send through this relay.\n"+
+				"Deferring leaves those flows broken until a relay is configured and verified.\n"+
+				"See the guide:\n→ "+app.DocsSMTP).
+			Affirmative("Configure now").Negative("Defer").
+			Value(&a.SMTPEnabled),
 	); err != nil {
 		return err
 	}
 	if !a.ShowSMTPFields() {
-		return nil
+		return w.Group("Outbound mail deferred",
+			huh.NewNote().
+				Title("Password resets and alerts will not work until a relay is set up").
+				Description("'domus onboard' and 'domus status' keep a mail row open for every environment\n"+
+					"until the relay is configured and its handshake verified. While it stays missing,\n"+
+					"the manual break-glass route still resets a password by hand:\n→ "+app.DocsPasswordBreakGlass),
+		)
 	}
 	if a.SMTPPort == "" {
 		a.SMTPPort = project.DefaultSMTPPort
 	}
+
+	a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 	if err := w.Group("SMTP settings",
-		w.RequiredInput("SMTP host", &a.SMTPHost),
-		w.Input("SMTP port", &a.SMTPPort),
+		w.guardedInput("SMTP host", &a.SMTPHost, project.ValidateHost).
+			Description("Your email server's hostname (e.g. smtp.fastmail.com) or IP.\nProvider endpoints and app-password quirks:\n→ "+app.DocsSMTP),
+		w.guardedInput("SMTP port", &a.SMTPPort, project.ValidatePort).
+			Description("587 (STARTTLS) or 465 (implicit TLS) at most providers."),
 		w.Input("SMTP user / from address", &a.SMTPUser).Placeholder(a.DefaultSMTPUser()),
+
+		huh.NewNote().
+			Title("Keep the app password at hand, you'll need it later!").
+			Description("This wizard prepares the app manifest only (project.yaml) which does not store secrets.\n"+
+				"Instead, the password is collected via 'domus onboard' (and 'domus secrets edit -e "+a.MailEnv()+"')"),
 	); err != nil {
 		return err
 	}
 	if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
 		return err
 	}
-	return nil
+	return project.ValidateHost(a.SMTPHost)
 }
 
 func (w *projectWizard) family(a *project.Answers) error {
 	count := strconv.Itoa(a.VisibleUserCount())
 	if err := w.Group("Family accounts",
-		w.Input("How many family members will use this?", &count),
+		w.Input("How many family members will use domus?", &count),
 	); err != nil {
 		return err
 	}
@@ -180,9 +235,23 @@ func (w *projectWizard) family(a *project.Answers) error {
 	}
 	for i := 0; i < a.VisibleUserCount(); i++ {
 		user := &a.Users[i]
+		// first user prefilled with admin details
+		if user.ID == "" && i == 0 {
+			user.Admin = true
+			user.Email = a.AdminEmail
+		}
+
+		prevName := user.Name
 		if err := w.Group(fmt.Sprintf("Family member %d", i+1),
-			w.RequiredInput("Login id", &user.ID),
-			w.Input("Display name", &user.Name),
+			w.Input("Display name", &user.Name).
+				Description("What the family sees, e.g. Jane Doe, John, Dad."),
+		); err != nil {
+			return err
+		}
+		user.GenerateID(prevName)
+		if err := w.Group(fmt.Sprintf("Family member %d", i+1),
+			w.RequiredInput("Login id", &user.ID).
+				Description("The username they log in with."),
 			w.Input("Email", &user.Email),
 			huh.NewConfirm().Title("Administrator?").Value(&user.Admin),
 		); err != nil {
@@ -205,7 +274,8 @@ func (w *projectWizard) backups(a *project.Answers) error {
 	// homelab/prod environment is the only environment whose backup settings
 	// can be edited here.
 	if err := w.Group("Backups",
-		w.Input("Restic repository (empty disables backups)", &a.ResticRepository),
+		w.Input("Restic repository (empty disables backups)", &a.ResticRepository).
+			Description("A Backblaze B2 bucket keeps the family safe off-site:\n→ "+app.DocsB2),
 	); err != nil {
 		return err
 	}
@@ -219,7 +289,8 @@ func (w *projectWizard) backups(a *project.Answers) error {
 
 func (w *projectWizard) remote(a *project.Answers) error {
 	if err := w.Group("Remote server",
-		w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost),
+		w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost).
+			Description("The machine domus deploys onto. Keys and the ssh_config block:\n→ "+app.DocsSSH),
 		w.Input("SSH user", &a.RemoteUser),
 		w.Input("SSH port", &a.RemotePort),
 		w.Input("Deployment directory", &a.RemoteDir),

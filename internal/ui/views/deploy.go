@@ -23,7 +23,26 @@ func RenderDeployOutcome(r ui.Renderer, res *deploy.UpResult) {
 	RenderContainers(r, res.Containers)
 	r.Step("Deployment Complete")
 	RenderHealth(r, res.Health, res.Deployment.Name)
+	RenderDomainChecks(r, res.Domains, res.Deployment.Name)
 	RenderAccessInfo(r, res.Deployment)
+}
+
+func RenderDomainChecks(r ui.Renderer, checks []deploy.DomainCheck, envName string) {
+	if len(checks) == 0 {
+		return
+	}
+	failed := deploy.FailingDomains(checks)
+	if len(failed) == 0 {
+		r.Success(fmt.Sprintf("All %d domains serve through the proxy", len(checks)))
+		return
+	}
+	r.Warn(fmt.Sprintf("%d of %d domains fail behind the proxy:", len(failed), len(checks)))
+	for _, c := range failed {
+		r.Note(fmt.Sprintf("  %s → %s : %s", c.Label, c.URL, c.Answer()))
+	}
+	r.Blank()
+	r.Note("Container health is the process truth; these routes are the family's.")
+	r.Note("Look from the inside: domus deploy logs -e " + envName + " — and re-check: curl -I <url>")
 }
 
 // RenderHealth presents the health verdict; when it is not green the
@@ -117,12 +136,11 @@ func RenderAccessInfo(r ui.Renderer, cfg *config.Deployment) {
 }
 
 // RenderBootstrapTable prints the first-startup step registry: STATE,
-// STEP, GUIDANCE. total/automatable describe the registry, rows the
-// ones being shown.
-func RenderBootstrapTable(r ui.Renderer, envName string, rows []app.BootstrapRow, total, automatable int) {
+// STEP, GUIDANCE (what domus does and the by-hand fallback). total
+// describes the registry, rows the ones being shown.
+func RenderBootstrapTable(r ui.Renderer, envName string, rows []app.BootstrapRow, total int) {
 	r.Blank()
-	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps (%d automatable in this build)",
-		envName, total, automatable))
+	r.Header(fmt.Sprintf("Bootstrap: %s — %d first-startup steps", envName, total))
 
 	cells := make([][]string, 0, len(rows))
 	for _, row := range rows {

@@ -108,7 +108,7 @@ domus/
 │   ├── deploy/
 │   │   ├── service.go                 # DeployService (local + remote orchestration, bounded health wait)
 │   │   ├── setup.go                   # SetupService: per-env age keys + encrypted vault (+ re-key)
-│   │   ├── bootstrap.go               # first-startup step registry (4 automated steps + guidance)
+│   │   ├── bootstrap.go               # first-startup step registry (automated steps only; human checks live in the sign-off guide)
 │   │   ├── otel.go                    # telemetry stack (deploy otel up|down)
 │   │   └── service_test.go
 │   ├── env/
@@ -122,7 +122,7 @@ domus/
 │   │   ├── onboard.go                 # stage table, scopes, verdicts; the Resolver that derives them
 │   │   ├── audit.go                   # secrets row (views env.Auditor through a per-run decrypt cache)
 │   │   ├── deployment.go              # deployment row (compose ps probe through PsProbe)
-│   │   ├── bootstrap.go               # first-startup row (registry through StepsProbe)
+│   │   ├── bootstrap.go               # first-startup automated steps
 │   │   └── *_test.go
 │   ├── forms/
 │   │   ├── forms.go                   # Shared huh wizard machinery (init + config set): theme, keymap, a11y

@@ -46,18 +46,23 @@ func generateToDone(t *testing.T, root string) {
 	require.NoError(t, err)
 }
 
-// keysDev creates the three artifacts deploy setup produces for dev:
-// age key, creation rule, encrypted secrets file.
-func keysDev(t *testing.T, root string) {
+// keysFor creates the three artifacts deploy setup produces for an
+// environment: age key, creation rule, encrypted secrets file.
+func keysFor(t *testing.T, root, envName string) {
 	t.Helper()
 
 	paths := project.At(root)
 	fm := file.NewFileManager()
-	require.NoError(t, fm.MkdirAll(filepath.Dir(paths.SopsKeysFile("dev")), 0o700))
-	require.NoError(t, fm.WriteFile(paths.SopsKeysFile("dev"),
-		[]byte("# Age identity for dev\n# Public key: age1test\nAGE-SECRET-KEY-TEST\n"), 0o600))
-	require.NoError(t, env.UpdateSopsConfig(fm, paths.SopsConfigFile(), "dev", "age1test"))
-	require.NoError(t, fm.WriteFile(paths.SecretsFile("dev"), []byte("enc\n"), 0o600))
+	require.NoError(t, fm.MkdirAll(filepath.Dir(paths.SopsKeysFile(envName)), 0o700))
+	require.NoError(t, fm.WriteFile(paths.SopsKeysFile(envName),
+		[]byte("# Age identity for "+envName+"\n# Public key: age1test\nAGE-SECRET-KEY-TEST\n"), 0o600))
+	require.NoError(t, env.UpdateSopsConfig(fm, paths.SopsConfigFile(), envName, "age1test"))
+	require.NoError(t, fm.WriteFile(paths.SecretsFile(envName), []byte("enc\n"), 0o600))
+}
+
+func keysDev(t *testing.T, root string) {
+	t.Helper()
+	keysFor(t, root, "dev")
 }
 
 func rowFor(t *testing.T, rep Report, stage ID, envName string) Result {
@@ -160,8 +165,8 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 	r := NewResolver(project.At(root), userCfg)
 	rep := r.Check(context.Background())
 
-	// 4 non-env rows + 4 env-scoped stages × 2 environments.
-	require.Len(t, rep, 4+4*2)
+	// 4 non-env rows + 6 env-scoped stages × 2 environments.
+	require.Len(t, rep, 4+6*2)
 
 	projectRow := rowFor(t, rep, Project, "")
 	assert.Equal(t, Done, projectRow.Status)
@@ -173,15 +178,31 @@ func TestCheckLoadedProjectNothingElse(t *testing.T) {
 	assert.Equal(t, "domus env generate --all", gen.Hint)
 
 	for _, envName := range []string{"dev", "homelab"} {
+		// Upstream order matters: generation is the FIRST missing
+		// upstream of every env row — 'deploy setup' ends by copying the
+		// rendered dev env file, so offering the keys hint with the tree
+		// unrendered advertises a command that would half-scaffold.
 		keys := rowFor(t, rep, Keys, envName)
-		assert.Equal(t, Missing, keys.Status)
-		assert.Equal(t, "missing: age key, creation rule, encrypted secrets", keys.Detail)
-		assert.Equal(t, "domus deploy setup -e "+envName, keys.Hint)
+		assert.Equal(t, Blocked, keys.Status)
+		assert.Equal(t, "waiting on generation", keys.Detail)
+		assert.Empty(t, keys.Hint, "a blocked row advertises no doomed command")
 
-		// Upstream order matters: generation is the FIRST missing upstream.
 		sec := rowFor(t, rep, Secrets, envName)
 		assert.Equal(t, Blocked, sec.Status)
 		assert.Equal(t, "waiting on generation", sec.Detail)
+
+		// Mail waits on the vault like everything downstream of it: the
+		// relay handshake needs the decrypted password.
+		mail := rowFor(t, rep, Mail, envName)
+		assert.Equal(t, Blocked, mail.Status)
+		assert.Equal(t, "waiting on generation", mail.Detail)
+
+		// Provisioning needs the generated ansible tree as much as the
+		// vault needs sops: with the tree unrendered the row is blocked,
+		// not dialled.
+		prov := rowFor(t, rep, Provision, envName)
+		assert.Equal(t, Blocked, prov.Status)
+		assert.Equal(t, "waiting on generation", prov.Detail)
 
 		assert.Equal(t, Blocked, rowFor(t, rep, Deployment, envName).Status)
 
@@ -364,6 +385,132 @@ func TestForEnvKeepsNonEnvRows(t *testing.T) {
 	// would pass vacuously.
 	assert.NotEqual(t, len(rep), len(filtered))
 	assert.Greater(t, len(rep.ForEnv("prod")), 0)
+}
+
+// --- the derivation's live voice ---
+
+// Every slow probe announces its row label before running; checks that
+// never run announce nothing.
+func TestCheckReportsPhasesBeforeSlowProbes(t *testing.T) {
+	root := writeProjectYAML(t, `shared:
+  branding:
+    project_name: Voice Home
+    project_slug: voicehome
+  subdomains: {}
+environments:
+  dev:
+    name: dev
+    compose:
+      mailpit: true
+`)
+	generateToDone(t, root)
+
+	var phases []string
+	newRes := func() *Resolver {
+		r := NewResolver(project.At(root), missingUserCfg(t))
+		r.Control = fakeControl{rep: controlAllReady()}
+		r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+		r.LookPath = lookAll
+		r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
+			return compose.Health(nil), nil
+		}
+		r.Progress = func(p string) { phases = append(phases, p) }
+		return r
+	}
+
+	// Vault not scaffolded: keys is Missing from pure fs stats (silent),
+	// so the decrypt and compose probes never run and stay quiet; the
+	// bootstrap seam is unwired. Only the mise check speaks up.
+	phases = nil
+	newRes().Check(context.Background())
+	assert.Equal(t, []string{"control-tools"}, phases,
+		"blocked probes announce nothing")
+
+	// With the vault artifacts in place every slow probe announces
+	// itself, in checklist order, under the row's own label. (Homelab
+	// and prod still wait on THEIR keys — silent, as above.)
+	keysDev(t, root)
+	phases = nil
+	newRes().Check(context.Background())
+	assert.Equal(t, []string{"control-tools", "secrets dev", "deployment dev"}, phases)
+}
+
+// The deployment row says WHERE it looked: a remote target is named in
+// the verdict; a local stack keeps the plain phrasing.
+func TestCheckDeploymentRowNamesItsTarget(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+
+	r := NewResolver(project.At(root), missingUserCfg(t))
+	r.Control = fakeControl{rep: controlAllReady()}
+	r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
+		return compose.Health(nil), nil
+	}
+	r.Targets = func(envName string) string {
+		if envName == "dev" {
+			return ""
+		}
+		return "cloud-admin@203.0.113.7"
+	}
+	keysFor(t, root, "dev")
+	keysFor(t, root, "prod")
+	rep := r.Check(context.Background())
+
+	dev := rowFor(t, rep, Deployment, "dev")
+	assert.Equal(t, "no containers — the stack is not deployed here", dev.Detail)
+	prod := rowFor(t, rep, Deployment, "prod")
+	assert.Equal(t, "no containers on cloud-admin@203.0.113.7 — the stack is not deployed there",
+		prod.Detail)
+}
+
+// Active paces the walk: un-entered environments' dial-capable rows read
+// Deferred and no probe runs for them. Active nil dials everything, as
+// status and receipts must.
+func TestCheckDefersUnenteredEnvironments(t *testing.T) {
+	root := sampleProject(t)
+	generateToDone(t, root)
+	keysFor(t, root, "dev")
+	keysFor(t, root, "homelab")
+
+	dialed := map[string]int{}
+	newR := func() *Resolver {
+		r := NewResolver(project.At(root), missingUserCfg(t))
+		r.Control = fakeControl{rep: controlAllReady()}
+		r.Loader = &fakeLoader{cfg: &env.EnvConfig{Secrets: allSetSecrets()}}
+		r.LookPath = lookAll
+		r.PsProbe = func(context.Context, string) (compose.HealthReport, error) {
+			dialed["ps"]++
+			return compose.Health(nil), nil
+		}
+		r.StepsProbe = func(context.Context, string) ([]FirstStartStep, error) {
+			dialed["steps"]++
+			return []FirstStartStep{{ID: "seed", Done: true}}, nil
+		}
+		return r
+	}
+
+	newR().Check(context.Background())
+	assert.Equal(t, 2, dialed["ps"], "dev and homelab dial; prod's keys block the row upstream")
+	assert.Equal(t, 1, dialed["steps"], "only prod's bootstrap gets past its blocked deployment to ask")
+
+	dialed = map[string]int{}
+	r := newR()
+	r.Active = func(e string) bool { return e == "dev" }
+	rep := r.Check(context.Background())
+
+	assert.Equal(t, 1, dialed["ps"], "only the arrived environment is dialled")
+	assert.Equal(t, 0, dialed["steps"], "un-entered step probes wait too")
+	assert.Equal(t, Missing, rowFor(t, rep, Deployment, "dev").Status)
+
+	homelab := rowFor(t, rep, Deployment, "homelab")
+	assert.Equal(t, Deferred, homelab.Status)
+	assert.Contains(t, homelab.Detail, "when the walk enters")
+	assert.Empty(t, homelab.Hint)
+	// prod's keys are Missing: that row blocks upstream BEFORE any dial
+	// question — but its bootstrap, unblocked by merely-Blocked upstreams,
+	// still defers rather than reaching past the frontier.
+	assert.Equal(t, Blocked, rowFor(t, rep, Deployment, "prod").Status)
+	assert.Equal(t, Deferred, rowFor(t, rep, Bootstrap, "prod").Status)
 }
 
 // LoadProject is the door for callers that only need project.yaml —

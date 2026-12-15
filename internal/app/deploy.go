@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
@@ -32,8 +34,17 @@ func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOpti
 	if err != nil {
 		return false, err
 	}
-	ok, err := s.Approve(UpRisk(envName, cfg, deploy.UsesRemote(cfg, svc.PreferLocal)), opts.Force)
+	remote := deploy.UsesRemote(cfg, svc.PreferLocal)
+	ok, err := s.Approve(UpRisk(envName, cfg, remote), opts.Force)
 	if err != nil || !ok {
+		return false, err
+	}
+	if remote {
+		if err := checkDependencies(ctx, svc, envName, cfg); err != nil {
+			return false, err
+		}
+	}
+	if err := resourcePreflight(ctx, s, svc, cfg); err != nil {
 		return false, err
 	}
 	res, err := svc.Up(ctx, envName, opts.Wait)
@@ -41,7 +52,39 @@ func DeployUp(ctx context.Context, s *Session, envName string, opts DeployUpOpti
 		return false, err
 	}
 	s.UI.ShowDeployOutcome(res)
+	// A waited deploy ends with the edge's checks
+	if failed := deploy.FailingDomains(res.Domains); len(failed) > 0 {
+		names := make([]string, 0, len(failed))
+		for _, c := range failed {
+			names = append(names, fmt.Sprintf("%s → %s (%s)", c.Label, c.URL, c.Answer()))
+		}
+		return true, fmt.Errorf("%s deployed, but %d domain(s) fail behind the proxy: %s — the containers report healthy, the route does not serve; inspect: domus deploy logs -e %s",
+			envName, len(failed), strings.Join(names, "; "), envName)
+	}
 	return true, nil
+}
+
+// resourcePreflight grades the environment's memory limits against the
+// target host before any container starts. A guaranteed-OOM stack fails the
+// deploy with the numbers named; a merely oversubscribed one warns and
+// proceeds, because limits are caps, not reservations. A host that cannot
+// answer the probe is no verdict at all — the deploy continues, and the
+// health tail keeps its own honest deadline.
+func resourcePreflight(ctx context.Context, s *Session, svc *deploy.Service, cfg *config.Deployment) error {
+	mem, err := svc.HostMemory(ctx, cfg.Name)
+	if err != nil {
+		// A host with no meminfo to read (non-Linux dev box) is nothing to
+		// report; anything stranger deserves one honest line.
+		if !errors.Is(err, os.ErrNotExist) {
+			s.UI.Note("resource preflight unavailable — " + err.Error() + " (continuing)")
+		}
+		return nil
+	}
+	warnings, fatal := deploy.AssessResourceFit(cfg, mem)
+	for _, w := range warnings {
+		s.UI.Warn(w)
+	}
+	return fatal
 }
 
 // DeployDown stops the environment's stack behind the protected-environment
@@ -161,8 +204,8 @@ type probedStep struct {
 }
 
 // Bootstrap prints the first-startup step registry for an environment whose
-// stack is up but not yet usable, and runs the automatable open steps once
-// the human agrees. `deploy up` never calls it.
+// stack is up but not yet usable, and runs the open steps once the human
+// agrees. `deploy up` never calls it.
 func Bootstrap(ctx context.Context, s *Session, envName string, opts BootstrapOptions) error {
 	registered := deploy.Steps(nil)
 	deps, depsErr := bootstrapDeps(ctx, s, envName)
@@ -184,13 +227,6 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 	}
 	if opts.Step != "" && len(shown) == 0 {
 		return fmt.Errorf("unknown bootstrap step %q — see 'domus deploy bootstrap --check -e %s'", opts.Step, envName)
-	}
-
-	automatable := 0
-	for _, st := range registered {
-		if st.Auto {
-			automatable++
-		}
 	}
 
 	probe := func(set []deploy.Step) []probedStep {
@@ -227,7 +263,7 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 			Guidance: p.step.Guidance,
 		})
 	}
-	s.UI.ShowBootstrap(envName, rows, len(registered), automatable)
+	s.UI.ShowBootstrap(envName, rows, len(registered))
 
 	if opts.Check || len(shown) == 0 {
 		return nil
@@ -238,16 +274,16 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 		return fmt.Errorf("first-startup steps for %s need the deployment and vault: %w", envName, depsErr)
 	}
 
-	// The run set is automatable steps that are open or unknown: running
-	// an unknown one is how it becomes verifiable.
+	// The run set is the steps that are open or unknown: running an
+	// unknown one is how it becomes verifiable.
 	var toRun []probedStep
 	for _, p := range states {
-		if p.step.Auto && (p.status == deploy.StepOpen || p.status == deploy.StepUnknown) {
+		if p.status == deploy.StepOpen || p.status == deploy.StepUnknown {
 			toRun = append(toRun, p)
 		}
 	}
 	if len(toRun) == 0 {
-		s.UI.Note("Nothing automatable is open — the remaining rows are guidance for a human.")
+		s.UI.Note("Nothing open — the automated steps are converged. Human validation lives in the sign-off guide: " + DocsSignOff)
 		return nil
 	}
 
@@ -263,12 +299,13 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 	}
 
 	// The photos step runs as a named user, so settle the account first.
-	// A decline drops that row and continues.
+	// The password is NOT asked here: the step prompts only when the API
+	// confirms signup is open. A decline drops that row and continues.
 	for _, p := range toRun {
 		if p.step.ID != "photos-admin" {
 			continue
 		}
-		admin, err := resolveImmichAdmin(s, deps.Cfg)
+		admin, prompt, err := resolveImmichAdmin(s, deps.Cfg)
 		if errors.Is(err, ErrDeclined) {
 			s.UI.Note("Immich admin onboarding skipped — the row stays open.")
 			toRun = withoutStep(toRun, "photos-admin")
@@ -278,6 +315,7 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 			return err
 		}
 		deps.Admin = admin
+		deps.PromptAdminPassword = prompt
 		break
 	}
 
@@ -319,12 +357,15 @@ func withoutStep(set []probedStep, id string) []probedStep {
 
 // resolveImmichAdmin picks the Immich instance admin from the manifest's
 // admin-group users: a single candidate wins, admin_email breaks ties, an
-// ambiguous set asks the human. The password comes from the manifest when
-// set (dev creds), otherwise a prompt — domus stores nothing.
-func resolveImmichAdmin(s *Session, cfg *config.Deployment) (*deploy.ImmichAdmin, error) {
+// ambiguous set asks the human. Identity is settled here; the PASSWORD is
+// returned as a prompter the step invokes only once the API confirms
+// signup is open — a cold server or an already-owned instance never earns
+// a secret request. A manifest password (dev creds) skips prompting
+// entirely; domus stores nothing.
+func resolveImmichAdmin(s *Session, cfg *config.Deployment) (*deploy.ImmichAdmin, func() (string, error), error) {
 	cands := cfg.AdminCandidates()
 	if len(cands) == 0 {
-		return nil, fmt.Errorf("no lldap.users entry is in the admin group — declare the instance admin in project.yaml (lldap.users) or complete Immich's first sign-in by hand")
+		return nil, nil, fmt.Errorf("no lldap.users entry is in the admin group — declare the instance admin in project.yaml (lldap.users) or complete Immich's first sign-in by hand")
 	}
 	pick := cands[0]
 	if len(cands) > 1 {
@@ -341,11 +382,11 @@ func resolveImmichAdmin(s *Session, cfg *config.Deployment) (*deploy.ImmichAdmin
 			}
 			choice, err := s.UI.SelectOne("More than one manifest user is in the admin group — which owns the Immich instance?", names)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 
 			if choice == "" {
-				return nil, ErrDeclined
+				return nil, nil, ErrDeclined
 			}
 
 			for _, c := range cands {
@@ -355,21 +396,19 @@ func resolveImmichAdmin(s *Session, cfg *config.Deployment) (*deploy.ImmichAdmin
 			}
 		}
 	}
-	password := pick.Password
-	if password == "" {
-		var err error
-		password, err = s.UI.PromptSecret(fmt.Sprintf("Local password for %s in Immich (sign-in afterwards rides Authelia SSO)", pick.Email))
-		if err != nil {
-			return nil, err
-		}
-	}
-	if password == "" {
-		return nil, fmt.Errorf("no local password for %s — run this step interactively; it is asked once and never stored", pick.ID)
-	}
-	return &deploy.ImmichAdmin{
+	admin := &deploy.ImmichAdmin{
 		Username: pick.ID,
 		Email:    pick.Email,
 		Name:     pick.DisplayName,
-		Password: password,
-	}, nil
+		Password: pick.Password,
+	}
+	if admin.Password != "" {
+		return admin, nil, nil // dev creds from the manifest: nothing to ask
+	}
+	prompt := func() (string, error) {
+		return s.UI.PromptSecret(fmt.Sprintf(
+			"Set the FIRST admin password for %s in Immich — this creates the account now (a new password, not an existing one); later sign-ins ride Authelia SSO",
+			pick.Email))
+	}
+	return admin, prompt, nil
 }

@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/dazedword/domus/internal/project"
@@ -8,6 +9,28 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestExecErrorPhrases(t *testing.T) {
+	t.Run("a stopped stack names the remedy", func(t *testing.T) {
+		err := execError(&api.ServiceNotRunningError{Service: "lldap"}, "")
+		assert.Contains(t, err.Error(), `service "lldap" is not running — is the stack up? (domus deploy ps)`)
+		assert.ErrorIs(t, err, api.ErrNotRunning, "the typed chain survives the phrasing")
+	})
+
+	t.Run("stderr joins when it spoke", func(t *testing.T) {
+		base := errors.New("exit status 3")
+		err := execError(base, "\nlogin rejected\n")
+		assert.Equal(t, "exit status 3: login rejected", err.Error(),
+			"the merged text is what the lldap/restic probes classify")
+	})
+
+	t.Run("silence leaves no dangling tail", func(t *testing.T) {
+		base := errors.New("exit status 3")
+		err := execError(base, "   ")
+		assert.Equal(t, "exit status 3", err.Error())
+		assert.ErrorIs(t, err, base)
+	})
+}
 
 func TestToEnvSlice(t *testing.T) {
 	got := toEnvSlice(map[string]string{"DOMAIN": "example.com", "TZ": "UTC"})

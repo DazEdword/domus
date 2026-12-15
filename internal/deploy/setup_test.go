@@ -205,4 +205,12 @@ func TestSetupEnvFileCopyNeedsRenderedDev(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "dev env file")
 	assert.Contains(t, err.Error(), "domus env generate --all")
+
+	// The env file is a precondition checked before anything is written:
+	// a doomed setup leaves no half-scaffolded vault behind.
+	assert.NoFileExists(t, filepath.Join(root, ".sops", "newenv", "keys.txt"))
+	assert.NoFileExists(t, filepath.Join(root, "deploy", "env", "secrets.newenv.enc.yaml"))
+	sopsCfg, err := os.ReadFile(filepath.Join(root, ".sops.yaml"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(sopsCfg), "newenv")
 }

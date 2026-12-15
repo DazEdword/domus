@@ -114,6 +114,48 @@ func TestCLI_EncryptEditDecrypt(t *testing.T) {
 	assert.NotContains(t, string(raw), "cli-edited-42", "plaintext must never reach disk")
 }
 
+func TestCLI_EditGuiEditorNeedsWait(t *testing.T) {
+	sb := newSandbox(t, "dev")
+	env := isolatedEnv()
+	_, code := runCLI(t, sb, "", env, "-e", "dev", "secrets", "encrypt")
+	require.Equal(t, 0, code)
+
+	relay := guiEditorScript(t, "POSTGRES_PASSWORD", "gui-edited-7")
+
+	bare := isolatedEnv("EDITOR=" + relay)
+	out, code := runCLI(t, sb, "", bare, "-e", "dev", "secrets", "edit")
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, out, "No changes made")
+
+	waited := isolatedEnv("EDITOR=" + relay + " --wait")
+	out, code = runCLI(t, sb, "", waited, "-e", "dev", "secrets", "edit")
+	require.Equal(t, 0, code, out)
+
+	out, code = runCLI(t, sb, "", env, "-e", "dev", "secrets", "decrypt")
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, out, "POSTGRES_PASSWORD: gui-edited-7",
+		"a user-set wait flag must reach the editor intact")
+}
+
+func TestCLI_EditWithoutChangesExitsClean(t *testing.T) {
+	sb := newSandbox(t, "dev")
+	env := isolatedEnv()
+	_, code := runCLI(t, sb, "", env, "-e", "dev", "secrets", "encrypt")
+	require.Equal(t, 0, code)
+
+	before, err := os.ReadFile(sb.encFile)
+	require.NoError(t, err)
+
+	noopEnv := isolatedEnv("EDITOR=true")
+	out, code := runCLI(t, sb, "", noopEnv, "-e", "dev", "secrets", "edit")
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, out, "No changes made")
+
+	after, err := os.ReadFile(sb.encFile)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "the vault must stay byte-identical")
+}
+
 func TestCLI_EncryptRefusesExisting(t *testing.T) {
 	sb := newSandbox(t, "dev")
 	env := isolatedEnv()

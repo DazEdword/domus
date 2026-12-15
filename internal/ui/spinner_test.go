@@ -58,7 +58,7 @@ func frameIndex(f string) int {
 
 func TestSpinAdvancesFramesAndClears(t *testing.T) {
 	var out syncBuf
-	Spin(&out, "Checking project status…", func() {
+	Spin(&out, "Checking project status…", func(step func(string)) {
 		require.Eventually(t, func() bool {
 			return len(observedFrames(out.String())) >= 3
 		}, time.Second, 10*time.Millisecond, "the bubbles model advances on our ticks")
@@ -77,9 +77,30 @@ func TestSpinAdvancesFramesAndClears(t *testing.T) {
 
 func TestSpinRunsFnWithoutStreamOrText(t *testing.T) {
 	ran := 0
-	Spin(nil, "text", func() { ran++ })
+	Spin(nil, "text", func(step func(string)) { ran++ })
 	var out syncBuf
-	Spin(&out, "", func() { ran++ })
+	Spin(&out, "", func(step func(string)) { ran++ })
 	assert.Equal(t, 2, ran, "without a spinner there is only the work")
 	assert.Empty(t, out.String())
+}
+
+// A step call relabels the live line on the next tick, so a slow
+// derivation can name the phase it is in; an empty label is silence, not
+// a blanked line.
+func TestSpinStepRelabelsTheLiveLine(t *testing.T) {
+	var out syncBuf
+	Spin(&out, "Checking project status…", func(step func(string)) {
+		step("Checking deployment prod…")
+		require.Eventually(t, func() bool {
+			return strings.Contains(out.String(), "Checking deployment prod…")
+		}, time.Second, 5*time.Millisecond, "the next tick renders the new label")
+
+		step("")
+		before := len(observedFrames(out.String()))
+		require.Eventually(t, func() bool {
+			return len(observedFrames(out.String())) > before
+		}, time.Second, 5*time.Millisecond, "frames keep advancing…")
+		assert.Contains(t, out.String(), "Checking deployment prod…",
+			"…and the empty step left the label standing")
+	})
 }

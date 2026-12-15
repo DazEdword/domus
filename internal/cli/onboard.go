@@ -20,26 +20,17 @@ func newOnboardCommand(root *RootCommand) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "onboard",
-		Short: "Run the project's onboarding that ensures a working stack.",
-		Long: `The guided path from empty directory to running stack. onboard shows
-the derived checklist, then offers each open stage — wizard for
-project.yaml when it is missing, env generate, deploy setup, the
-secrets check→edit→re-audit loop, deploy up, and the first-startup
-bootstrap steps.
-Nothing here is recorded: progress is derived from files and
-probes on every pass, so interruption, resume, and 'start over'
-are all just walking again. Each stage asks once, in its own
-words: y runs it, n or enter leaves the row open and walks on,
-Ctrl+C stops — and the checklist you are left looking at is the
-honest one. --plain (or DOMUS_PLAIN=1) asks through huh's
-accessibility mode, the same line prompts init uses. --yes
-accepts the walk's offers but never a risk gate: protected
-environments still confirm explicitly, and secrets stay hands-on
-— the editor opens only when a human asked for it. --stage runs
-exactly one stage; --from starts the walk at one; --skip-deploy
-stops before deploy up. Without an
-interactive terminal onboard degrades to the checklist with
-per-row commands — the scripted path is every stage's own verb.`,
+		Short: "Run the project's onboarding that leads toward a working stack.",
+		Long: `The guided path from empty directory to running stack. Onboard shows
+the operational checklist, then offers to run every pending stage, such as the wizard for
+project.yaml when it is missing, env generate, deploy setup, secret audit, the mandatory
+outbound-mail relay check, provisioning the
+host (the Ansible playbook that prepares a remote machine), deploy up, and the automated
+first-startup bootstrap steps. A dev deployment in the control node is offered optionally before you actually deploy (prod or
+homelab). When the checklist runs out of machine work, the journey closes with a sign-off:
+the guide to hand over to the instance admin.
+Progress is derived programmatically from files and
+probes on every pass idempotently.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Like init, onboard may run before project.yaml exists.
@@ -71,15 +62,37 @@ per-row commands — the scripted path is every stage's own verb.`,
 				views.RenderChecklist(root.render, rep)
 				root.render.Blank()
 				root.render.Note("Each open row lists the command that completes it; domus onboard walks them when you have a TTY.")
+				root.render.Note("The journey and its preparation guides: " + app.DocsBase)
 				return nil
 			}
 
 			// The session carries the command context: Ctrl+C ends the
 			// walk softly, receipt included.
 			runner := stageRunner{root: root, sess: sess, paths: paths}
-			return app.Walk(cmd.Context(),
-				terminalWalk{render: root.render, forms: forms.New(cmd.Context(), root.wizardOptions())},
-				res, runner.actions(skipDeploy), opts)
+			walkUI := terminalWalk{render: root.render, forms: forms.New(cmd.Context(), root.wizardOptions())}
+
+			// The journey opens with its own map and a preparation list.
+			// Targeted runs (--stage/--from) already know why they are
+			// here and skip the door.
+			if opts.Only == "" && opts.From == "" {
+				views.RenderWelcome(root.render, onboardWelcome())
+				if !yes {
+					run, err := walkUI.Ask(app.Offer{
+						Title:   "Begin the guided setup?",
+						Purpose: "You can stop and resume at any time.",
+						Affirm:  "Continue",
+					})
+					if err != nil {
+						return nil // Ctrl+C at the door: nothing has run
+					}
+					if !run {
+						root.render.Note("Standing by — 'domus onboard' walks these stages whenever you're ready.")
+						return nil
+					}
+				}
+			}
+
+			return app.Walk(cmd.Context(), walkUI, res, runner.actions(skipDeploy), opts)
 		},
 	}
 
@@ -97,6 +110,28 @@ func stageIDs() []string {
 		out = append(out, string(id))
 	}
 	return out
+}
+
+// onboardWelcome is the journey's opening panel: what the walk is — the
+// site's framing, a walk not a waypoint — and the human-side preparation
+// no command can do for anyone. Content as typed data; views draw it.
+func onboardWelcome() views.Welcome {
+	return views.Welcome{
+		Title: "Welcome to Domus",
+		Intro: []string{
+			"This onboarding command takes you from an empty folder to a running domus cloud instance.",
+			"Progress is derived on every pass — from files and live probes, never recorded — so stopping anywhere is safe, and resuming is just running this again.",
+			"",
+			"Learn more about the full journey: " + app.DocsJourney,
+		},
+		Rows: []views.WelcomeRow{
+			{Item: "Choose a hosting model", Note: "homelab (own machine in your local network) or VPS (remote server)", Guide: app.DocsHosting},
+			{Item: "Prepare your domain and ensure DNS access", Note: "you will point the domain at the host's address", Guide: app.DocsDomain},
+			{Item: "Gain SSH access to the target machine", Note: "a fresh host must answer root SSH on port 22 — connect manually once to accept its host key", Guide: app.DocsSSH},
+			{Item: "Configure outbound mail relay", Note: "required — password resets, invites and alerts depend on it", Guide: app.DocsSMTP},
+			{Item: "Create a backup bucket (recommended)", Note: "Backblaze B2: bucket name, key id, and application key", Guide: app.DocsB2},
+		},
+	}
 }
 
 // walkSelection translates the flags into the walk's vocabulary; unknown
@@ -129,10 +164,6 @@ type stageRunner struct {
 	paths project.Paths
 }
 
-// actions registers this walk's capabilities. --skip-deploy leaves the
-// deployment entry out; the Bootstrap action runs the automatable
-// first-startup steps (Run: true — this walk already posed the offer,
-// and the protected-environment gate still fires inside).
 func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 	r := app.StageActions{
 		onboard.Project:      a.Wizard,
@@ -140,9 +171,14 @@ func (a stageRunner) actions(skipDeploy bool) app.StageActions {
 		onboard.ControlTools: a.ControlTools,
 		onboard.Keys:         a.Scaffold,
 		onboard.Secrets:      a.EditSecrets,
+		onboard.Mail:         a.MailVerify,
 		onboard.Bootstrap:    a.Bootstrap,
 	}
 	if !skipDeploy {
+		// --skip-deploy stops at this machine's edge: the rows that touch
+		// a remote host are left out together, and both stay open in the
+		// checklist for a later walk.
+		r[onboard.Provision] = a.Provision
 		r[onboard.Deployment] = a.Deploy
 	}
 	return r
@@ -182,6 +218,26 @@ func (a stageRunner) EditSecrets(ctx context.Context, envName string) error {
 		return app.ErrDeclined
 	}
 	return nil
+}
+
+// MailVerify runs the same handshake the mail row derives from; it never
+// sends mail and never records a verdict — the checklist re-derives on
+// the walk's next pass.
+func (a stageRunner) MailVerify(ctx context.Context, envName string) error {
+	return app.MailVerify(ctx, a.sess, envName)
+}
+
+// Provision runs the same performer as the verb: the plan, the
+// root-SSH warning, and the confirmation all live inside
+// app.ProvisionRun. The walk only offers this row for a machine that is
+// not provisioned, so no flag is forced: the performer's identity ladder
+// detects bootstrap mode and the plan panel states what will run.
+func (a stageRunner) Provision(ctx context.Context, envName string) error {
+	profile := onboard.ProvisionProfile(envName)
+	if profile == "" {
+		return nil // no playbook for this environment: nothing to run
+	}
+	return app.ProvisionRun(ctx, a.sess, profile, app.ProvisionOptions{Bootstrap: false})
 }
 
 func (a stageRunner) Deploy(ctx context.Context, envName string) error {

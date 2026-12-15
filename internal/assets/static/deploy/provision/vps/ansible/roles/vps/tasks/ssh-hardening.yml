@@ -3,28 +3,44 @@
 # SSH HARDENING
 # ===========================================
 
+- name: Check for the control node's SSH public key before touching sshd
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: vps_pubkey
+
+- name: Refuse to build a lockout (missing public key)
+  ansible.builtin.assert:
+    that: vps_pubkey.stat.exists
+    fail_msg: >-
+      {{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub is missing on the control
+      node. Hardening would disable root and password login and leave no way
+      back in. Prepare the SSH key first: https://domuscloud.cc/docs/how-to/prepare-ssh/
+    quiet: true
+
 - name: Copy SSH public key for admin user
   ansible.posix.authorized_key:
     user: "{{ admin_username }}"
-    state: present # already idempotent, will add the file only if missing
-    key: "{{ lookup('file', lookup('env','HOME') + '/.ssh/id_ed25519.pub') }}"
-  ignore_errors: true
-
-- name: Disable root login via SSH
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?PermitRootLogin"
-    line: "PermitRootLogin no"
+    key: "{{ lookup('file', lookup('env', 'HOME') + '/.ssh/id_ed25519.pub') }}"
     state: present
 
-- name: Disable password authentication
-  lineinfile:
+- name: Disable X11 forwarding
+  ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
-    regexp: "^#?PasswordAuthentication"
-    line: "PasswordAuthentication no"
-    state: present
+    regexp: "^#?X11Forwarding"
+    line: "X11Forwarding no"
+    validate: /usr/sbin/sshd -t -f %s
 
-- name: Install libpam-pwquality # pass authentication is disabled in a task above, however we're still enforcing pw quality in case it is enabled
+- name: Set max authentication attempts
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?MaxAuthTries"
+    line: "MaxAuthTries 3"
+    validate: /usr/sbin/sshd -t -f %s
+
+- name: Install libpam-pwquality # password auth is disabled below, but keep the quality policy in case it is re-enabled
   ansible.builtin.apt:
     name: libpam-pwquality
     state: present
@@ -39,46 +55,23 @@
     create: true
     mode: "0644"
   loop:
-    - { key: "minlen", value: "12" } # Minimum password length
-    - { key: "dcredit", value: "-2" } # Require at least 2 digits
-    - { key: "ucredit", value: "-2" } # Require at least 2 uppercase
-    - { key: "lcredit", value: "-2" } # Require at least 2 lowercase
-    - { key: "ocredit", value: "-2" } # Require at least 2 special chars
-    - { key: "minclass", value: "4" } # Require all 4 character classes
-    - { key: "maxrepeat", value: "2" } # Max 2 consecutive identical chars
-    - { key: "maxsequence", value: "3" } # Reject sequences like "abc" or "123"
-    - { key: "gecoscheck", value: "1" } # Reject passwords containing user info
-    - { key: "dictcheck", value: "1" } # Check against dictionary words
-    - { key: "usercheck", value: "1" } # Reject passwords containing username
-    - { key: "enforcing", value: "1" } # Enforce for root too
+    - { key: "minlen", value: "12" }
+    - { key: "dcredit", value: "-2" }
+    - { key: "ucredit", value: "-2" }
+    - { key: "lcredit", value: "-2" }
+    - { key: "ocredit", value: "-2" }
+    - { key: "minclass", value: "4" }
+    - { key: "maxrepeat", value: "2" }
+    - { key: "maxsequence", value: "3" }
+    - { key: "gecoscheck", value: "1" }
+    - { key: "dictcheck", value: "1" }
+    - { key: "usercheck", value: "1" }
+    - { key: "enforcing", value: "1" }
 
 - name: Ensure SSH host keys exist
-  command: ssh-keygen -A
+  ansible.builtin.command: ssh-keygen -A
   args:
     creates: /etc/ssh/ssh_host_rsa_key
-  register: hostkeys_generated
-
-- name: Change SSH port
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?\\s*Port\\s+\\d+"
-    line: "Port {{ ssh_port }}"
-    state: present
-    backup: true
-
-- name: Disable X11 forwarding
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?X11Forwarding"
-    line: "X11Forwarding no"
-    state: present
-
-- name: Set max authentication attempts
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?MaxAuthTries"
-    line: "MaxAuthTries 3"
-    state: present
 
 - name: Check if running inside a Docker container
   ansible.builtin.shell: |
@@ -87,38 +80,246 @@
     else
       echo false
     fi
-  register: docker_check
+  register: vps_docker_check
   changed_when: false
 
 - name: Add docker detection fact
   ansible.builtin.set_fact:
     ansible_local:
-      is_docker: "{{ docker_check.stdout == 'true' }}"
+      is_docker: "{{ vps_docker_check.stdout == 'true' }}"
 
-- name: Restart SSH service on real Ubuntu 25 machine
+- name: Detect socket-activated sshd (Ubuntu 24.04+ default)
+  ansible.builtin.command: systemctl is-enabled ssh.socket
+  register: vps_ssh_socket
+  changed_when: false
+  failed_when: false
+
+- name: Set socket activation fact
+  # is-enabled answers from unit files alone, so a Docker container with
+  # openssh installed reports "enabled" despite having no systemd: the
+  # migration tasks are guarded by is_docker and this fact stays false.
+  ansible.builtin.set_fact:
+    vps_ssh_socket_activated: "{{ (vps_ssh_socket.stdout | default('') | trim == 'enabled')
+                                  and (vps_docker_check.stdout | trim != 'true') }}"
+
+# sshd is first-match-wins, and Ubuntu cloud images ship drop-ins (e.g.
+# 50-cloud-init.conf) that outrank the main file. If a drop-in sets one of
+# these three keys, our Port switch or our root/password disable would be silently defeated.
+- name: Find sshd config drop-ins
+  ansible.builtin.find:
+    paths: /etc/ssh/sshd_config.d
+    patterns: "*.conf"
+  register: vps_sshd_dropins
+  failed_when: false # no include dir means no competing drop-ins
+
+- name: Neutralize migration-defeating keys in sshd drop-ins
+  ansible.builtin.replace:
+    path: "{{ item.0.path }}"
+    regexp: '^(\s*{{ item.1 }}\b.*)$'
+    replace: '# domus-provisioning: moved to sshd_config — \1'
+  loop: >-
+    {{ vps_sshd_dropins.files | default([], true)
+       | subelements(['Port', 'PermitRootLogin', 'PasswordAuthentication']) }}
+  loop_control:
+    label: "{{ item[0].path }}: {{ item[1] }}"
+
+# --- Phase A: migrate to user-defined SSH port, and check it works
+
+- name: Keep the current door (port 22) listening on migration runs
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^Port 22\\s*$"
+    line: "Port 22"
+    validate: /usr/sbin/sshd -t -f %s
+  when: (ansible_port | default(22) | int) != (ssh_port | int)
+
+- name: Open the final SSH port alongside it
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^Port {{ ssh_port }}\\s*$"
+    line: "Port {{ ssh_port }}"
+    insertafter: "^Port 22\\s*$"
+    validate: /usr/sbin/sshd -t -f %s
+
+# /lib holds the packaged ssh.socket; its drop-in dir does not exist until
+# the first override is written (copy does not create intermediate dirs).
+- name: Ensure the ssh.socket drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/ssh.socket.d
+    state: directory
+    mode: "0755"
+  when: vps_ssh_socket_activated | bool
+
+- name: Declare both doors on the socket unit (socket-activated sshd)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/ssh.socket.d/domus-listen.conf
+    mode: "0644"
+    content: |
+      # Managed by domus provisioning. With socket activation ssh.socket —
+      # not sshd_config — owns the listener; the empty ListenStream= resets
+      # the packaged value and each door below is opened explicitly.
+      # Addresses are always family-qualified: a bare port binds IPv6-only
+      # once the reset clears the packaged 0.0.0.0 entries, stranding IPv4.
+      [Socket]
+      ListenStream=
+      {% if (ansible_port | default(22) | int) != (ssh_port | int) %}
+      ListenStream=0.0.0.0:{{ ansible_port | default(22) }}
+      ListenStream=[::]:{{ ansible_port | default(22) }}
+      {% endif %}
+      ListenStream=0.0.0.0:{{ ssh_port }}
+      ListenStream=[::]:{{ ssh_port }}
+  when: vps_ssh_socket_activated | bool
+
+- name: Restart SSH service to bind both ports (classic unit)
   ansible.builtin.systemd:
     name: ssh
     state: restarted
     enabled: true
-  when: not ansible_local.is_docker
-  async: 30 # Run task asynchronously
-  poll: 0 # Don't wait for the task to finish immediately, continue with other tasks
+  when:
+    - not ansible_local.is_docker
+    - not (vps_ssh_socket_activated | bool)
+  async: 30
+  poll: 0
 
-- name: Restart SSH service in Ubuntu 25 Docker container
-  ansible.builtin.shell: kill -HUP $(cat /var/run/sshd.pid) && /usr/sbin/sshd
+- name: Restart SSH socket to bind both ports (socket-activated)
+  # Establishes no session loss: accepted connections live in child
+  # processes, so the current ansible channel survives the listener swap.
+  ansible.builtin.systemd:
+    name: ssh.socket
+    state: restarted
+    enabled: true
+    daemon_reload: true
+  when:
+    - not ansible_local.is_docker
+    - vps_ssh_socket_activated | bool
+
+- name: Reload SSH service to bind both ports (Docker container)
+  ansible.builtin.shell: kill -HUP $(cat /var/run/sshd.pid)
   when: ansible_local.is_docker
-  async: 30 # Run task asynchronously
-  poll: 0 # Don't wait for the task to finish immediately, continue with other tasks
+  changed_when: false
 
-- name: Wait for SSH service to be up on the new port
+- name: Wait for the new SSH port to listen
   ansible.builtin.wait_for:
-    port: "{{ ssh_port }}"
     host: "{{ ansible_host }}"
+    port: "{{ ssh_port }}"
     state: started
-    timeout: 12 # Wait for up to 60 seconds for the SSH service to be available on the new port
-  delay: 5 # Delay between each retry check (in seconds)
-  retries: 12 # Retry up to 12 times (total of 60 seconds)
+    timeout: 60
+    delay: 5
+  when: not ansible_local.is_docker
+
+- name: Prove the admin door works before any old door closes
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -p
+      - "{{ ssh_port }}"
+      - -o
+      - BatchMode=yes
+      - -o
+      - ConnectTimeout=10
+      - -o
+      - StrictHostKeyChecking=accept-new
+      - "{{ admin_username }}@{{ ansible_host }}"
+      - "true"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  when: not ansible_local.is_docker
+
+# --- Phase B: the new SSH is checked, disable other avenues -----------------
+
+- name: Disable root login via SSH
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PermitRootLogin"
+    line: "PermitRootLogin no"
+    validate: /usr/sbin/sshd -t -f %s
+
+- name: Disable password authentication
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PasswordAuthentication"
+    line: "PasswordAuthentication no"
+    validate: /usr/sbin/sshd -t -f %s
+
+- name: Retire the bootstrap port
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^Port 22\\s*$"
+    state: absent
+    validate: /usr/sbin/sshd -t -f %s
+  when: (ssh_port | int) != 22
+
+- name: Close the bootstrap port on the socket unit (socket-activated sshd)
+  # Rewritten unconditionally: a converged host renders the same file, so
+  # this stays idempotent.
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/ssh.socket.d/domus-listen.conf
+    mode: "0644"
+    content: |
+      # Managed by domus provisioning: the final SSH door, and only it.
+      # Family-qualified — bare ports would bind IPv6-only (see phase A).
+      [Socket]
+      ListenStream=
+      ListenStream=0.0.0.0:{{ ssh_port }}
+      ListenStream=[::]:{{ ssh_port }}
+  when: vps_ssh_socket_activated | bool
+
+- name: Restart SSH service with the final configuration (classic unit)
+  ansible.builtin.systemd:
+    name: ssh
+    state: restarted
+    enabled: true
+  when:
+    - not ansible_local.is_docker
+    - not (vps_ssh_socket_activated | bool)
+  async: 30
+  poll: 0
+
+- name: Restart SSH socket with the final configuration (socket-activated)
+  ansible.builtin.systemd:
+    name: ssh.socket
+    state: restarted
+    enabled: true
+    daemon_reload: true
+  when:
+    - not ansible_local.is_docker
+    - vps_ssh_socket_activated | bool
+
+- name: Reload SSH service with the final configuration (Docker container)
+  ansible.builtin.shell: kill -HUP $(cat /var/run/sshd.pid)
+  when: ansible_local.is_docker
+  changed_when: false
+
+- name: Wait for SSH on the final port
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: "{{ ssh_port }}"
+    state: started
+    timeout: 60
+    delay: 5
+  when: not ansible_local.is_docker
+
+- name: Prove the admin door after the old ones are closed
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -p
+      - "{{ ssh_port }}"
+      - -o
+      - BatchMode=yes
+      - -o
+      - ConnectTimeout=10
+      - "{{ admin_username }}@{{ ansible_host }}"
+      - "true"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  when: not ansible_local.is_docker
 
 - name: Display SSH connection success message
   ansible.builtin.debug:
-    msg: "SSH is successfully reachable on port {{ ssh_port }}."
+    msg: >-
+      SSH is reachable as {{ admin_username }} on port {{ ssh_port }};
+      root login, password auth and the bootstrap port are closed
+      (listener owned by {{ 'ssh.socket' if vps_ssh_socket_activated | bool else 'ssh.service' }}).

@@ -180,7 +180,9 @@ func (s *Store) Write(path string, cfg Config) error {
 
 // EnsureAt creates the config file at path with documented defaults only
 // when it is absent, reporting whether this call created it. That is the
-// very first thing `domus init` does.
+// CLI's self-management: the root command runs it before consuming verbs,
+// skipping the ones that must see the file's true state — the `config`
+// group manages it, `status`/`onboard` report on it.
 func (s *Store) EnsureAt(path string) (bool, error) {
 	if s.Exists(path) {
 		return false, nil

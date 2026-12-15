@@ -95,7 +95,9 @@ activate' maintains workspaces.yaml beside the file.
 to vi); when it is missing, documented defaults are created first.
 On exit the file is validated against the schema below — a typo or
 an unknown key fails the command loudly instead of leaving a config
-that would break every later run.
+that would break every later run. GUI editors that return
+immediately (VS Code, Sublime, gedit, ...) need their wait flag e.g.
+EDITOR="code --wait"  so validation happens after the save.
 
 ` + config.HelpText(),
 		Args: cobra.NoArgs,

@@ -210,10 +210,20 @@ func (m *Manager) Exec(ctx context.Context, envName string, service string, cmd 
 		Environment: toEnvSlice(envVars),
 	})
 	if err != nil {
-		return stdout.String(), fmt.Errorf("%w: %s", err, stderr.String())
+		return stdout.String(), execError(err, stderr.String())
 	}
 
 	return stdout.String(), nil
+}
+
+func execError(err error, stderr string) error {
+	if api.IsErrNotRunning(err) {
+		return fmt.Errorf("%w — is the stack up? (domus deploy ps)", err)
+	}
+	if msg := strings.TrimSpace(stderr); msg != "" {
+		return fmt.Errorf("%w: %s", err, msg)
+	}
+	return err
 }
 
 func (m *Manager) Pull(ctx context.Context, envName string, envVars map[string]string, extraFiles ...string) error {
@@ -332,8 +342,9 @@ func allRunning(services []string, containers []serviceStatus) bool {
 type HealthStatus uint8
 
 const (
-	// HealthNotDeployed: the listing is empty — the stack has never been
-	// brought up here. Absence is a fact, not an unknown.
+	// HealthNotDeployed: the listing is empty — nothing is deployed here
+	// right now. Absence is a fact, not an unknown; it says nothing about
+	// what this host used to run.
 	HealthNotDeployed HealthStatus = iota
 	// HealthRunning: every service present satisfies its own predicate.
 	HealthRunning
@@ -366,8 +377,8 @@ type HealthReport struct {
 // Health classifies a typed compose ps listing using the same predicate
 // the demo wait already relies on: transient one-shot services count when
 // they exited (0), long-lived services count while up/healthy. Empty
-// input is NotDeployed, never Running — that distinction is what keeps a
-// never-deployed environment from reading as a healthy one.
+// input is NotDeployed, never Running — that distinction is what keeps an
+// undeployed environment from reading as a healthy one.
 func Health(containers []ContainerSummary) HealthReport {
 	rep := HealthReport{Status: HealthNotDeployed, Total: len(containers)}
 	if len(containers) == 0 {

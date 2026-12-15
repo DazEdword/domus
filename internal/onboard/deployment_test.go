@@ -56,10 +56,10 @@ func TestCheckDeploymentVerdicts(t *testing.T) {
 		assert.Empty(t, row.Hint)
 	})
 
-	t.Run("never deployed is missing not unverified", func(t *testing.T) {
+	t.Run("not deployed is missing not unverified", func(t *testing.T) {
 		row := newProbeResolver(t, &stubProbe{}).checkDeployment(context.Background(), def, "dev")
 		assert.Equal(t, Missing, row.Status, "an empty listing is a fact")
-		assert.Contains(t, row.Detail, "never been deployed")
+		assert.Contains(t, row.Detail, "is not deployed")
 		assert.Equal(t, "domus deploy up -e dev", row.Hint)
 	})
 

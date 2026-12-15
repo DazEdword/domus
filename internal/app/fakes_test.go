@@ -52,29 +52,31 @@ func (nopUI) Note(string)    {}
 func (nopUI) Blank()         {}
 func (nopUI) Header(string)  {}
 
-func (nopUI) ConfirmYesNo(string) (bool, error)        { return false, nil }
-func (nopUI) ConfirmText(string, string) (bool, error) { return false, nil }
+func (nopUI) ConfirmYesNo(string) (bool, error)         { return false, nil }
+func (nopUI) ConfirmText(string, string) (bool, error)  { return false, nil }
+func (nopUI) Work(_ string, fn func(step func(string))) { fn(func(string) {}) }
 func (nopUI) SelectOne(string, []string) (string, error) {
 	return "", nil
 }
 func (nopUI) PromptSecret(string) (string, error) { return "", nil }
 
-func (nopUI) ShowChecklist(onboard.Report)                   {}
-func (nopUI) ShowControlReport(control.Report)               {}
-func (nopUI) ShowStatusHeader(*config.Project, string)       {}
-func (nopUI) ShowDeployOutcome(*deploy.UpResult)             {}
-func (nopUI) ShowContainers([]compose.ContainerSummary)      {}
-func (nopUI) ShowHealth(compose.HealthReport, string)        {}
-func (nopUI) ShowAccess(*config.Deployment)                  {}
-func (nopUI) ShowBootstrap(string, []BootstrapRow, int, int) {}
-func (nopUI) ShowRestorePlan(*backup.RestorePlan)            {}
-func (nopUI) ShowDestroyPlan(*backup.DestroyTarget)          {}
-func (nopUI) ShowSecretsAudit(string, *env.SecretsReport)    {}
-func (nopUI) ShowSecretsBackup(*secrets.BackupResult)        {}
-func (nopUI) ShowUpgradeSummary(*render.ApplyResult)         {}
-func (nopUI) ShowConflicts([]render.Conflict)                {}
-func (nopUI) ShowProvisionPlan(provision.Plan)               {}
-func (nopUI) ShowRisk(Risk)                                  {}
+func (nopUI) ShowChecklist(onboard.Report)                {}
+func (nopUI) ShowControlReport(control.Report)            {}
+func (nopUI) ShowStatusHeader(*config.Project, string)    {}
+func (nopUI) ShowDeployOutcome(*deploy.UpResult)          {}
+func (nopUI) ShowContainers([]compose.ContainerSummary)   {}
+func (nopUI) ShowHealth(compose.HealthReport, string)     {}
+func (nopUI) ShowAccess(*config.Deployment)               {}
+func (nopUI) ShowBootstrap(string, []BootstrapRow, int)   {}
+func (nopUI) ShowMailVerify(string, MailVerifySummary)    {}
+func (nopUI) ShowRestorePlan(*backup.RestorePlan)         {}
+func (nopUI) ShowDestroyPlan(*backup.DestroyTarget)       {}
+func (nopUI) ShowSecretsAudit(string, *env.SecretsReport) {}
+func (nopUI) ShowSecretsBackup(*secrets.BackupResult)     {}
+func (nopUI) ShowUpgradeSummary(*render.ApplyResult)      {}
+func (nopUI) ShowConflicts([]render.Conflict)             {}
+func (nopUI) ShowProvisionPlan(provision.Plan)            {}
+func (nopUI) ShowRisk(Risk)                               {}
 
 // recordingUI captures rendered lines (plain-renderer prefixes) and
 // answers confirmations from a queue; an empty queue declines like EOF.
@@ -84,11 +86,19 @@ type recordingUI struct {
 	lines   []string
 	replies []string
 
-	plans []string
-	risks []Risk
+	plans          []string
+	provisionPlans []provision.Plan
+	risks          []Risk
 }
 
 var _ UI = (*recordingUI)(nil)
+
+// ShowProvisionPlan records the plan a provision run showed before its
+// gate, so tests can read the detected mode instead of parsing rendered
+// text.
+func (u *recordingUI) ShowProvisionPlan(plan provision.Plan) {
+	u.provisionPlans = append(u.provisionPlans, plan)
+}
 
 func (u *recordingUI) line(text string) { u.lines = append(u.lines, text) }
 

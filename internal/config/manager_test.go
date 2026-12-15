@@ -558,3 +558,33 @@ environments:
 	require.Len(t, cands, 1)
 	assert.Equal(t, "root", cands[0].ID)
 }
+
+func TestInternalAccessURLsSkipsExternalStacks(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    drive: drive
+    photos: photos
+environments:
+  dev:
+    name: dev
+    domain: dev.test
+    external_services:
+      jellyfin:
+        subdomain: jelly
+        upstream: jellyfin-netdata:8096
+`)
+	cfg, err := (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+
+	require.Contains(t, cfg.AccessURLs, "Jellyfin", "externals join the access list the family uses")
+
+	internal := cfg.InternalAccessURLs()
+	assert.Len(t, internal, 2)
+	assert.Contains(t, internal, "Drive")
+	assert.NotContains(t, internal, "Jellyfin", "an external stack is not this deploy to grade")
+
+	// The view is a copy: bookmarks keep everything.
+	assert.Contains(t, cfg.AccessURLs, "Jellyfin")
+
+	assert.Nil(t, (&Deployment{}).InternalAccessURLs(), "no urls is no list, not an empty promise")
+}

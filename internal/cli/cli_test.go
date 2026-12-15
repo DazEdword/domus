@@ -15,6 +15,7 @@ import (
 	"github.com/dazedword/domus/internal/state"
 	"github.com/dazedword/domus/internal/ui"
 	"github.com/dazedword/domus/internal/ui/views"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -190,10 +191,8 @@ func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
 
 	opts := root.wizardOptions()
 	assert.False(t, opts.Accessible)
-	assert.Equal(t, forms.Palette{
-		Header: "#0B6E99", Info: "#0E7C9E", Success: "#1E8A45",
-		Warn: "#8A6D00", Error: "#C21E2E", Dim: "#526080",
-	}, opts.Palette)
+	assert.Equal(t, forms.Palette(ui.StylesFor("light", false).Colors()), opts.Palette,
+		"the wizard carries exactly the renderer's resolved scheme")
 }
 
 func TestWizardOptionsAutoLeavesPaletteToForms(t *testing.T) {
@@ -230,6 +229,34 @@ func TestSecretsMissingFilesReported(t *testing.T) {
 	// The plan validates prerequisites before any prompt can run, so the
 	// caller gets a typed error instead of a rendered error line.
 	assert.Contains(t, err.Error(), "Encrypted secrets not found")
+}
+
+func TestHelpFlagsMirrorPflagColumns(t *testing.T) {
+	set := pflag.NewFlagSet("x", pflag.ContinueOnError)
+	set.String("config", "/x/y", "user config path")
+	set.BoolP("force", "f", false, "skip prompts")
+	set.Int("count", 0, "repeats")
+	set.MarkHidden("config")
+
+	items := helpFlags(set)
+	require.Len(t, items, 2, "hidden flags stay out")
+	assert.Equal(t, "      --count int", items[0].Key)
+	assert.Equal(t, "repeats", items[0].Value)
+	assert.Equal(t, "  -f, --force", items[1].Key)
+	assert.Equal(t, "skip prompts", items[1].Value, "zero-value defaults stay hidden")
+
+	set2 := pflag.NewFlagSet("y", pflag.ContinueOnError)
+	set2.String("theme", "auto", "color theme")
+	set2.Bool("local", false, "local only")
+	items = helpFlags(set2)
+	assert.Equal(t, "local only", items[0].Value)
+	assert.Equal(t, `color theme (default "auto")`, items[1].Value, "string defaults are quoted")
+
+	set3 := pflag.NewFlagSet("z", pflag.ContinueOnError)
+	set3.IntP("verbose", "v", 2, "verbosity `n` levels")
+	items = helpFlags(set3)
+	assert.Equal(t, "  -v, --verbose n", items[0].Key, "UnquoteUsage names the value placeholder")
+	assert.Equal(t, "verbosity n levels (default 2)", items[0].Value, "backticks unquote, the placeholder word stays, numeric default bare")
 }
 
 func TestStyledHelpRendersSections(t *testing.T) {
@@ -311,7 +338,12 @@ func TestEnvActivatePersistsDefaultEnv(t *testing.T) {
 	assert.Contains(t, out, "OK: Active environment set to: prod")
 	assert.Contains(t, out, "Stored in: "+wsFile)
 
-	assert.NoFileExists(t, cfgFile, "activation writes only the workspaces file, never the config")
+	assert.FileExists(t, cfgFile)
+
+	cfgData, err := os.ReadFile(cfgFile)
+	require.NoError(t, err)
+	assert.NotContains(t, string(cfgData), "prod",
+		"activation writes only the workspaces file, never the config")
 	data, err := os.ReadFile(wsFile)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "env: prod")

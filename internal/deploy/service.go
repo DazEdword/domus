@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -44,6 +45,11 @@ type UpResult struct {
 	Containers []compose.ContainerSummary
 	Health     compose.HealthReport
 	Remote     bool
+	// Domains is the through-the-edge verification pass: one check per
+	// internal access URL, run only when Up waited for health. Empty
+	// means the pass never ran (no wait, or no internal URLs) — callers
+	// must read it as "no verdict", never as "all good".
+	Domains []DomainCheck
 }
 
 // StatusResult is the typed payload of Ps and Health: the container list for
@@ -68,6 +74,12 @@ type Service struct {
 
 	// Compose creates a compose manager; host "" targets the local daemon.
 	Compose func(host string) (ComposeAPI, error)
+
+	// HTTPClient builds the client for the through-the-edge domain
+	// verification (nil-safe: defaults to NewProbeClient, which relaxes
+	// TLS only for `tls: internal` environments). Tests inject canned
+	// transports so cold-path retries never wait on real time.
+	HTTPClient func(cfg *config.Deployment) *http.Client
 
 	// Wait blocks for the given duration (overridable in tests).
 	Wait func(ctx context.Context, d time.Duration)
@@ -103,6 +115,7 @@ func NewService(paths project.Paths, progress console.Progress, streams console.
 			}
 			return compose.NewManagerWithHost(paths.ProjectRoot, host)
 		},
+		HTTPClient: NewProbeClient,
 		Wait: func(ctx context.Context, d time.Duration) {
 			select {
 			case <-ctx.Done():
@@ -209,36 +222,45 @@ func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult,
 
 	s.prog().Step("Deploying " + envName + " Environment")
 
+	var res *UpResult
 	if s.useRemote(cfg) {
 		containers, report, err := s.deployRemote(ctx, cfg, wait)
 		if err != nil {
 			return nil, err
 		}
-		return &UpResult{Deployment: cfg, Containers: containers, Health: report, Remote: true}, nil
+		res = &UpResult{Deployment: cfg, Containers: containers, Health: report, Remote: true}
+	} else {
+		cm, secrets, err := s.localStack(ctx, envName)
+		if err != nil {
+			return nil, err
+		}
+
+		s.prog().Step("Building/Pulling Docker Images")
+		if err := cm.Pull(ctx, envName, secrets); err != nil {
+			return nil, err
+		}
+		s.prog().Success("Docker images updated")
+
+		s.prog().Step("Starting Services")
+		if err := cm.Up(ctx, envName, secrets); err != nil {
+			return nil, err
+		}
+		s.prog().Success("Services started")
+
+		containers, report, err := s.awaitHealthy(ctx, cm, envName, secrets, wait)
+		if err != nil {
+			return nil, err
+		}
+		res = &UpResult{Deployment: cfg, Containers: containers, Health: report}
 	}
 
-	cm, secrets, err := s.localStack(ctx, envName)
-	if err != nil {
-		return nil, err
+	// Containers healthy is the process truth; the edge pass is the
+	// family's truth. Only a waited deploy has a settled verdict to
+	// verify — --no-wait returns before the stack is even promised green.
+	if wait {
+		res.Domains = s.VerifyDomains(ctx, cfg)
 	}
-
-	s.prog().Step("Building/Pulling Docker Images")
-	if err := cm.Pull(ctx, envName, secrets); err != nil {
-		return nil, err
-	}
-	s.prog().Success("Docker images updated")
-
-	s.prog().Step("Starting Services")
-	if err := cm.Up(ctx, envName, secrets); err != nil {
-		return nil, err
-	}
-	s.prog().Success("Services started")
-
-	containers, report, err := s.awaitHealthy(ctx, cm, envName, secrets, wait)
-	if err != nil {
-		return nil, err
-	}
-	return &UpResult{Deployment: cfg, Containers: containers, Health: report}, nil
+	return res, nil
 }
 
 // awaitHealthy samples compose ps once (--no-wait) or polls it to the
@@ -295,10 +317,11 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 	}
 	s.prog().Success("Files synced")
 
-	// One directory guarantee for both file syncs below. The path comes
-	// from project.yaml and reaches a remote shell, so it rides the same
-	// quoting every other remote argument gets — the operator's config is
-	// trusted, but a cloned project.yaml should not execute.
+	// The env subdirectory, under the provisioning-owned project root.
+	// The path comes from project.yaml and reaches a remote shell, so it
+	// rides the same quoting every other remote argument gets — the
+	// operator's config is trusted, but a cloned project.yaml should not
+	// execute.
 	envDir := command.RemoteCommand(nil, "mkdir", "-p", filepath.Join(cfg.RemoteDir, project.EnvDirRel()))
 	if err := s.ssh(ctx, cfg, nil, envDir); err != nil {
 		return nil, compose.HealthReport{}, err
@@ -415,6 +438,18 @@ func (s *Service) remoteCompose(ctx context.Context, cfg *config.Deployment, env
 	return s.ssh(ctx, cfg, nil, script)
 }
 
+// remoteEnvQuiet is the best-effort var load for read-only remote compose
+// (ps, logs): those work from container labels alone, so an unavailable
+// vault degrades to compose's own env-file reading instead of failing the
+// view. Destructive and mutating verbs load hard at their call sites.
+func (s *Service) remoteEnvQuiet(ctx context.Context, envName string) map[string]string {
+	vars, err := s.envVars(ctx, envName)
+	if err != nil {
+		return nil
+	}
+	return vars
+}
+
 func (s *Service) streamOpts(stdin io.Reader) command.StreamOptions {
 	return command.StreamOptions{
 		Stdin:  stdin,
@@ -449,7 +484,7 @@ func (s *Service) RawPs(ctx context.Context, envName string) error {
 		return err
 	}
 	if s.useRemote(cfg) {
-		return s.remoteCompose(ctx, cfg, nil, "ps", "--all")
+		return s.remoteCompose(ctx, cfg, s.remoteEnvQuiet(ctx, envName), "ps", "--all")
 	}
 	args := append(s.localComposeArgs(envName), "ps", "--all")
 	if err := s.Exec.RunStream(ctx, s.streamOpts(nil), "docker", args...); err != nil {
@@ -470,7 +505,7 @@ func (s *Service) Logs(ctx context.Context, envName, service string) error {
 		if service != "" {
 			args = append(args, service)
 		}
-		return s.remoteCompose(ctx, cfg, nil, args...)
+		return s.remoteCompose(ctx, cfg, s.remoteEnvQuiet(ctx, envName), args...)
 	}
 
 	args := append(s.localComposeArgs(envName), "logs", "-f", "--tail=100")
@@ -503,7 +538,11 @@ func (s *Service) Down(ctx context.Context, envName string) error {
 	s.prog().Step("Bringing down " + envName + " Environment")
 
 	if s.useRemote(cfg) {
-		if err := s.remoteCompose(ctx, cfg, nil, "down"); err != nil {
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		if err := s.remoteCompose(ctx, cfg, vars, "down"); err != nil {
 			return err
 		}
 		s.prog().Success("Environment brought down")
@@ -529,7 +568,11 @@ func (s *Service) Destroy(ctx context.Context, envName string) error {
 	}
 
 	if s.useRemote(cfg) {
-		if err := s.remoteCompose(ctx, cfg, nil, "down", "--volumes"); err != nil {
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		if err := s.remoteCompose(ctx, cfg, vars, "down", "--volumes"); err != nil {
 			return err
 		}
 		s.prog().Success("Environment destroyed")
@@ -586,7 +629,11 @@ func (s *Service) Restart(ctx context.Context, envName string) error {
 	}
 
 	if s.useRemote(cfg) {
-		return s.remoteCompose(ctx, cfg, nil, "restart")
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		return s.remoteCompose(ctx, cfg, vars, "restart")
 	}
 
 	cm, secrets, err := s.localStack(ctx, envName)
@@ -623,7 +670,10 @@ func (s *Service) ContainerExec(ctx context.Context, envName, service string, cm
 		script := command.RemoteCommand(secrets, "docker", args...) + " 2>&1"
 		out, err := s.Remote.Output(ctx, s.target(cfg), script)
 		if err != nil {
-			return out, fmt.Errorf("exec on %s failed: %w (%s)", cfg.RemoteHost, err, out)
+			if said := strings.TrimSpace(out); said != "" {
+				return out, fmt.Errorf("exec on %s failed: %w: %s", cfg.RemoteHost, err, said)
+			}
+			return out, fmt.Errorf("exec on %s failed: %w", cfg.RemoteHost, err)
 		}
 		return out, nil
 	}
@@ -636,7 +686,10 @@ func (s *Service) ContainerExec(ctx context.Context, envName, service string, cm
 }
 
 // RestartService restarts exactly one compose service (brief downtime
-// for that service only), local or over SSH like every other verb.
+// for that service only), local or over SSH like every other verb. The
+// environment's vars ride the command like they do for pull/up: without
+// them compose re-interpolates the whole file against a blank shell and
+// floods "variable is not set" warnings for every secret.
 func (s *Service) RestartService(ctx context.Context, envName, service string) error {
 	cfg, err := s.ConfigFor(envName)
 	if err != nil {
@@ -644,7 +697,11 @@ func (s *Service) RestartService(ctx context.Context, envName, service string) e
 	}
 
 	if s.useRemote(cfg) {
-		return s.remoteCompose(ctx, cfg, nil, "restart", service)
+		vars, err := s.envVars(ctx, envName)
+		if err != nil {
+			return err
+		}
+		return s.remoteCompose(ctx, cfg, vars, "restart", service)
 	}
 
 	args := append(s.localComposeArgs(envName), "restart", service)

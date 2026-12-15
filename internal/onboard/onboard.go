@@ -38,8 +38,10 @@ const (
 	ControlTools ID = "control-tools"
 	Keys         ID = "keys"       // per env: age key + creation rule + encrypted secrets
 	Secrets      ID = "secrets"    // per env: decrypts, and every required key is set
+	Mail         ID = "mail"       // per env: an SMTP relay is configured and its handshake answers
+	Provision    ID = "provision"  // per env: the remote machine is ready (docker answers over ssh)
 	Deployment   ID = "deployment" // per env: stack up and running
-	Bootstrap    ID = "bootstrap"  // per env: first-startup app initialization
+	Bootstrap    ID = "bootstrap"  // per env: the AUTOMATED first-startup steps, verified
 )
 
 // Scope says how often a stage is evaluated.
@@ -66,6 +68,11 @@ const (
 	Missing
 	// Blocked: an upstream stage is Missing, so this check was not run.
 	Blocked
+	// Deferred: the row's live probe is held back because the walk has
+	// not ENTERED this environment yet — work moves one environment at a
+	// time, and nothing is dialled out of turn. Whole-truth surfaces
+	// (status, receipts, --stage) never produce it.
+	Deferred
 )
 
 // Result is one checklist row.
@@ -80,11 +87,8 @@ type Result struct {
 // Report is a checklist in table order.
 type Report []Result
 
-// Failed reports whether res is an incomplete REQUIRED stage — the
-// --strict criterion. The user-config stage is informational: every key
-// has a built-in default, so its absence is a hint, never a failure.
 func Failed(res Result) bool {
-	if res.Stage == Config {
+	if byID[res.Stage].informational {
 		return false
 	}
 	return res.Status == Missing || res.Status == Blocked
@@ -109,6 +113,12 @@ func (rep Report) ForEnv(name string) Report {
 // guessed one.
 type DeploymentProbe func(ctx context.Context, envName string) (compose.HealthReport, error)
 
+// Progress receives one row label immediately before each probe that can
+// take real time (mise, decrypt, compose/SSH, step probes). The walk
+// feeds it to the spinner, so waiting names its subject. Feedback, never
+// truth: nothing in the report depends on it, and nil silences it.
+type Progress func(phase string)
+
 // ControlChecker answers the control-node question: one machine, the
 // project's pinned toolchain, the full verdict. It is exactly what
 // internal/control.Service already does — production passes the real
@@ -129,10 +139,14 @@ type stageDef struct {
 	upstream []ID   // a Missing upstream blocks this stage; unverified and
 	// blocked upstreams do not — their own rows already tell the truth, and
 	// the check here would merely repeat it
+	// informational: the stage is never a strict-mode failure. Config's
+	// keys all have built-in defaults, so its absence is a hint, never a
+	// failure.
+	informational bool
 }
 
 var table = []stageDef{
-	{id: Config, scope: UserScope, hint: "domus config init"},
+	{id: Config, scope: UserScope, hint: "domus config init", informational: true},
 	{id: Project, scope: ProjectScope, hint: "domus init"},
 	{id: Generation, scope: ProjectScope, hint: "domus env generate --all", upstream: []ID{Project}},
 	// The control-node toolchain is a project fact the moment mise.toml is
@@ -140,16 +154,36 @@ var table = []stageDef{
 	// every later probe that shells out to sops, age or ansible.
 	{id: ControlTools, scope: ProjectScope, hint: "domus control install", upstream: []ID{Project, Generation}},
 	// Environment discovery reads project.yaml; everything else below is
-	// pure filesystem stats. The .env file is NOT a keys-row fact — the
-	// render manifest produces it (generation); setup only guarantees it.
-	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project, ControlTools}},
+	// pure filesystem stats. Generation IS a keys upstream: 'deploy
+	// setup' ends by copying the rendered dev env file, so with
+	// generation open the hint it advertises would half-scaffold and die.
+	{id: Keys, scope: EnvScope, hint: "domus deploy setup -e %s", upstream: []ID{Project, Generation, ControlTools}},
 	// Decrypt runs through env.Loader, which parses the generated .env
 	// first: with generation open the attempt fails on plumbing, not
 	// secrets. Empty-but-decryptable values make Secrets Missing; that
 	// does NOT block Deployment — a stack can be up with empty keys, and
 	// the checklist reports both truths side by side.
 	{id: Secrets, scope: EnvScope, hint: "domus secrets check -e %s", upstream: []ID{Project, Generation, Keys, ControlTools}},
-	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys}},
+	// Outbound mail is mandatory for the platform to work — password
+	// resets, invites and alerts all ride on it — so the row is a real
+	// verdict, not an informational note: skipping it in the walk leaves
+	// it Missing and blocks sign-off until a relay is configured AND the
+	// handshake proves it. Dev's Mailpit answers Done without a dial:
+	// the capture box is the relay there.
+	{id: Mail, scope: EnvScope, hint: "domus init", upstream: []ID{Project, Generation, Keys, Secrets, ControlTools}},
+	// Provisioning is the remote machine's own row: a deploy target must
+	// be able to RUN docker before a stack can land on it. Local
+	// environments answer trivially (this machine is the host); remote
+	// ones are judged by live ssh/docker facts, never by a marker file.
+	{id: Provision, scope: EnvScope, upstream: []ID{Project, Generation, ControlTools}},
+	// Provision sits upstream of Deployment on purpose: a fresh VPS with
+	// no docker must read "blocked — waiting on provision", not a failed
+	// deployment probe and not an offer that dies mid-rsync.
+	{id: Deployment, scope: EnvScope, hint: "domus deploy up -e %s", upstream: []ID{Project, Generation, Keys, Provision}},
+	// Bootstrap judges the first-startup step registry, which holds only
+	// automated steps; the human validation is never a row — the walk
+	// closes the journey with its sign-off outro (see internal/app/walk.go)
+	// pointing at the guide.
 	{id: Bootstrap, scope: EnvScope, hint: "domus deploy bootstrap -e %s", upstream: []ID{Deployment}},
 }
 
@@ -178,11 +212,11 @@ func Valid(s string) bool {
 	return ok
 }
 
-// Invalidate drops every memoized read (project load, vault decrypts).
-// The CLI walk calls it after a stage that REWRITES sources of truth —
-// the project wizard regenerating project.yaml — so the next Check sees
-// the new world instead of the cached old one. Everything else the walk
-// runs is monotonic and needs no invalidation.
+// Invalidate drops every memoized read (project load, vault decrypts,
+// step probes). The CLI walk calls it after a stage that REWRITES sources
+// of truth — the project wizard regenerating project.yaml — so the next
+// Check sees the new world instead of the cached old one. Everything else
+// the walk runs is monotonic and needs no invalidation.
 func (r *Resolver) Invalidate() {
 	r.proj, r.projErr, r.loaded = nil, nil, false
 	r.secrets = nil
@@ -237,6 +271,41 @@ type Resolver struct {
 	// the model stays free of the deploy service's execution machinery.
 	StepsProbe StepsProbe
 
+	// ProvisionProbe answers what an environment's deployment target
+	// says about itself (deploy.HostInfo, see provision.go). The CLI
+	// wires it to deploy.Service with the --fast policy, like the other
+	// live probes; nil means this build cannot check hosts (an
+	// unverified row, never a guessed one).
+	ProvisionProbe ProvisionProbe
+
+	// MailProbe runs the relay handshake for an environment's configured
+	// SMTP block (see mail.go). The CLI wires it to internal/notifications
+	// over the decrypted vault; nil means this build cannot dial relays —
+	// a configured relay then reads unverified, an unconfigured one still
+	// reads missing from project.yaml alone.
+	MailProbe MailProbe
+
+	// Targets names where an environment deploys ("root@203.0.113.7");
+	// "" means this machine. Rows and offers name the WHERE; nil speaks
+	// generically.
+	Targets func(envName string) string
+
+	// Dial proves an environment's endpoint is reachable — bounded,
+	// explicit, its failure a full sentence naming endpoint, remedy, and
+	// docs. The walk's entry question runs it before touching a remote
+	// environment's rows; nil means this build cannot prove anything.
+	Dial func(ctx context.Context, envName string) error
+
+	// Active confines live dials (deployment listing, step probes) to the
+	// environments a caller is working on right now; the rest read
+	// Deferred. The walk enters one at a time. nil — status, receipts,
+	// --stage — dials everything.
+	Active func(envName string) bool
+
+	// Progress receives one row label before each slow probe runs. nil
+	// silences it.
+	Progress Progress
+
 	proj    *config.Project // memoized project.yaml load
 	projErr error
 	loaded  bool
@@ -267,6 +336,40 @@ func NewResolver(paths project.Paths, userConfigPath string) *Resolver {
 // was derived from.
 func (r *Resolver) Project() *config.Project { return r.proj }
 
+// Target answers where "domus deploy up -e X" lands: the remote endpoint,
+// or "" for this machine. Offer prose uses it so the destination is on
+// screen before the yes.
+func (r *Resolver) Target(envName string) string {
+	if r.Targets == nil {
+		return ""
+	}
+	return r.Targets(envName)
+}
+
+// report announces a probe about to run; see the Progress field.
+func (r *Resolver) report(stage ID, envName string) {
+	if r.Progress != nil {
+		if envName == "" {
+			r.Progress(string(stage))
+		} else {
+			r.Progress(string(stage) + " " + envName)
+		}
+	}
+}
+
+// worksOn reports whether this derivation may dial the environment's
+// live probes; see the Active field.
+func (r *Resolver) worksOn(envName string) bool {
+	return r.Active == nil || r.Active(envName)
+}
+
+// deferredRow is the held-back verdict of an un-entered environment: no
+// probe ran, so no verdict exists — and no hint, never.
+func deferredRow(def stageDef, envName string) Result {
+	return Result{Stage: def.id, Env: envName, Status: Deferred,
+		Detail: "not dialled yet — checked when the walk enters"}
+}
+
 // LoadProject performs the project.yaml read and memoizes it — the
 // cheap half of a Check, with no probes behind it. Callers that need
 // the environment list (flag validation, header rendering) must not
@@ -282,7 +385,7 @@ func (r *Resolver) LoadProject() (*config.Project, error) {
 // threads cancellation into the decrypt probe now, and into the compose
 // and HTTP probes as they land, without an API change.
 func (r *Resolver) Check(ctx context.Context) Report {
-	rep := make(Report, 0, 3+3*len(r.envNames()))
+	rep := make(Report, 0, 4+5*len(r.envNames()))
 	rep = append(rep, r.checkConfig(), r.checkProject())
 	rep = append(rep, r.checkGeneration(rep))
 	rep = append(rep, r.checkControlTools(ctx, rep))
@@ -304,6 +407,10 @@ func (r *Resolver) Check(ctx context.Context) Report {
 				rep = append(rep, r.checkKeys(def, name))
 			case Secrets:
 				rep = append(rep, r.checkSecrets(ctx, def, name))
+			case Mail:
+				rep = append(rep, r.checkMail(ctx, def, name))
+			case Provision:
+				rep = append(rep, r.checkProvision(ctx, def, name))
 			case Deployment:
 				rep = append(rep, r.checkDeployment(ctx, def, name))
 			case Bootstrap:
@@ -331,6 +438,7 @@ func (r *Resolver) checkControlTools(ctx context.Context, rep Report) Result {
 	if r.Control == nil {
 		return unwiredRow(def, "")
 	}
+	r.report(ControlTools, "")
 	ctl := r.Control.Check(ctx)
 	if counts := ctl.Counts(); counts[control.Missing]+counts[control.Blocked] > 0 {
 		var names []string

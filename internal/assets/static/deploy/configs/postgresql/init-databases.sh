@@ -14,6 +14,8 @@ AFFINE_PASSWORD="$AFFINE_DB_PASSWORD"
 FIREFLY_PASSWORD="$FIREFLY_DB_PASSWORD"
 KITCHENOWL_PASSWORD="$KITCHENOWL_DB_PASSWORD"
 
+EXPECTED_DBS="authelia immich affine"
+
 if [ -n "$POSTGRES_HOST" ] && [ "$POSTGRES_HOST" != "localhost" ]; then
     # Remote TCP connection (postgres-init service)
     export PGPASSWORD="$POSTGRES_PASSWORD"
@@ -63,6 +65,7 @@ EOSQL
 
 if [ -n "$LLDAP_PASSWORD" ]; then
     echo "Creating lldap database and user..."
+    EXPECTED_DBS="$EXPECTED_DBS lldap"
     psql $PG_OPTS <<EOSQL
 DO \$\$
 BEGIN
@@ -93,6 +96,7 @@ EOSQL
 
 if [ -n "$FIREFLY_PASSWORD" ]; then
     echo "Creating firefly database and user..."
+    EXPECTED_DBS="$EXPECTED_DBS firefly"
     psql $PG_OPTS <<EOSQL
 DO \$\$
 BEGIN
@@ -109,6 +113,7 @@ fi
 
 if [ -n "$KITCHENOWL_PASSWORD" ]; then
     echo "Creating kitchenowl database and user..."
+    EXPECTED_DBS="$EXPECTED_DBS kitchenowl"
     psql $PG_OPTS <<EOSQL
 DO \$\$
 BEGIN
@@ -121,6 +126,24 @@ SELECT 'CREATE DATABASE kitchenowl OWNER kitchenowl'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'kitchenowl')\gexec
 GRANT ALL PRIVILEGES ON DATABASE kitchenowl TO kitchenowl;
 EOSQL
+fi
+
+echo "Verifying PostgreSQL initialization..."
+MISSING=""
+for DB in $EXPECTED_DBS; do
+    if ! psql $PG_OPTS -Atc "SELECT 1 FROM pg_database WHERE datname = '$DB'" | grep -qx 1; then
+        MISSING="$MISSING $DB"
+    fi
+done
+for EXT in vector vchord; do
+    if ! psql $PG_OPTS_IMMICH -Atc "SELECT 1 FROM pg_extension WHERE extname = '$EXT'" | grep -qx 1; then
+        MISSING="$MISSING immich-extension:$EXT"
+    fi
+done
+
+if [ -n "$MISSING" ]; then
+    echo "PostgreSQL initialization INCOMPLETE — missing:$MISSING" >&2
+    exit 1
 fi
 
 echo "PostgreSQL initialization complete."

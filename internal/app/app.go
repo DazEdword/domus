@@ -27,6 +27,8 @@ type UI interface {
 	console.Progress
 	Header(text string)
 
+	Work(text string, fn func(step func(string)))
+
 	// ConfirmYesNo accepts y/yes; absence of an answer never approves.
 	ConfirmYesNo(prompt string) (bool, error)
 	// ConfirmText requires expected verbatim (e.g. "destroy").
@@ -41,7 +43,8 @@ type UI interface {
 	ShowContainers(containers []compose.ContainerSummary)
 	ShowHealth(rep compose.HealthReport, envName string)
 	ShowAccess(cfg *config.Deployment)
-	ShowBootstrap(envName string, rows []BootstrapRow, total, automatable int)
+	ShowBootstrap(envName string, rows []BootstrapRow, total int)
+	ShowMailVerify(envName string, res MailVerifySummary)
 	ShowRestorePlan(plan *backup.RestorePlan)
 	ShowDestroyPlan(target *backup.DestroyTarget)
 	ShowSecretsAudit(envName string, rep *env.SecretsReport)

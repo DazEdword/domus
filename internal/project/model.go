@@ -21,8 +21,8 @@ var HostingOptions = []struct {
 	Hosting Hosting
 	Label   string
 }{
-	{HostingHomelab, "homelab — hardware you own at home"},
-	{HostingVPS, "vps — public cloud server"},
+	{HostingHomelab, "homelab: your own hardware in your local network"},
+	{HostingVPS, "vps: remote cloud server"},
 }
 
 // UserAnswer is one family member collected by the wizard.
@@ -111,9 +111,10 @@ func NewAnswers(existing *config.Project) *Answers {
 		Timezone:   orDefault(existing.Shared.AppTimezone, config.DefaultTimezone),
 		Subdomains: subdomainRows(existing.Shared.Subdomains),
 
-		UserCount:  2,
-		SMTPPort:   DefaultSMTPPort,
-		RemotePort: DefaultSSHPort,
+		UserCount:   2,
+		SMTPEnabled: true,
+		SMTPPort:    DefaultSMTPPort,
+		RemotePort:  DefaultSSHPort,
 
 		Sources: existing.SortedEnvironmentNames(),
 	}
@@ -172,7 +173,13 @@ func (a *Answers) ApplySource(existing *config.Project) {
 	a.AdminEmail = env.AdminEmail
 	a.AcmeEmail = env.ACMEEmail
 
-	a.SMTPEnabled = smtpUsable(env.SMTP)
+	// A usable relay pre-answers "configure it"; an absent one does NOT
+	// answer "defer" — the wizard's mandatory framing defaults to setting
+	// it up, and the checklist keeps nagging until it is configured and
+	// verified regardless.
+	if smtpUsable(env.SMTP) {
+		a.SMTPEnabled = true
+	}
 	a.SMTPHost = env.SMTP.Host
 	if env.SMTP.Port >= 1 && env.SMTP.Port <= 65535 {
 		a.SMTPPort = strconv.Itoa(env.SMTP.Port)
@@ -216,12 +223,6 @@ func (a *Answers) DefaultAdminEmail() string {
 	return orDefault(a.AdminEmail, "admin@"+a.Domain)
 }
 
-// DefaultAcmeEmail follows the admin email: Let's Encrypt wants a
-// reachable contact and the admin mailbox is the obvious one.
-func (a *Answers) DefaultAcmeEmail() string {
-	return orDefault(a.AcmeEmail, a.DefaultAdminEmail())
-}
-
 // DefaultSMTPUser falls back to a hello@ mailbox on the project domain.
 func (a *Answers) DefaultSMTPUser() string {
 	return orDefault(a.SMTPUser, "hello@"+a.Domain)
@@ -238,7 +239,19 @@ func (a *Answers) DefaultRemoteDir() string {
 // DefaultRealm falls back to the project name.
 func (a *Answers) DefaultRealm() string { return orDefault(a.Realm, a.ProjectName) }
 
-// ShowSMTPFields gates the relay detail prompts.
+// MailEnv names the environment the collected relay settings belong to:
+// the source environment the wizard personalizes, falling back to the
+// hosting profile's own name.
+func (a *Answers) MailEnv() string {
+	if a.Source != "" {
+		return a.Source
+	}
+	return a.Hosting.EnvName()
+}
+
+// ShowSMTPFields gates the relay detail prompts: deferring the mandatory
+// section skips the fields, never the consequence (the checklist's mail
+// row stays Missing until a relay is configured and verified).
 func (a *Answers) ShowSMTPFields() bool { return a.SMTPEnabled }
 
 // ShowLocalBackup applies to homelab only — a VPS has no on-site disk.
@@ -289,6 +302,17 @@ func (a *Answers) GenerateRealm(prevName string) {
 	}
 }
 
+// GenerateID derives a member's login id from their display name the way
+// GenerateSlug derives the machine slug from the project name: the login
+// follows name edits until it is hand-typed, and a cleared name empties
+// the suggestion so the prompt insists on an answer. "Jane Doe" suggests
+// jane-doe; "Jane" suggests jane.
+func (u *UserAnswer) GenerateID(prevName string) {
+	if u.ID == "" || u.ID == projectSlugFrom(prevName) {
+		u.ID = projectSlugFrom(u.Name)
+	}
+}
+
 // Normalize resolves the collected answers into a stable shape: derived
 // emails, junk ports sanitized, "none" repository disabled, mount points
 // defaulted. Idempotent; safe to call repeatedly.
@@ -297,13 +321,14 @@ func (a *Answers) Normalize() {
 		a.ProjectSlug = projectSlugFrom(a.ProjectName)
 	}
 	a.Realm = a.DefaultRealm()
+	a.Domain = strings.ToLower(strings.TrimSpace(a.Domain))
 	a.AdminEmail = a.DefaultAdminEmail()
 	a.AcmeEmail = orDefault(a.AcmeEmail, a.AdminEmail)
-	a.Timezone = orDefault(a.Timezone, config.DefaultTimezone)
+	a.Timezone = orDefault(strings.TrimSpace(a.Timezone), config.DefaultTimezone)
 	a.UserCount = a.VisibleUserCount()
 
 	if a.SMTPEnabled {
-		a.SMTPHost = strings.TrimSpace(a.SMTPHost)
+		a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 		port, err := strconv.Atoi(strings.TrimSpace(a.SMTPPort))
 		if err != nil || port < 1 || port > 65535 {
 			a.SMTPPort = DefaultSMTPPort
@@ -465,7 +490,7 @@ func (a *Answers) Summary() string {
 	fmt.Fprintf(&b, "  domain:     %s (admin %s)\n", a.Domain, a.AdminEmail)
 	fmt.Fprintf(&b, "  timezone:   %s\n", a.Timezone)
 	fmt.Fprintf(&b, "  users:      %d (groups %v)\n", len(users), a.Groups)
-	fmt.Fprintf(&b, "  smtp:       %s\n", orDefault(a.SMTPHost, "none"))
+	fmt.Fprintf(&b, "  smtp:       %s\n", a.smtpSummary())
 	fmt.Fprintf(&b, "  backups:    %s\n", orDefault(a.ResticRepository, "disabled"))
 	fmt.Fprintf(&b, "  remote:     %s@%s:%s %s", a.RemoteUser, a.RemoteHost, a.RemotePort, a.RemoteDir)
 	return b.String()
@@ -479,6 +504,16 @@ func (a *Answers) projectSummary() string {
 		return a.ProjectSlug
 	}
 	return a.ProjectSlug + " — " + a.ProjectName
+}
+
+// smtpSummary renders the review's relay line. A deferred relay never
+// reads "none": the requirement does not disappear, the human postponed
+// it — and the mail row stays open until it is configured AND verified.
+func (a *Answers) smtpSummary() string {
+	if !a.SMTPEnabled || a.SMTPHost == "" {
+		return "deferred — required for password resets"
+	}
+	return a.SMTPHost
 }
 
 // subdomainRows orders the (possibly partial) hostname map by the

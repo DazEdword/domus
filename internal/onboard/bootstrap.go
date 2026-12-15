@@ -13,14 +13,13 @@ import (
 // depguard guards the presentation edge, not this arrow). The CLI
 // adapts, so no execution machinery leaks into a read-only verdict.
 type FirstStartStep struct {
-	ID        string
-	Service   string
-	Title     string
-	Automated bool
-	Done      bool
-	// Unknown: an automated step whose probe could not answer (stack
-	// unreachable, rotated admin password). It is never counted as open
-	// and never counted as done — the row says so.
+	ID      string
+	Service string
+	Title   string
+	Done    bool
+	// Unknown: a step whose probe could not answer (stack unreachable,
+	// rotated admin password). It is never counted as open and never
+	// counted as done — the row says so.
 	Unknown bool
 	// Reason explains Unknown, briefly, for the row's detail.
 	Reason string
@@ -30,20 +29,14 @@ type FirstStartStep struct {
 // environment, with probe results where automation exists.
 type StepsProbe func(ctx context.Context, envName string) ([]FirstStartStep, error)
 
-// checkBootstrap is the stage-7 composite verdict:
-//
-//   - every step Done                       → ✓
-//   - open automatable steps                → ✗ with the runner hint,
-//     regardless of guidance-only steps — the walk offers what it can
-//     actually run, and the row counts the human steps in its detail.
-//   - an open step whose probe cannot answer → ? unverified, never ✗:
-//     no verdict, no failure claim.
-//   - only guidance steps open              → ? unverified, pointing at
-//     the human table.
 func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName string) Result {
 	if r.StepsProbe == nil {
 		return unwiredRow(def, envName)
 	}
+	if !r.worksOn(envName) {
+		return deferredRow(def, envName)
+	}
+	r.report(Bootstrap, envName) // HTTPS/exec probes against the live stack
 	steps, err := r.StepsProbe(ctx, envName)
 	if err != nil {
 		return Result{Stage: def.id, Env: envName,
@@ -54,44 +47,35 @@ func (r *Resolver) checkBootstrap(ctx context.Context, def stageDef, envName str
 			Detail: "no first-startup steps registered"}
 	}
 
-	var openAuto, openManual, openUnknown, done int
-	var autoIDs, unknownNotes []string
+	var open, unknown, done int
+	var openIDs, unknownNotes []string
 	for _, s := range steps {
 		switch {
 		case s.Done:
 			done++
-		case s.Automated && s.Unknown:
-			openUnknown++
+		case s.Unknown:
+			unknown++
 			unknownNotes = append(unknownNotes, s.ID+" ("+briefStr(s.Reason)+")")
-		case s.Automated:
-			openAuto++
-			autoIDs = append(autoIDs, s.ID)
 		default:
-			openManual++
+			open++
+			openIDs = append(openIDs, s.ID)
 		}
 	}
 
 	switch {
-	case openAuto+openUnknown+openManual == 0:
-		return Result{Stage: def.id, Env: envName, Status: Done,
-			Detail: fmt.Sprintf("all %d first-startup steps complete", len(steps))}
-	case openAuto > 0:
-		detail := fmt.Sprintf("%d of %d first-startup steps open (%s)", openAuto, len(steps), strings.Join(autoIDs, ", "))
-		if openManual > 0 {
-			detail += fmt.Sprintf("; %d await a human", openManual)
-		}
-		if openUnknown > 0 {
-			detail += fmt.Sprintf("; %d unverifiable: %s", openUnknown, strings.Join(unknownNotes, ", "))
+	case open > 0:
+		detail := fmt.Sprintf("%d of %d steps open (%s)", open, len(steps), strings.Join(openIDs, ", "))
+		if unknown > 0 {
+			detail += fmt.Sprintf("; %d unverifiable: %s", unknown, strings.Join(unknownNotes, ", "))
 		}
 		return Result{Stage: def.id, Env: envName, Status: Missing,
 			Detail: detail, Hint: def.hintFor(envName)}
-	case openUnknown > 0:
+	case unknown > 0:
 		return Result{Stage: def.id, Env: envName,
-			Detail: fmt.Sprintf("%d step(s) not verifiable right now: %s", openUnknown, strings.Join(unknownNotes, ", "))}
+			Detail: fmt.Sprintf("%d step(s) not verifiable right now: %s", unknown, strings.Join(unknownNotes, ", "))}
 	default:
-		return Result{Stage: def.id, Env: envName,
-			Detail: fmt.Sprintf("%d of %d steps open, %d not yet automatable — domus deploy bootstrap -e %s",
-				openManual, len(steps), openManual, envName)}
+		return Result{Stage: def.id, Env: envName, Status: Done,
+			Detail: fmt.Sprintf("all %d steps verified on the live stack", done)}
 	}
 }
 

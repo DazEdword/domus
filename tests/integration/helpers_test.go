@@ -109,6 +109,24 @@ func editorScript(t *testing.T, key, value string) string {
 	return path
 }
 
+func guiEditorScript(t *testing.T, key, value string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "code")
+	body := "#!/bin/sh\n" +
+		"waited=0; file=\"\"\n" +
+		"for a in \"$@\"; do\n" +
+		"  case \"$a\" in\n" +
+		"    -w|--wait) waited=1 ;;\n" +
+		"    *) file=\"$a\" ;;\n" +
+		"  esac\n" +
+		"done\n" +
+		"[ \"$waited\" = 1 ] || exit 0\n" +
+		"sed -i 's|^" + key + ":.*|" + key + ": " + value + "|' \"$file\"\n"
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o755))
+	return path
+}
+
 // isolatedEnv returns a copy of the process environment with the tool-facing
 // variables the CLI reads stripped out, then re-applies the provided overrides.
 // This guarantees a subprocess never inherits a real SOPS_AGE_KEY_FILE/EDITOR

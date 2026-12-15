@@ -1,5 +1,5 @@
-# Dockerfile for Ubuntu 25
-FROM ubuntu:25.04
+# Dockerfile for Ubuntu 26
+FROM ubuntu:26.04
 
 # Avoid interactive prompts during build
 ENV DEBIAN_FRONTEND=noninteractive

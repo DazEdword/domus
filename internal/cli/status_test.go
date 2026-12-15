@@ -27,12 +27,18 @@ func TestStatusPlainChecklist(t *testing.T) {
 	require.NoError(t, err, out)
 
 	// Vocabulary: informational open row, done row, drift row, blocked
-	// rows and unwired rows all present, in table order.
+	// rows and unwired rows all present, in table order. And the
+	// derivation announces itself: no silent dials on a multi-second run.
+	assert.Contains(t, out, "Checking project status…")
+	assert.Contains(t, out, "Checking bootstrap dev…")
 	assert.Contains(t, out, "missing")
 	assert.Contains(t, out, "domus config init")
 	assert.Contains(t, out, "project.yaml loads (envs: dev, prod)")
 	assert.Contains(t, out, "domus env generate --all")
-	assert.Contains(t, out, "domus deploy setup -e dev")
+	// Keys waits on generation: setup's env file is the rendered tree's
+	// artifact, so the blocked row must not advertise 'deploy setup'.
+	assert.Contains(t, out, "keys dev")
+	assert.NotContains(t, out, "domus deploy setup -e dev")
 	assert.Contains(t, out, "keys prod")
 	assert.Contains(t, out, "waiting on generation")
 	assert.Contains(t, out, "unverified")

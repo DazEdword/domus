@@ -133,6 +133,34 @@ func TestGenerateSlugTracksTheNameUntilOverridden(t *testing.T) {
 	})
 }
 
+func TestGenerateIDTracksTheNameUntilOverridden(t *testing.T) {
+	t.Run("Jane Doe infers jane-doe", func(t *testing.T) {
+		u := &UserAnswer{Name: "Jane Doe"}
+		u.GenerateID("")
+		assert.Equal(t, "jane-doe", u.ID)
+	})
+	t.Run("Jane alone infers jane", func(t *testing.T) {
+		u := &UserAnswer{Name: "Jane"}
+		u.GenerateID("")
+		assert.Equal(t, "jane", u.ID)
+	})
+	t.Run("a generated login follows a rename", func(t *testing.T) {
+		u := &UserAnswer{Name: "Jane Appleseed", ID: "jane-doe"}
+		u.GenerateID("Jane Doe")
+		assert.Equal(t, "jane-appleseed", u.ID)
+	})
+	t.Run("a hand-typed login survives a rename", func(t *testing.T) {
+		u := &UserAnswer{Name: "Renamed", ID: "jd"}
+		u.GenerateID("Jane Doe")
+		assert.Equal(t, "jd", u.ID)
+	})
+	t.Run("a cleared name empties the suggestion", func(t *testing.T) {
+		u := &UserAnswer{Name: "", ID: "jane-doe"}
+		u.GenerateID("Jane Doe")
+		assert.Equal(t, "", u.ID, "the prompt then insists on an answer")
+	})
+}
+
 func TestNormalizeDerivesMissingSlug(t *testing.T) {
 	a := &Answers{Hosting: HostingVPS, ProjectName: "New Cloud", Domain: "cloud.test", UserCount: 1}
 	a.Normalize()
@@ -273,8 +301,53 @@ func TestToSpecSMTPBranches(t *testing.T) {
 		UserCount: 1, Users: []UserAnswer{{ID: "mom", Admin: true}},
 	}
 	spec = disabled.ToSpec(testBase())
-	assert.Equal(t, "", spec.SMTPHost, "a declined relay stays blank")
+	assert.Equal(t, "", spec.SMTPHost, "a deferred relay stays blank in the spec")
 	assert.Equal(t, 0, spec.SMTPPort)
+}
+
+// The relay is mandatory, and the model carries that: a fresh wizard
+// starts on the configure path, and a source environment that simply has
+// no relay yet does NOT answer "defer" on the human's behalf.
+func TestNewAnswersDefaultsTheRelayOn(t *testing.T) {
+	existing := &config.Project{
+		Shared: config.Shared{Branding: config.Branding{ProjectName: "Home", ProjectSlug: "home"}},
+		Environments: map[string]config.Deployment{
+			"homelab": {Name: "homelab", Domain: "cloud.test"},
+		},
+	}
+	a := NewAnswers(existing)
+	assert.True(t, a.SMTPEnabled, "outbound mail is required: the default is to configure it")
+
+	a.ApplySource(existing)
+	assert.True(t, a.SMTPEnabled, "a source env without a relay does not silently defer")
+
+	// A usable relay keeps the answer yes and prefills the coordinates.
+	seeded := &config.Project{
+		Shared: existing.Shared,
+		Environments: map[string]config.Deployment{
+			"homelab": {Name: "homelab", Domain: "cloud.test",
+				SMTP: config.SMTPConfig{Host: "smtp.test", Port: 587, User: "hi@test"}},
+		},
+	}
+	a = NewAnswers(seeded)
+	a.ApplySource(seeded)
+	assert.True(t, a.SMTPEnabled)
+	assert.Equal(t, "smtp.test", a.SMTPHost)
+	assert.Equal(t, "587", a.SMTPPort)
+	assert.Equal(t, "hi@test", a.SMTPUser)
+}
+
+// The review line for a deferred relay never reads like an absence: it
+// states the requirement the deferral left open.
+func TestDeferredRelaySummary(t *testing.T) {
+	a := &Answers{Hosting: HostingVPS, Source: "prod", ProjectSlug: "cloud",
+		Domain: "cloud.test", UserCount: 1, Users: []UserAnswer{{ID: "mom", Admin: true}}}
+	a.Normalize()
+	assert.Contains(t, a.Summary(), "smtp:       deferred — required")
+
+	a.SMTPEnabled, a.SMTPHost, a.SMTPUser = true, "smtp.test", "hi@test"
+	a.Normalize()
+	assert.Contains(t, a.Summary(), "smtp:       smtp.test")
 }
 
 // TestSubdomainRowsFollowCanonicalCatalog pins the catalog↔rows contract that

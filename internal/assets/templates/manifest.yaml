@@ -116,6 +116,7 @@ entries:
   - copy: deploy/configs/affine/entrypoint.sh
   - copy: deploy/configs/immich/entrypoint.sh
   - copy: deploy/configs/seafile/entrypoint.sh
+  - copy: deploy/configs/seafile/db_check.py
   - copy: deploy/configs/backup/entrypoint.sh
   - copy: deploy/configs/backup/pre-backup.sh
     mode: "755"
@@ -126,8 +127,10 @@ entries:
   - copy: deploy/configs/otel
   - copy: deploy/provision/homelab/ansible/playbook.yml
   - copy: deploy/provision/homelab/ansible/tasks
+  - copy: deploy/provision/homelab/ansible/requirements.yml
   - copy: deploy/provision/homelab/ansible/test-inventory.ini
   - copy: deploy/provision/vps/ansible/roles
+  - copy: deploy/provision/vps/ansible/requirements.yml
   - copy: deploy/provision/vps/ansible/test-inventory.ini
   - copy: deploy/provision/vps/Dockerfile
   - copy: deploy/provision/vps/README.md

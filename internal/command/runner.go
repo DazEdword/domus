@@ -3,6 +3,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,6 +32,14 @@ func commandError(err error, stderr string) error {
 		return fmt.Errorf("command failed: %w: %s", err, strings.TrimSpace(stderr))
 	}
 	return fmt.Errorf("command failed: %w", err)
+}
+
+func ExitCode(err error) int {
+	var status interface{ ExitCode() int }
+	if errors.As(err, &status) {
+		return status.ExitCode()
+	}
+	return -1
 }
 
 // runCmd executes the command and captures stdout/stderr.

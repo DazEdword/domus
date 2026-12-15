@@ -1,6 +1,7 @@
 package env
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +13,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestKeyGenerator_GenerateAgeKey(t *testing.T) {
-	// Skip if age-keygen is not available — asked of PATH itself, the
+// The failed-tool wording: stderr joins when it spoke, and silence
+// never leaves a dangling colon on the sentence.
+func TestToolErrorTail(t *testing.T) {
+	base := errors.New("exit status 1")
+
+	assert.Equal(t, "age-keygen failed: exit status 1",
+		toolError("age-keygen", base, "\n \n").Error(),
+		"an empty stream adds no tail")
+	assert.Equal(t, "age-keygen failed: exit status 1: keygen: cannot create",
+		toolError("age-keygen", base, "\nkeygen: cannot create\n").Error(),
+		"what the tool said rides on the sentence, trimmed")
+	assert.ErrorIs(t, toolError("age-keygen", base, ""), base, "the cause stays wrapped")
+}
+
+func TestKeyGenerator_GenerateAgeKey(t *testing.T) { // Skip if age-keygen is not available — asked of PATH itself, the
 	// same way the audit's LookPath seam asks, rather than two hardcoded
 	// install directories that silently skip on every other layout.
 	if _, err := exec.LookPath("age-keygen"); err != nil {

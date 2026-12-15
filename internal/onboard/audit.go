@@ -48,6 +48,7 @@ func (r *Resolver) vault(ctx context.Context, envName string) (*env.EnvConfig, e
 	if c, ok := r.secrets[envName]; ok {
 		return c.cfg, c.err
 	}
+	r.report(Secrets, envName) // sops + age: the decrypt is the slow one
 	cfg, err := r.auditor().LoadVault(ctx, envName)
 	r.secrets[envName] = vaultLoad{cfg: cfg, err: err}
 	return cfg, err

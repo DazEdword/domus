@@ -23,7 +23,12 @@ func newSecretsCommand(root *RootCommand) *cobra.Command {
 	var editForce bool
 	edit := &cobra.Command{
 		Use:   "edit",
-		Short: "Edit encrypted secrets in place via SOPS ($EDITOR)",
+		Short: "Edit encrypted secrets in place via SOPS",
+		Long: `Opens the decrypted vault in $VISUAL (then $EDITOR, falling back to
+vi) via SOPS and re-encrypts on save. GUI editors that return immediately
+(VS Code, Sublime, gedit, ...) must carry their wait flag e.g. set
+EDITOR="code --wait" otherwise sops sees an untouched temp file and the
+edits are lost. Quitting the editor without changes exits cleanly.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sess, err := session()
 			if err != nil {
