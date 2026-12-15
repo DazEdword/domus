@@ -115,7 +115,7 @@ func (s *Session) ConfigService() *config.Manager {
 	return &config.Manager{}
 }
 
-// ProvisionService builds the Ansible playbook runner.
+// ProvisionService builds the Ansible playbook runner
 func (s *Session) ProvisionService() *provision.Service {
 	return provision.NewService(s.Paths, s.Streams)
 }

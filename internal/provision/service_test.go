@@ -123,7 +123,7 @@ func TestRunHomelabBootstrap(t *testing.T) {
 	require.Len(t, fe.calls, 1)
 	args := strings.Join(fe.calls[0], " ")
 	assert.Contains(t, args, "/home/me/domus/deploy/provision/homelab/ansible/playbook.yml")
-	assert.Contains(t, args, "--extra-vars ansible_user=ed ansible_port=22")
+	assert.Contains(t, args, "--extra-vars ansible_user=root ansible_port=22")
 }
 
 func TestRunUnknownTarget(t *testing.T) {

@@ -20,7 +20,8 @@ The stack is comprised of:
 - **Apps**: Radicale (calendar/contacts), Immich (photos), Seafile (files),
   AFFiNE (wiki), Firefly III (finance), KitchenOwl (shopping)
 - **Shared stores**: VectorChord Postgres, Valkey cache, MariaDB (Seafile only)
-- **Restic**: scheduled encrypted backups to Backblaze B2, plus a local copy on homelab
+- **Restic**: scheduled encrypted backups to Backblaze B2; on homelab, an
+  optional plaintext local mirror (fast restore, trusted drive, see SECURITY.md)
 - **OTel stack**: Collector, Prometheus, Tempo, Loki, Grafana, started on demand
 
 `external_services` entries in `project.yaml` route self-managed stacks that
@@ -42,8 +43,10 @@ rather than buried in code:
   `.sops/` on the ops machine and are never committed. For remote deploys,
   domus decrypts locally and injects values over the SSH control channel —
   the target host never receives an age key or a plaintext vault file.
-- **Backups never leave your machine unencrypted** (restic, before B2 or the
-  local backup disk sees them).
+- **Backups to remote targets are always restic-encrypted.** The optional
+  homelab local mirror is a plaintext, directly-restorable copy on a drive
+  you are expected to trust (encrypt it at rest yourself — LUKS/encrypted
+  mount); set `compose.local_backup: false` to keep only the encrypted remote.
 - **Releases are verifiable.** Built only from `main` on GitHub-hosted
   runners by a pipeline that stores no long-lived tokens; every release's
   checksum file is signed keyless via Sigstore, bound to the exact tag.

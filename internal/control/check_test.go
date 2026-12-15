@@ -104,22 +104,15 @@ func testService(root string, h host, ex *fakeExec) *Service {
 }
 
 // projectManifest is a mise.toml with the canonical pins, the shape
-// generation writes.
+// generation writes. The manifest.yaml copies the embedded file verbatim,
+// so the fixture returns the exact bytes: install's canonical-equality
+// auto-trust is meant to pass on it.
 func projectManifest() []byte {
-	m, err := Canonical()
+	data, err := CanonicalTOML()
 	if err != nil {
 		panic(err)
 	}
-	var b strings.Builder
-	b.WriteString("[tools]\n")
-	for _, t := range m.Tools {
-		if t.Key == "github:getsops/sops" {
-			fmt.Fprintf(&b, "%q = { version = %q, bin = \"sops\" }\n", t.Key, t.Pin)
-			continue
-		}
-		fmt.Fprintf(&b, "%q = %q\n", t.Key, t.Pin)
-	}
-	return []byte(b.String())
+	return data
 }
 
 // installedJSON renders the `mise ls --installed --json` shape: one

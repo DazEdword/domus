@@ -48,8 +48,10 @@ func (s *Service) Install(ctx context.Context, opts InstallOptions, progress fun
 
 	// The generated file needs mise's trust before ANY non-interactive
 	// command reads it — a fresh project's mise.toml is refused until then,
-	// and a spawned child cannot answer mise's prompt. Idempotent.
-	s.trustManifest(ctx)
+	// and a spawned child cannot answer mise's prompt.
+	if err := s.trustManifestGuarded(ctx, progress); err != nil {
+		return err
+	}
 
 	installed, err := s.miseInstalled(ctx)
 	if err != nil {
@@ -159,7 +161,9 @@ func (s *Service) Uninstall(ctx context.Context, progress func(line string)) err
 	if err != nil {
 		return fmt.Errorf("%w — nothing to undo without the manifest", err)
 	}
-	s.trustManifest(ctx)
+	if err := s.trustManifestGuarded(ctx, progress); err != nil {
+		return err
+	}
 	installed, err := s.miseInstalled(ctx)
 	if err != nil {
 		return fmt.Errorf("mise install state unreadable: %w", err)

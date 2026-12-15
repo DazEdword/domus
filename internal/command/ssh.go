@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+
+	"github.com/dazedword/domus/internal/validate"
 )
 
 // RemoteTarget identifies an SSH endpoint.
@@ -39,6 +41,23 @@ func (t RemoteTarget) DockerHost() string {
 		return "ssh://" + t.User + "@" + t.RsyncHost() + ":" + t.Port
 	}
 	return "ssh://" + t.String()
+}
+
+func (t RemoteTarget) Validate() error {
+	if t.User != "" {
+		if err := validate.SSHUser(t.User); err != nil {
+			return fmt.Errorf("ssh target user %q: %w", t.User, err)
+		}
+	}
+	if err := validate.Host(t.Host); err != nil {
+		return fmt.Errorf("ssh target host %q: %w", t.Host, err)
+	}
+	if t.Port != "" {
+		if err := validate.Port(t.Port); err != nil {
+			return fmt.Errorf("ssh target port %q: %w", t.Port, err)
+		}
+	}
+	return nil
 }
 
 // RemoteExecutor runs commands and copies files on a remote host over SSH.
@@ -105,17 +124,24 @@ func (s *SSH) connectionArgs(t RemoteTarget, tty bool) []string {
 	return append(args, t.String())
 }
 
-// buildSSHCommand wires an ssh invocation for the given script and stream opts.
-func (s *SSH) buildSSHCommand(ctx context.Context, t RemoteTarget, opts StreamOptions, script string) *exec.Cmd {
+// buildSSHCommand wires an ssh invocation for the given script and stream
+// opts, refusing a target that is unsafe to hand the ssh binary.
+func (s *SSH) buildSSHCommand(ctx context.Context, t RemoteTarget, opts StreamOptions, script string) (*exec.Cmd, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, s.sshBin(), append(s.connectionArgs(t, opts.Stdin != nil), script)...)
 	cmd.Stdin = opts.Stdin
 	cmd.Stdout = opts.Stdout
 	cmd.Stderr = opts.Stderr
-	return cmd
+	return cmd, nil
 }
 
 func (s *SSH) Run(ctx context.Context, t RemoteTarget, script string) error {
-	cmd := s.buildSSHCommand(ctx, t, StreamOptions{}, script)
+	cmd, err := s.buildSSHCommand(ctx, t, StreamOptions{}, script)
+	if err != nil {
+		return err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -128,16 +154,27 @@ func (s *SSH) Run(ctx context.Context, t RemoteTarget, script string) error {
 }
 
 func (s *SSH) Output(ctx context.Context, t RemoteTarget, script string) (string, error) {
-	return runCmd(s.buildSSHCommand(ctx, t, StreamOptions{}, script))
+	cmd, err := s.buildSSHCommand(ctx, t, StreamOptions{}, script)
+	if err != nil {
+		return "", err
+	}
+	return runCmd(cmd)
 }
 
 func (s *SSH) RunStream(ctx context.Context, t RemoteTarget, opts StreamOptions, script string) error {
-	return s.buildSSHCommand(ctx, t, opts, script).Run()
+	cmd, err := s.buildSSHCommand(ctx, t, opts, script)
+	if err != nil {
+		return err
+	}
+	return cmd.Run()
 }
 
 // buildPipelineCommand wires the fixed "sh -s" invocation: the script
 // arrives as the remote shell's stdin, never as argv on either side.
-func (s *SSH) buildPipelineCommand(ctx context.Context, t RemoteTarget, opts StreamOptions, script string) *exec.Cmd {
+func (s *SSH) buildPipelineCommand(ctx context.Context, t RemoteTarget, opts StreamOptions, script string) (*exec.Cmd, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, s.sshBin(), append(s.connectionArgs(t, false), "sh", "-s")...)
 	if !strings.HasSuffix(script, "\n") {
 		script += "\n" // POSIX requires a terminated last line
@@ -145,15 +182,23 @@ func (s *SSH) buildPipelineCommand(ctx context.Context, t RemoteTarget, opts Str
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = opts.Stdout
 	cmd.Stderr = opts.Stderr
-	return cmd
+	return cmd, nil
 }
 
 func (s *SSH) RunPipeline(ctx context.Context, t RemoteTarget, opts StreamOptions, script string) error {
-	return s.buildPipelineCommand(ctx, t, opts, script).Run()
+	cmd, err := s.buildPipelineCommand(ctx, t, opts, script)
+	if err != nil {
+		return err
+	}
+	return cmd.Run()
 }
 
 func (s *SSH) OutputPipeline(ctx context.Context, t RemoteTarget, script string) (string, error) {
-	return runCmd(s.buildPipelineCommand(ctx, t, StreamOptions{}, script))
+	cmd, err := s.buildPipelineCommand(ctx, t, StreamOptions{}, script)
+	if err != nil {
+		return "", err
+	}
+	return runCmd(cmd)
 }
 
 // putScript is Put's remote command: cat's stdin lands in the quoted path.
@@ -164,7 +209,10 @@ func putScript(path string) string {
 // Put streams content into a remote file: bytes ride stdin, argv holds the
 // quoted path only, and umask 077 confines the file to its owner.
 func (s *SSH) Put(ctx context.Context, t RemoteTarget, path string, content io.Reader) error {
-	cmd := s.buildSSHCommand(ctx, t, StreamOptions{}, putScript(path))
+	cmd, err := s.buildSSHCommand(ctx, t, StreamOptions{}, putScript(path))
+	if err != nil {
+		return err
+	}
 	cmd.Stdin = content
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -175,9 +223,18 @@ func (s *SSH) Put(ctx context.Context, t RemoteTarget, path string, content io.R
 }
 
 func (s *SSH) RsyncTo(ctx context.Context, t RemoteTarget, opts StreamOptions, src, dstDir string, extra ...string) error {
+	if err := t.Validate(); err != nil {
+		return err
+	}
 	args := []string{"-avz", "--no-g"}
 	args = append(args, extra...)
-	args = append(args, "-e", "ssh -p "+t.Port)
+	// rsync word-splits -e, so the remote-shell string is built only from
+	// the validated numeric port.
+	remoteShell := "ssh"
+	if t.Port != "" {
+		remoteShell = "ssh -p " + t.Port
+	}
+	args = append(args, "-e", remoteShell)
 	args = append(args, src, fmt.Sprintf("%s@%s:%s", t.User, t.RsyncHost(), dstDir))
 
 	cmd := exec.CommandContext(ctx, s.rsyncBin(), args...)

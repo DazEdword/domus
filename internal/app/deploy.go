@@ -17,7 +17,7 @@ import (
 var ErrDeclined = errors.New("declined")
 
 // DeployUpOptions configures deploy up. Wait polls for healthy containers;
-// Force skips the protected-environment gate (the walk never sets it).
+// Force skips the protected-environment.
 type DeployUpOptions struct {
 	Wait  bool
 	Force bool

@@ -214,3 +214,92 @@ func TestUninstallStopsWithoutMise(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrMiseMissing))
 }
+
+func driftedManifest(t *testing.T) []byte {
+	t.Helper()
+	canonical, err := CanonicalTOML()
+	require.NoError(t, err)
+	// Valid TOML, still parses as a manifest, but NOT the bytes domus
+	// shipped (a cloned repo's version swap, an attacker's backend, or a
+	// postinstall hook all look like this from here).
+	drifted := strings.ReplaceAll(string(canonical), "3.13.3", "3.9.9")
+	require.NotEqual(t, string(canonical), drifted, "fixture must actually drift")
+	return []byte(drifted)
+}
+
+func TestInstallDriftedManifestNoHumanRefusesTrust(t *testing.T) {
+	root := "/p"
+	h := readyHost(root)
+	h.file[root+"/mise.toml"] = driftedManifest(t)
+	ex := &fakeExec{outputs: map[string]string{
+		"mise --version":                   "2026.11.14",
+		"mise ls --installed --json -C /p": `{}`,
+	}}
+	progress, got := collect()
+	s := testService(root, h, ex) // Confirm nil: no human to ask
+
+	err := s.Install(context.Background(), InstallOptions{}, progress)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "untrusted")
+	assert.Contains(t, got(), "differs from the manifest")
+	assert.False(t, ex.calledWith("mise", "trust", root+"/mise.toml"),
+		"a drifted manifest is never trusted silently")
+	assert.False(t, ex.calledWith("mise", "install"),
+		"nothing realizes the poisoned file")
+}
+
+func TestInstallDriftedManifestDeclined(t *testing.T) {
+	root := "/p"
+	h := readyHost(root)
+	h.file[root+"/mise.toml"] = driftedManifest(t)
+	ex := &fakeExec{outputs: map[string]string{
+		"mise --version":                   "2026.11.14",
+		"mise ls --installed --json -C /p": `{}`,
+	}}
+	progress, _ := collect()
+	s := testService(root, h, ex)
+	s.Confirm = func(string) (bool, error) { return false, nil }
+
+	err := s.Install(context.Background(), InstallOptions{}, progress)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "untrusted")
+	assert.False(t, ex.calledWith("mise", "trust", root+"/mise.toml"))
+}
+
+func TestInstallDriftedManifestConfirmedProceeds(t *testing.T) {
+	root := "/p"
+	h := readyHost(root)
+	h.file[root+"/mise.toml"] = driftedManifest(t)
+	ex := &fakeExec{outputs: map[string]string{
+		"mise --version":                   "2026.11.14",
+		"mise ls --installed --json -C /p": allPinsInstalled(),
+		"git --version":                    "git version 2.45.0",
+		"rsync --version":                  "rsync  version 3.3.0",
+	}}
+	progress, _ := collect()
+	s := testService(root, h, ex)
+	s.Confirm = func(string) (bool, error) { return true, nil }
+
+	require.NoError(t, s.Install(context.Background(), InstallOptions{}, progress))
+	assert.True(t, ex.calledWith("mise", "trust", root+"/mise.toml"),
+		"the human said so")
+}
+
+func TestInstallCanonicalManifestTrustedWithoutAsking(t *testing.T) {
+	root := "/p"
+	ex := &fakeExec{outputs: map[string]string{
+		"mise --version":                   "2026.11.14",
+		"mise ls --installed --json -C /p": allPinsInstalled(),
+		"git --version":                    "git version 2.45.0",
+		"rsync --version":                  "rsync  version 3.3.0",
+	}}
+	progress, _ := collect()
+	asked := false
+	s := testService(root, readyHost(root), ex)
+	s.Confirm = func(string) (bool, error) { asked = true; return false, nil }
+
+	// Canonical bytes: the generated file, no human question, no delay.
+	require.NoError(t, s.Install(context.Background(), InstallOptions{}, progress))
+	assert.False(t, asked, "domus' own file never interrupts an install")
+	assert.True(t, ex.calledWith("mise", "trust", root+"/mise.toml"))
+}

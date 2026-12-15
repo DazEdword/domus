@@ -8,6 +8,11 @@ log:
   level: {{ .Cfg.LogLevel }}
 
 server:
+  client_ip:
+    trusted_proxies:
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 10.0.0.0/8
   endpoints:
     authz:
       forward-auth:
@@ -53,7 +58,7 @@ storage:
     password: '{{ envRef "AUTHELIA_STORAGE_POSTGRES_PASSWORD" }}'
 
 notifier:
-  disable_startup_check: true
+  disable_startup_check: {{ .Cfg.AutheliaNotifierDisableStartupCheck }}
   smtp:
     address: {{ $n.SMTPAddress }}
 {{ if $n.Username }}    username: {{ $n.Username }}

@@ -468,8 +468,9 @@ interpolation.
 
 Remote operations (`prod` and `homelab`, which have a `remote_host`) run the plain
 `docker compose` CLI **over SSH** on the target machine — the CLI decrypts secrets
-locally on the ops machine and injects them into the remote compose invocation as
-environment variables, so the target never holds the age key (the repo sync
+locally on the ops machine and streams them into the remote compose invocation
+through the SSH channel's stdin (never process arguments, never target disk; see
+`Deploy Flow` above), so the target never holds the age key (the repo sync
 deliberately excludes `.sops/`).
 
 ### Environment Variable Resolution
@@ -496,6 +497,41 @@ if err != nil {
 
 err = cm.Up(ctx, "dev", cfg.ToEnvVars())
 ```
+
+### Edge Identity (Caddy → Authelia)
+
+Nothing talks to Authelia except Caddy: the portal and every forward-auth
+subrequest arrive over the compose network, so Authelia's raw TCP view shows
+ONE peer — Caddy's container IP — for the entire internet. Left unhandled,
+`regulation` (3 retries, 15-minute bans) would key on that single address:
+three mistyped passwords anywhere would lock every human out of the whole
+stack, and audit logs could never name the actual source.
+
+`authelia/configuration.yml.tmpl` therefore declares `server.client_ip.trusted_proxies`
+over the RFC1918 ranges. Semantics:
+
+- **Only connections arriving from those CIDRs may assert a client IP via
+  `X-Forwarded-For`** (which Caddy's `reverse_proxy` sets); everything else
+  falls back to the socket address. This is the "never trust client headers"
+  rule, with trust placed on the one hop you own.
+- **Why all of RFC1918:** domus does not pin compose subnets, and Docker
+  allocates user networks from the daemon's pools — `172.16.0.0/12` by
+  default, `192.168.x`/`10.x` on hosts with custom `default-address-pools`.
+  Enumerating the union keeps the config honest across operator setups.
+- **Why that is safe to trust:** Authelia publishes no host port; the only
+  peers that can reach `authelia:9091` from those ranges are this stack's
+  own containers. Inside the network, Caddy is the only ingress.
+- **Accepted residual:** Caddy appends to a client-supplied
+  `X-Forwarded-For`, so a sophisticated attacker can rotate the
+  left-most claimed IP to dodge regulation bans (or aim a ban at a random
+  address). Regulation is a speed bump — password policy and TOTP are the
+  wall — and the pre-fix state (guaranteed family-wide lockout per bot
+  sweep) was strictly worse. A future hardening can have Caddy overwrite
+  the header (`header_up X-Forwarded-For {remote_host}`) to make the chain
+  unforgeable at its root.
+
+The shape is locked by `TestAutheliaTrustsTheEdge` (internal/render), which
+renders all three environments and asserts the keys and ranges survive.
 
 ## Services
 

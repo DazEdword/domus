@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -290,12 +291,12 @@ environments:
     name: dev
     lldap:
       users:
-        - {id: ../../../escaped, email: x@y}
+        - {id: ua}
 `
 	manifestYAML := `entries:
   - for: lldap.users
     template: u.tmpl
-    output: out/{{env}}/{{.Item.ID}}.json
+    output: ../../../escaped.json
 `
 	paths, src := newTestProject(t, projYAML, manifestYAML, map[string]string{
 		"u.tmpl": "{\"id\":\"{{ .Item.ID }}\"}\n",
@@ -643,6 +644,44 @@ func TestCaddyfilePerEnvironment(t *testing.T) {
 	}
 }
 
+func TestCalDAVAuthzFailsClosed(t *testing.T) {
+	svc := repoTemplatesService(t)
+
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		t.Run(env, func(t *testing.T) {
+			files, err := svc.RenderEnv(env)
+			require.NoError(t, err)
+			got := string(files["deploy/configs/caddy/Caddyfile."+env])
+
+			for _, h := range []string{"Remote-User", "Remote-Groups", "Remote-Email", "Remote-Name"} {
+				assert.Contains(t, got, "request_header -"+h,
+					"identity header %s must be stripped from client input", h)
+			}
+			// Two sites (calendar + contacts), so two catch-all terminations.
+			assert.Equal(t, 2, strings.Count(got, "handle_response {\n      respond 502\n    }"),
+				"both Radicale sites must fail closed on a non-verdict answer")
+		})
+	}
+}
+
+func TestAutheliaTrustsTheEdge(t *testing.T) {
+	svc := repoTemplatesService(t)
+
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		files, err := svc.RenderEnv(env)
+		require.NoError(t, err)
+		got := string(files["deploy/configs/authelia/configuration."+env+".yml"])
+		if got == "" {
+			got = string(files["deploy/configs/authelia/configuration.yml"]) // dev is single-tenant
+		}
+		require.NotEmpty(t, got)
+
+		assert.Contains(t, got, "client_ip:")
+		assert.Contains(t, got, "trusted_proxies:")
+		assert.Contains(t, got, "172.16.0.0/12", "the compose bridge pool is Caddy's only route here")
+	}
+}
+
 // TestEdgeNetworkInertWithoutExternalServices pins the off switch: an
 // environment with no external_services renders zero references to the shared
 // edge network, so deploy up/down never require the network to exist. If an
@@ -865,4 +904,26 @@ func TestCopyInvalidModeErrors(t *testing.T) {
 	_, err := svc.GenerateAll(ApplyOptions{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `invalid mode "9998"`)
+}
+
+func TestGenerateRefusesSymlinkedTargetOutsideRoot(t *testing.T) {
+	manifestYAML := `entries:
+  - template: hello.tmpl
+    output: deploy/out.json
+`
+	paths, src := newTestProject(t, testProjectYAML, manifestYAML, testTemplates())
+	svc, _ := newTestService(t, paths, src)
+
+	outside := filepath.Join(t.TempDir(), "authorized_keys")
+	require.NoError(t, os.WriteFile(outside, []byte("original\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(paths.ProjectRoot, "deploy"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(paths.ProjectRoot, "deploy", "out.json")))
+
+	_, err := svc.Generate("dev", ApplyOptions{Force: true})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "resolves outside the project root")
+
+	b, readErr := os.ReadFile(outside)
+	require.NoError(t, readErr)
+	assert.Equal(t, "original\n", string(b), "the symlink target must survive untouched")
 }

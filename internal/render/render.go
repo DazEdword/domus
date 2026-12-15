@@ -500,7 +500,32 @@ func (s *Service) safeJoin(rel string) (string, error) {
 	if full != s.Paths.ProjectRoot && !strings.HasPrefix(full, root) {
 		return "", fmt.Errorf("path %q escapes the project root", rel)
 	}
+	// security: the lexical check is blind to symlinks
+	if err := s.rejectSymlinkEscape(rel, full); err != nil {
+		return "", err
+	}
 	return full, nil
+}
+
+func (s *Service) rejectSymlinkEscape(rel, full string) error {
+	root := s.Paths.ProjectRoot
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	for p := full; ; {
+		target, err := filepath.EvalSymlinks(p)
+		if err == nil {
+			if target != root && !strings.HasPrefix(target, root+string(os.PathSeparator)) {
+				return fmt.Errorf("path %q resolves outside the project root (%s) — generated files cannot be symlinked out", rel, target)
+			}
+			return nil
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return nil // nothing on the chain exists yet
+		}
+		p = parent
+	}
 }
 
 // plannedFiles renders every manifest entry for one environment plus the

@@ -70,29 +70,77 @@ func TestSSHBuildCommandArgv(t *testing.T) {
 	s := &SSH{}
 
 	t.Run("plain script", func(t *testing.T) {
-		cmd := s.buildSSHCommand(context.Background(),
+		cmd, err := s.buildSSHCommand(context.Background(),
 			RemoteTarget{User: "testuser", Host: "example.com"}, StreamOptions{}, "docker ps")
+		require.NoError(t, err)
 		assert.Equal(t, []string{"ssh", "testuser@example.com", "docker ps"}, cmd.Args)
 	})
 
 	t.Run("port", func(t *testing.T) {
-		cmd := s.buildSSHCommand(context.Background(),
+		cmd, err := s.buildSSHCommand(context.Background(),
 			RemoteTarget{User: "testuser", Host: "example.com", Port: "2222"}, StreamOptions{}, "docker ps")
+		require.NoError(t, err)
 		assert.Equal(t, []string{"ssh", "-p", "2222", "testuser@example.com", "docker ps"}, cmd.Args)
 	})
 
 	t.Run("tty requested with stdin", func(t *testing.T) {
-		cmd := s.buildSSHCommand(context.Background(),
+		cmd, err := s.buildSSHCommand(context.Background(),
 			RemoteTarget{User: "testuser", Host: "example.com", Port: "2222"},
 			StreamOptions{Stdin: strings.NewReader("")}, "sh")
+		require.NoError(t, err)
 		assert.Equal(t, []string{"ssh", "-p", "2222", "-t", "testuser@example.com", "sh"}, cmd.Args)
 	})
 
 	t.Run("no tty without stdin", func(t *testing.T) {
-		cmd := s.buildSSHCommand(context.Background(),
+		cmd, err := s.buildSSHCommand(context.Background(),
 			RemoteTarget{User: "testuser", Host: "example.com"}, StreamOptions{}, "sh")
+		require.NoError(t, err)
 		assert.NotContains(t, cmd.Args, "-t")
 	})
+}
+
+// The option-injection payload from the audit must never reach the ssh
+// argv, whatever the config layer missed.
+func TestRemoteTargetValidateRefusesOptionShapes(t *testing.T) {
+	s := &SSH{}
+
+	cases := []struct {
+		name   string
+		target RemoteTarget
+	}{
+		{"proxycommand user", RemoteTarget{User: "-oProxyCommand=touch /tmp/pwned", Host: "vps.example.com"}},
+		{"config file user", RemoteTarget{User: "-Fdeploy/evil", Host: "vps.example.com"}},
+		{"spaced port", RemoteTarget{User: "ops", Host: "vps.example.com", Port: "22 -oProxyCommand=touch /tmp/pwned"}},
+		{"nonnumeric port", RemoteTarget{User: "ops", Host: "vps.example.com", Port: "ssh"}},
+		{"host with path", RemoteTarget{User: "ops", Host: "evil.example.com/../x"}},
+		{"uppercase host", RemoteTarget{User: "ops", Host: "EVIL.example.com"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Error(t, tc.target.Validate())
+
+			_, err := s.buildSSHCommand(context.Background(), tc.target, StreamOptions{}, "true")
+			require.Error(t, err, "the executor is the last gate before ssh")
+
+			_, err = s.buildPipelineCommand(context.Background(), tc.target, StreamOptions{}, "true")
+			require.Error(t, err, "pipelines share the same gate")
+
+			assert.Error(t, s.RsyncTo(context.Background(), tc.target, StreamOptions{}, "/src", "/dst"),
+				"rsync -e word-splitting shares the gate")
+		})
+	}
+}
+
+func TestRemoteTargetValidateAcceptsRealWorld(t *testing.T) {
+	cases := []RemoteTarget{
+		{User: "testuser", Host: "2001:db8::1", Port: "2222"},
+		{User: "ops", Host: "vps.example.com"},
+		{User: "root", Host: "127.0.0.1", Port: "22"},
+		{Host: "localhost"}, // user empty means ssh's default identity
+	}
+	for _, tt := range cases {
+		assert.NoError(t, tt.Validate(), "%+v", tt)
+	}
 }
 
 func TestSSHRunMissingServer(t *testing.T) {
@@ -143,10 +191,11 @@ func TestSSHBuildPipelineCommand(t *testing.T) {
 	s := &SSH{}
 	const secret = "hunter2"
 
-	cmd := s.buildPipelineCommand(context.Background(),
+	cmd, err := s.buildPipelineCommand(context.Background(),
 		RemoteTarget{User: "testuser", Host: "example.com", Port: "2222"},
 		StreamOptions{},
 		SecretScript(map[string]string{"TOKEN": secret}, "docker", "compose", "up"))
+	require.NoError(t, err)
 
 	// The whole point: argv is the fixed literal pipeline, the secret
 	// lives only in the stdin payload.
