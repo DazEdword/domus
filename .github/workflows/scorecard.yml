@@ -15,9 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read # scorecard reads workflow history for its checks
-      security-events: write # results land in the Code Scanning tab
-      id-token: write # OIDC for the public transparency log
+      issues: read
+      pull-requests: read
+      checks: read
+      actions: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,8 +39,3 @@ jobs:
           name: SARIF
           path: results.sarif
           retention-days: 5
-
-      - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          sarif_file: results.sarif
