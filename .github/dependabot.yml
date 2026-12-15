@@ -21,3 +21,10 @@ updates:
       - /internal/assets/static/deploy/provision/vps
     schedule:
       interval: weekly
+
+  # the e2e harness is dev-only tooling, so its bumps stay chore (no release)
+  - package-ecosystem: npm
+    directory: /tests/e2e
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
