@@ -1,8 +1,10 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -95,6 +97,24 @@ func (s *Service) streamOpts() command.StreamOptions {
 // refusing the file, which Check reports.
 func (s *Service) trustManifest(ctx context.Context) {
 	_, _ = s.Exec.RunWithOutput(ctx, "mise", "trust", ManifestPath(s.Root))
+}
+
+func (s *Service) trustManifestGuarded(ctx context.Context, progress func(line string)) error {
+	data, err := s.ReadFile(ManifestPath(s.Root))
+	canonical, cerr := CanonicalTOML()
+	if err == nil && cerr == nil && bytes.Equal(data, canonical) {
+		s.trustManifest(ctx)
+		return nil
+	}
+
+	progress("mise.toml differs from the manifest shipped in this domus build.")
+	progress("Trusting it lets mise install whatever it requests, including build hooks.")
+	if !s.confirm("Trust this mise.toml anyway? [y/N] ") {
+		return errors.New("mise.toml left untrusted: review it against 'domus control check' output, " +
+			"run 'domus env generate' to restore canonical pins, or 'mise trust mise.toml' to accept it deliberately")
+	}
+	s.trustManifest(ctx)
+	return nil
 }
 
 // activatedInShell reports whether mise has taken over this shell:

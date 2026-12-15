@@ -53,7 +53,7 @@ storage:
     password: '{{ envRef "AUTHELIA_STORAGE_POSTGRES_PASSWORD" }}'
 
 notifier:
-  disable_startup_check: true
+  disable_startup_check: {{ .Cfg.AutheliaNotifierDisableStartupCheck }}
   smtp:
     address: {{ $n.SMTPAddress }}
 {{ if $n.Username }}    username: {{ $n.Username }}

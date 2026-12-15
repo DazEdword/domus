@@ -1,9 +1,11 @@
 package render
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -290,12 +292,12 @@ environments:
     name: dev
     lldap:
       users:
-        - {id: ../../../escaped, email: x@y}
+        - {id: ua}
 `
 	manifestYAML := `entries:
   - for: lldap.users
     template: u.tmpl
-    output: out/{{env}}/{{.Item.ID}}.json
+    output: ../../../escaped.json
 `
 	paths, src := newTestProject(t, projYAML, manifestYAML, map[string]string{
 		"u.tmpl": "{\"id\":\"{{ .Item.ID }}\"}\n",
@@ -468,7 +470,7 @@ func TestComposeOverrides(t *testing.T) {
 		{
 			env:  "dev",
 			path: "deploy/docker/docker-compose.dev.yml",
-			want: []string{"mailpit:", "restart: no", "17170:17170", "auth.dev.test:host-gateway"},
+			want: []string{"mailpit:", "restart: no", "on-failure:5", "17170:17170", "auth.dev.test:host-gateway"},
 			notWant: []string{
 				// No compose.resources in the fixture: no service gets a
 				// deploy block (caps render only for listed services).
@@ -532,6 +534,13 @@ func TestComposeOverrides(t *testing.T) {
 	for _, n := range leakedDevDefaults {
 		assert.NotContains(t, gotBase, n, "base compose must not embed dev-flavored defaults")
 	}
+
+	// kitchenowl-back fetches the issuer's OIDC discovery document at
+	// startup and exits when it is unreachable; authelia must be SERVING,
+	// not merely started — dev's restart:no turns that race into a failed
+	// deploy (the cold-start e2e abort CI saw).
+	assert.Contains(t, gotBase, "authelia:\n        condition: service_healthy",
+		"kitchenowl-back must wait on authelia health, not just start")
 }
 
 func TestDevResourceCapsAndMachineLearning(t *testing.T) {
@@ -640,6 +649,44 @@ func TestCaddyfilePerEnvironment(t *testing.T) {
 				assert.NotContains(t, got, n)
 			}
 		})
+	}
+}
+
+func TestCalDAVAuthzFailsClosed(t *testing.T) {
+	svc := repoTemplatesService(t)
+
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		t.Run(env, func(t *testing.T) {
+			files, err := svc.RenderEnv(env)
+			require.NoError(t, err)
+			got := string(files["deploy/configs/caddy/Caddyfile."+env])
+
+			for _, h := range []string{"Remote-User", "Remote-Groups", "Remote-Email", "Remote-Name"} {
+				assert.Contains(t, got, "request_header -"+h,
+					"identity header %s must be stripped from client input", h)
+			}
+			// Two sites (calendar + contacts), so two catch-all terminations.
+			assert.Equal(t, 2, strings.Count(got, "handle_response {\n      respond 502\n    }"),
+				"both Radicale sites must fail closed on a non-verdict answer")
+		})
+	}
+}
+
+func TestAutheliaTrustsTheEdge(t *testing.T) {
+	svc := repoTemplatesService(t)
+
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		files, err := svc.RenderEnv(env)
+		require.NoError(t, err)
+		got := string(files["deploy/configs/authelia/configuration."+env+".yml"])
+		if got == "" {
+			got = string(files["deploy/configs/authelia/configuration.yml"]) // dev is single-tenant
+		}
+		require.NotEmpty(t, got)
+
+		// The endpoints Caddy's forward_auth targets must stay declared.
+		assert.Contains(t, got, "forward-auth:")
+		assert.Contains(t, got, "basic-auth:")
 	}
 }
 
@@ -865,4 +912,105 @@ func TestCopyInvalidModeErrors(t *testing.T) {
 	_, err := svc.GenerateAll(ApplyOptions{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `invalid mode "9998"`)
+}
+
+func TestGenerateRefusesSymlinkedTargetOutsideRoot(t *testing.T) {
+	manifestYAML := `entries:
+  - template: hello.tmpl
+    output: deploy/out.json
+`
+	paths, src := newTestProject(t, testProjectYAML, manifestYAML, testTemplates())
+	svc, _ := newTestService(t, paths, src)
+
+	outside := filepath.Join(t.TempDir(), "authorized_keys")
+	require.NoError(t, os.WriteFile(outside, []byte("original\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(paths.ProjectRoot, "deploy"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(paths.ProjectRoot, "deploy", "out.json")))
+
+	_, err := svc.Generate("dev", ApplyOptions{Force: true})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "resolves outside the project root")
+
+	b, readErr := os.ReadFile(outside)
+	require.NoError(t, readErr)
+	assert.Equal(t, "original\n", string(b), "the symlink target must survive untouched")
+}
+
+func TestGenerateRefusesDanglingSymlinkOutsideRoot(t *testing.T) {
+	cases := map[string]func(t *testing.T, link string) string{
+		"dangling": func(t *testing.T, link string) string {
+			target := filepath.Join(t.TempDir(), "authorized_keys")
+			require.NoError(t, os.Symlink(target, link))
+			return target
+		},
+		"relative escape": func(t *testing.T, link string) string {
+			// "../../escaped.json" from <root>/deploy lands beside the root.
+			target := filepath.Join("..", "..", "escaped.json")
+			require.NoError(t, os.Symlink(target, link))
+			return filepath.Clean(filepath.Join(filepath.Dir(link), target))
+		},
+		"chained through root": func(t *testing.T, link string) string {
+			// link -> in-root hop -> outside: only the whole chain shows it.
+			hop := filepath.Join(filepath.Dir(link), "hop.json")
+			target := filepath.Join(t.TempDir(), "authorized_keys")
+			require.NoError(t, os.Symlink(hop, link))
+			require.NoError(t, os.Symlink(target, hop))
+			return target
+		},
+		"outside directory ancestor": func(t *testing.T, link string) string {
+			// deploy/ is the escape: a link to an outside directory with a
+			// dangling leaf inside it.
+			sub := filepath.Join(t.TempDir(), "sub")
+			require.NoError(t, os.Mkdir(sub, 0o755))
+			require.NoError(t, os.Remove(filepath.Dir(link)))
+			require.NoError(t, os.Symlink(sub, filepath.Dir(link)))
+
+			target := filepath.Join(sub, "gone.json")
+			require.NoError(t, os.Symlink(target, link))
+			return target
+		},
+	}
+
+	for name, plant := range cases {
+		t.Run(name, func(t *testing.T) {
+			manifestYAML := `entries:
+  - template: hello.tmpl
+    output: deploy/out.json
+`
+			paths, src := newTestProject(t, testProjectYAML, manifestYAML, testTemplates())
+			svc, _ := newTestService(t, paths, src)
+			link := filepath.Join(paths.ProjectRoot, "deploy", "out.json")
+			require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+			target := plant(t, link)
+
+			_, err := svc.Generate("dev", ApplyOptions{Force: true})
+			require.Error(t, err, "%s must not be written through", target)
+			assert.Contains(t, err.Error(), "resolves outside the project root")
+
+			_, statErr := os.Stat(target)
+			assert.True(t, errors.Is(statErr, os.ErrNotExist),
+				"the write must not create the outside target: %v", statErr)
+		})
+	}
+}
+
+func TestGenerateWritesThroughInRootSymlink(t *testing.T) {
+	manifestYAML := `entries:
+  - template: hello.tmpl
+    output: deploy/out.json
+`
+	paths, src := newTestProject(t, testProjectYAML, manifestYAML, testTemplates())
+	svc, _ := newTestService(t, paths, src)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(paths.ProjectRoot, "deploy"), 0o755))
+	real := filepath.Join(paths.ProjectRoot, "deploy", "real.json")
+	link := filepath.Join(paths.ProjectRoot, "deploy", "out.json")
+	require.NoError(t, os.Symlink(real, link))
+
+	_, err := svc.Generate("dev", ApplyOptions{Force: true})
+	require.NoError(t, err)
+
+	b, readErr := os.ReadFile(real)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(b), "env=dev")
 }

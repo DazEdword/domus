@@ -51,6 +51,8 @@ type target struct {
 	bootstrap  string
 }
 
+const bootstrapVars = "ansible_user=root ansible_port=22"
+
 func (s *Service) targetConfig(name string) (target, error) {
 	switch name {
 	case "vps":
@@ -59,7 +61,7 @@ func (s *Service) targetConfig(name string) (target, error) {
 			name:       "VPS",
 			ansibleDir: dir,
 			playbook:   filepath.Join(dir, "roles", "vps", "playbook.yml"),
-			bootstrap:  "ansible_user=root ansible_port=22",
+			bootstrap:  bootstrapVars,
 		}, nil
 	case "homelab":
 		dir := filepath.Join(s.Paths.DeployDir, "provision", "homelab", "ansible")
@@ -67,7 +69,7 @@ func (s *Service) targetConfig(name string) (target, error) {
 			name:       "homelab server",
 			ansibleDir: dir,
 			playbook:   filepath.Join(dir, "playbook.yml"),
-			bootstrap:  "ansible_user=ed ansible_port=22",
+			bootstrap:  bootstrapVars,
 		}, nil
 	default:
 		return target{}, fmt.Errorf("unknown provisioning target: %s (must be vps or homelab)", name)

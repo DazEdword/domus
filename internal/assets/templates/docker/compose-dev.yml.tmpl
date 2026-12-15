@@ -262,7 +262,13 @@ services:
 {{- end }}
 
   kitchenowl-back:
-    restart: no
+    # restart:no across dev, with one exception: this service's very first
+    # action is a DNS query for postgres, issued the instant postgres-init
+    # is torn down — the exact window of Docker's embedded-DNS conntrack
+    # race ("Temporary failure in name resolution", the classic CI-runner
+    # flake). Bounded retries absorb the blip; a real failure still exits
+    # last and still aborts the deploy, with its log tail attached.
+    restart: "on-failure:5"
     extra_hosts:
       - "{{ .Cfg.Host "auth" }}:host-gateway"
     # Trust Caddy's self-signed CA for OIDC discovery

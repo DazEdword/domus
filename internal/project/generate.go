@@ -8,12 +8,12 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/dazedword/domus/internal/config"
+	"github.com/dazedword/domus/internal/validate"
 )
 
 // Header is the source-of-truth preamble written above a generated
@@ -76,25 +76,9 @@ func DefaultSubdomains() map[string]string {
 	return out
 }
 
-// projectSlugPattern is the tight project-slug contract. The slug doubles
-// as the docker compose project name (rendered into every compose
-// template's `name:`), the /opt/<slug> deploy directory, and the volume
-// prefix — so it must be a valid Compose project name (lowercase
-// alphanumerics, hyphens, underscores; starting with a letter or digit,
-// matching compose-go's NormalizeProjectName exactly) and a safe Linux
-// directory name (no separators, no leading dot, no whitespace). The 63
-// character cap keeps it DNS-label sized so container names derived from
-// it (<slug>-<service>-<n>) stay comfortable.
-var projectSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
-
 // ValidateSlug is the shared guard for the wizard prompt and
 // Spec.Validate: whatever the wizard accepts, the generator must accept.
-func ValidateSlug(slug string) error {
-	if !projectSlugPattern.MatchString(slug) {
-		return fmt.Errorf("must start with a lowercase letter or digit, use only lowercase letters, digits, hyphens, and underscores, and be at most 63 characters (it becomes the docker compose project name and the /opt/<slug> folder)")
-	}
-	return nil
-}
+func ValidateSlug(slug string) error { return validate.Slug(slug) }
 
 // projectSlugFrom derives the machine slug from a human project name:
 // lowercased, words joined by single hyphens, punctuation folded away,

@@ -33,13 +33,20 @@ type recordedCall struct {
 }
 
 type fakeExec struct {
-	calls []recordedCall
-	err   error
+	calls  []recordedCall
+	err    error
+	output string // canned stdout for RunWithOutput
+	outErr error
 }
 
 func (f *fakeExec) RunStream(_ context.Context, opts command.StreamOptions, name string, args ...string) error {
 	f.calls = append(f.calls, recordedCall{Name: name, Args: args, Env: opts.Env})
 	return f.err
+}
+
+func (f *fakeExec) RunWithOutput(_ context.Context, name string, args ...string) (string, error) {
+	f.calls = append(f.calls, recordedCall{Name: name, Args: args})
+	return f.output, f.outErr
 }
 
 func (f *fakeExec) find(name string) []recordedCall {
@@ -54,18 +61,19 @@ func (f *fakeExec) find(name string) []recordedCall {
 
 // remoteCall records one RemoteExecutor invocation for assertions.
 type remoteCall struct {
-	Kind   string // "ssh" or "rsync"
+	Kind   string // "ssh", "rsync", or "put"
 	Target command.RemoteTarget
 	Script string
 	Src    string
 	Dst    string
+	Stdin  string // bytes streamed by Put
 	Extra  []string
 }
 
 type fakeRemote struct {
 	calls  []remoteCall
 	err    error
-	output string // canned stdout for Output (captured execs)
+	output string // canned stdout for Output/OutputPipeline (captured execs)
 }
 
 func (f *fakeRemote) Run(_ context.Context, t command.RemoteTarget, script string) error {
@@ -80,6 +88,25 @@ func (f *fakeRemote) Output(_ context.Context, t command.RemoteTarget, script st
 
 func (f *fakeRemote) RunStream(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
 	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
+	return f.err
+}
+
+func (f *fakeRemote) RunPipeline(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, script string) error {
+	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
+	return f.err
+}
+
+func (f *fakeRemote) OutputPipeline(_ context.Context, t command.RemoteTarget, script string) (string, error) {
+	f.calls = append(f.calls, remoteCall{Kind: "ssh", Target: t, Script: script})
+	return f.output, f.err
+}
+
+func (f *fakeRemote) Put(_ context.Context, t command.RemoteTarget, path string, content io.Reader) error {
+	b, err := io.ReadAll(content)
+	if err != nil {
+		return err
+	}
+	f.calls = append(f.calls, remoteCall{Kind: "put", Target: t, Dst: path, Stdin: string(b)})
 	return f.err
 }
 
@@ -119,6 +146,9 @@ type fakeCompose struct {
 	execCalls []fakeExecCall
 	execOut   string
 	execErr   error
+
+	// upErr, when set, is what Up returns — the dependency-abort script.
+	upErr error
 }
 
 type fakeExecCall struct {
@@ -128,7 +158,7 @@ type fakeExecCall struct {
 
 func (f *fakeCompose) Up(_ context.Context, envName string, _ map[string]string, _ ...string) error {
 	f.upCalls = append(f.upCalls, envName)
-	return nil
+	return f.upErr
 }
 
 func (f *fakeCompose) Pull(_ context.Context, envName string, _ map[string]string, _ ...string) error {
@@ -248,6 +278,62 @@ func TestUpLocal(t *testing.T) {
 	got := rec.Output()
 	assert.Contains(t, got, "==> Deploying dev Environment")
 	assert.Contains(t, got, "OK: Services started")
+}
+
+func TestUpFailureAppendsCrashedDependencyLogs(t *testing.T) {
+	svc, exec, _, fc, _ := newTestService(t, localDeployYAML)
+	fc.upErr = errors.New("dependency failed to start: container kitchenowl_back exited (1)")
+	exec.output = "oic.exception.CommunicationError: Trying 'https://auth.dev.home/.well-known/openid-configuration', status 502"
+
+	_, err := svc.Up(context.Background(), "dev", true)
+	require.Error(t, err)
+
+	// The compose error survives (wrapped errors chain intact) and the
+	// log tail explains it.
+	assert.Contains(t, err.Error(), "kitchenowl_back exited (1)")
+	assert.Contains(t, err.Error(), "last logs from kitchenowl_back:")
+	assert.Contains(t, err.Error(), "CommunicationError")
+
+	// The fetch quotes the regex-bounded name and merges the container's
+	// stderr (where Python tracebacks live).
+	sh := exec.find("sh")
+	require.Len(t, sh, 1)
+	require.Len(t, sh[0].Args, 2)
+	assert.Equal(t, "-c", sh[0].Args[0])
+	assert.Contains(t, sh[0].Args[1], `docker logs --tail 40 'kitchenowl_back' 2>&1`)
+}
+
+func TestUpFailureWithoutExitedContainerIsUnchanged(t *testing.T) {
+	svc, exec, _, fc, _ := newTestService(t, localDeployYAML)
+	fc.upErr = errors.New("docker compose is unwell")
+
+	_, err := svc.Up(context.Background(), "dev", true)
+	require.Error(t, err)
+	assert.Equal(t, "docker compose is unwell", err.Error())
+	assert.Empty(t, exec.find("sh"), "no name to look up, no fetch")
+}
+
+func TestUpFailureRemoteReadsLogsOverSSH(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+	cfg, err := svc.ConfigFor("prod")
+	require.NoError(t, err)
+	remote.output = "sqlalchemy.exc.OperationalError: connection refused"
+
+	err = svc.upFailure(context.Background(), cfg,
+		errors.New("dependency failed to start: container kitchenowl_back exited (1)"))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sqlalchemy.exc.OperationalError")
+	assert.Contains(t, err.Error(), "last logs from kitchenowl_back:")
+
+	var script string
+	for _, c := range remote.find("ssh") {
+		if strings.Contains(c.Script, "docker logs") {
+			script = c.Script
+		}
+	}
+	require.NotEmpty(t, script, "the log tail is fetched over ssh, not locally")
+	assert.Contains(t, script, `docker logs --tail 40 'kitchenowl_back' 2>&1`)
 }
 
 func TestUpRemoteSyncsAndStarts(t *testing.T) {
@@ -422,7 +508,7 @@ func TestRestartRemoteRunsOverSSH(t *testing.T) {
 	assert.Equal(t, "2222", sshs[0].Target.Port)
 	assert.Contains(t, sshs[0].Script, "restart")
 	assert.Contains(t, sshs[0].Script, "DOMAIN='example.com'",
-		"the env rides the command like pull/up: compose must not interpolate against a blank shell")
+		"the env rides the pipeline like pull/up: compose must not interpolate against a blank shell")
 }
 
 func TestValidateRunsDockerCompose(t *testing.T) {
@@ -663,9 +749,8 @@ func TestRawPsRemoteStreamsOverSSH(t *testing.T) {
 }
 
 // TestRemoteFailureRedactsScriptAndWrapsCause guards the secret-exposure
-// fix: the SSH script carries plaintext environment values (deployRemote
-// passes the loaded env as a quoted prefix), so the returned error and logs
-// must never contain it — while still wrapping the underlying cause.
+// fix: pipelined scripts embed env values, so returned errors and logs
+// must never contain them — while still wrapping the underlying cause.
 func TestRemoteFailureRedactsScriptAndWrapsCause(t *testing.T) {
 	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
 	svc.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -711,6 +796,11 @@ func TestContainerExecRemoteRunsOverSSH(t *testing.T) {
 	require.Len(t, sshs, 1)
 	assert.Equal(t, prodTarget, sshs[0].Target)
 	assert.Contains(t, sshs[0].Script, "'exec' '-T' 'lldap'")
+
+	// Values embed in the payload, so this must be the pipelined script.
+	assert.True(t, strings.HasPrefix(sshs[0].Script, "export "), "captured exec ships through the stdin pipeline")
+	assert.Contains(t, sshs[0].Script, "exec docker 'compose'")
+	assert.Contains(t, sshs[0].Script, " 2>&1", "merged-stream contract survives the pipeline")
 }
 
 func TestContainerExecRemoteFailureNamesTheHost(t *testing.T) {
@@ -741,4 +831,72 @@ func TestRestartServiceLocalAndRemote(t *testing.T) {
 	assert.Contains(t, sshs[0].Script, "'restart' 'seafile'")
 	assert.Contains(t, sshs[0].Script, "DOMAIN='example.com'",
 		"one-service restart carries the env too — no blank-variable warning floods")
+}
+
+// The vault transport contract: env values ride the SSH channel as a
+// stdin pipeline, never argv. Down pins the shape for every mutating verb.
+func TestRemoteComposePipelinesVaultValues(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+
+	require.NoError(t, svc.Down(context.Background(), "prod"))
+
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.True(t, strings.HasPrefix(sshs[0].Script, "export "),
+		"values open the payload as exports, so no shell word ever holds them")
+	assert.Contains(t, sshs[0].Script, "export DOMAIN='example.com'\n")
+	assert.Contains(t, sshs[0].Script, "exec docker 'compose'",
+		"exec replaces the remote shell: one process carries the env")
+}
+
+// The interactive session cannot pipeline (the user's TTY owns stdin), so
+// values are staged onto the target's tmpfs by a secret-free wrapper.
+func TestShellRemoteStagesEnvOnTmpfs(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+
+	require.NoError(t, svc.Shell(context.Background(), "prod", "authelia"))
+
+	puts := remote.find("put")
+	require.Len(t, puts, 1, "the export blob travels as streamed file content")
+	require.Regexp(t, `^/dev/shm/domus\.prod\.[0-9a-f]{8}\.env$`, puts[0].Dst,
+		"per-session nonce: concurrent shells never share (or clean) one file")
+	assert.Equal(t, prodTarget, puts[0].Target)
+	assert.Contains(t, puts[0].Stdin, "export DOMAIN='example.com'")
+
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 2, "session plus belt-and-braces cleanup")
+	session := sshs[0].Script
+	assert.NotContains(t, session, "example.com",
+		"the wrapper script is argv of ssh: it must carry paths, never values")
+	assert.Contains(t, session, ". '"+puts[0].Dst+"'")
+	assert.Contains(t, session, "trap 'rm -f '"+puts[0].Dst+"'' EXIT INT TERM",
+		"the staged file dies with the session, trap-first")
+	assert.Contains(t, session, "'exec' 'authelia' 'sh'")
+	assert.NotContains(t, sshs[1].Script, "example.com")
+	assert.Contains(t, sshs[1].Script, "rm -f '"+puts[0].Dst+"'")
+}
+
+// A hostile environment name must not steer the staged path out of
+// /dev/shm (env names are unvalidated at load until the config fix lands).
+func TestRemoteSecretPathSanitizes(t *testing.T) {
+	assert.Equal(t, "/dev/shm/domus.prod.aabbccdd.env",
+		remoteSecretPath("prod", []byte{0xaa, 0xbb, 0xcc, 0xdd}))
+	assert.Equal(t, "/dev/shm/domus.x_.._.._etc_passwd.aabbccdd.env",
+		remoteSecretPath("x/../../etc/passwd", []byte{0xaa, 0xbb, 0xcc, 0xdd}))
+}
+
+// The degraded read-only view (vault missing) carries no values, so the
+// plain argv compose is fine.
+func TestRawPsWithoutVaultStaysOnArgvPath(t *testing.T) {
+	svc, _, remote, _, _ := newTestService(t, remoteDeployYAML)
+	empty := t.TempDir()
+	svc.Env = env.NewLoader(&command.Manager{Dir: empty}, empty)
+
+	require.NoError(t, svc.RawPs(context.Background(), "prod"))
+
+	sshs := remote.find("ssh")
+	require.Len(t, sshs, 1)
+	assert.NotContains(t, sshs[0].Script, "export",
+		"no vault, no payload: nothing was decrypted to serve a read-only verb")
+	assert.True(t, strings.HasPrefix(sshs[0].Script, "docker 'compose'"))
 }

@@ -360,6 +360,13 @@ domus deploy up -e dev
   4. Plaintext secrets exist only in memory during deploy
 ```
 
+For remote environments the principles apply to the remote: the export lines are
+streamed into the remote shell's stdin (`sh -s`), never ssh argv, so `ps`
+is empty of values on both machines; an interactive `deploy shell` stages
+them on the target's tmpfs (RAM, 0600, deleted on exit) instead. The
+primitive lives in `internal/command/ssh.go` (`SecretScript`,
+`SSH.RunPipeline`, `SSH.Put`).
+
 The operator-facing flows (editing, key backups, lost-key recovery) are at
 [domuscloud.cc/docs/how-to/manage-secrets](https://domuscloud.cc/docs/how-to/manage-secrets/).
 
@@ -461,8 +468,9 @@ interpolation.
 
 Remote operations (`prod` and `homelab`, which have a `remote_host`) run the plain
 `docker compose` CLI **over SSH** on the target machine — the CLI decrypts secrets
-locally on the ops machine and injects them into the remote compose invocation as
-environment variables, so the target never holds the age key (the repo sync
+locally on the ops machine and streams them into the remote compose invocation
+through the SSH channel's stdin (never process arguments, never target disk; see
+`Deploy Flow` above), so the target never holds the age key (the repo sync
 deliberately excludes `.sops/`).
 
 ### Environment Variable Resolution
@@ -489,6 +497,21 @@ if err != nil {
 
 err = cm.Up(ctx, "dev", cfg.ToEnvVars())
 ```
+
+### Edge Identity (Caddy → Authelia)
+
+Nothing talks to Authelia except Caddy: the portal and every forward-auth
+subrequest arrive over the compose network, so Authelia's raw TCP view shows
+ONE peer — Caddy's container IP — for the entire internet. Left unhandled,
+`regulation` (3 retries, 15-minute bans) would key on that single address:
+three mistyped passwords anywhere would lock every human out of the whole
+stack, and audit logs could never name the actual source.
+
+
+### The Project Manifest
+
+`project.yaml` is the operator's file: `domus init` creates it and `domus upgrade`
+re-syncs the generated tree without touching it. `internal/config/validate.go` manages validation.
 
 ## Services
 

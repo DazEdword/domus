@@ -268,7 +268,11 @@ func resources(tier int) map[string]*config.ServiceResource {
 	out := make(map[string]*config.ServiceResource, len(limitCatalog))
 	for _, svc := range limitCatalog {
 		limits := svc.limits // local copy: each entry gets its own address
-		out[svc.service] = &limits[tier]
+		if len(limits) == 0 {
+			continue
+		}
+
+		out[svc.service] = &limits[min(tier, len(limits)-1)]
 	}
 	return out
 }

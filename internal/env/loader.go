@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -155,7 +156,11 @@ func (l *Loader) parseSecretsJSON(jsonStr string) (Secrets, error) {
 
 	var secrets Secrets
 	if err := json.Unmarshal([]byte(jsonStr), &secrets); err != nil {
-		return Secrets{}, fmt.Errorf("failed to parse secrets JSON: %w", err)
+		// Security: the typed errors from encoding/json quote the
+		// offending value — and this payload IS the decrypted vault.
+		// Name the fault, never the bytes; the file to inspect is known.
+		_ = err
+		return Secrets{}, errors.New("failed to parse secrets JSON: a value has the wrong type or the payload is corrupt (re-check it with 'domus secrets edit', e.g. an unquoted numeric-looking secret)")
 	}
 	return secrets, nil
 }

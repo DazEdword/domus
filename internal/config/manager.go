@@ -23,6 +23,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/dazedword/domus/internal/validate"
 )
 
 // Manager reads project configuration files.
@@ -506,12 +508,42 @@ func (d *Deployment) resolveLLDAP() {
 func (d *Deployment) validateLLDAP() error {
 	declared := make(map[string]bool, len(d.LLDAP.Groups))
 	for _, g := range d.LLDAP.Groups {
+		// Group names render into bootstrap JSON and Authelia subjects.
+		if err := validate.Token(g); err != nil {
+			return fmt.Errorf("lldap group: %w", err)
+		}
 		declared[g] = true
 	}
 	seen := map[string]bool{}
 	for _, u := range d.LLDAP.Users {
 		if u.ID == "" {
 			return fmt.Errorf("lldap user with empty id (email %q)", u.Email)
+		}
+		// The bootstrap files are JSON-templated without an encoder: ids
+		// and emails must not speak quote.
+		if err := validate.Token(u.ID); err != nil {
+			return fmt.Errorf("lldap user id: %w", err)
+		}
+		if u.Email != "" {
+			if err := validate.EmailShape(u.Email); err != nil {
+				return fmt.Errorf("lldap user %q email: %w", u.ID, err)
+			}
+		}
+		if u.DisplayName != "" {
+			if err := validate.Label(u.DisplayName); err != nil {
+				return fmt.Errorf("lldap user %q display_name: %w", u.ID, err)
+			}
+		}
+		if u.Avatar != "" {
+			if err := validate.PlainText(u.Avatar); err != nil {
+				return fmt.Errorf("lldap user %q avatar: %w", u.ID, err)
+			}
+		}
+		if u.Password != "" {
+			// Dev-only plaintext creds, still inside a quoted JSON value.
+			if err := validate.EnvRefOrPlainText(u.Password); err != nil {
+				return fmt.Errorf("lldap user %q password: %w", u.ID, err)
+			}
 		}
 		if seen[u.ID] {
 			return fmt.Errorf("lldap user %q declared twice", u.ID)
@@ -564,12 +596,19 @@ func (m *Manager) loadConfigs(path string) (*Project, error) {
 
 	cfg.Shared.resolveDefaults()
 
+	if err := validateShared(&cfg.Shared); err != nil {
+		return nil, fmt.Errorf("shared: %w", err)
+	}
+
 	for name, env := range cfg.Environments {
 		if env.Name == "" {
 			env.Name = name
 		}
 		env.subdomains = cfg.Shared.Subdomains
 		env.resolve()
+		if err := validateDeployment(name, &env); err != nil {
+			return nil, fmt.Errorf("environment %q: %w", name, err)
+		}
 		if err := env.validateExternalServices(); err != nil {
 			return nil, fmt.Errorf("environment %q: %w", name, err)
 		}

@@ -28,7 +28,7 @@ type Risk struct {
 	Word string
 }
 
-// newProtectedRisk builds the standard gate: prompt only on protected
+// newProtectedRisk builds the standard gate: prompt on protected
 // environments, remote target surfaced when set.
 func newProtectedRisk(envName string, cfg *config.Deployment, operation, effect string) Risk {
 	protected := env.EnvName(envName).IsProtected()

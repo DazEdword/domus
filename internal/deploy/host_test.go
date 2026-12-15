@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"strings"
 	"testing"
@@ -52,6 +53,20 @@ func (f *scriptedRemote) Output(_ context.Context, _ command.RemoteTarget, scrip
 
 func (f *scriptedRemote) RunStream(_ context.Context, _ command.RemoteTarget, _ command.StreamOptions, script string) error {
 	return f.errFor(script)
+}
+
+func (f *scriptedRemote) RunPipeline(_ context.Context, _ command.RemoteTarget, _ command.StreamOptions, script string) error {
+	return f.errFor(script)
+}
+
+func (f *scriptedRemote) OutputPipeline(_ context.Context, _ command.RemoteTarget, script string) (string, error) {
+	return "", f.errFor(script)
+}
+
+func (f *scriptedRemote) Put(_ context.Context, _ command.RemoteTarget, path string, content io.Reader) error {
+	f.calls = append(f.calls, "put "+path)
+	_, err := io.Copy(io.Discard, content)
+	return err
 }
 
 func (f *scriptedRemote) RsyncTo(_ context.Context, _ command.RemoteTarget, _ command.StreamOptions, _, _ string, _ ...string) error {
@@ -195,6 +210,21 @@ func (r *freshRemote) Output(_ context.Context, t command.RemoteTarget, _ string
 }
 
 func (r *freshRemote) RunStream(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, _ string) error {
+	return r.dial(t)
+}
+
+func (r *freshRemote) RunPipeline(_ context.Context, t command.RemoteTarget, _ command.StreamOptions, _ string) error {
+	return r.dial(t)
+}
+
+func (r *freshRemote) OutputPipeline(_ context.Context, t command.RemoteTarget, _ string) (string, error) {
+	return "", r.dial(t)
+}
+
+func (r *freshRemote) Put(_ context.Context, t command.RemoteTarget, _ string, content io.Reader) error {
+	if _, err := io.Copy(io.Discard, content); err != nil {
+		return err
+	}
 	return r.dial(t)
 }
 

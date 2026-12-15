@@ -2,11 +2,13 @@ package deploy
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ type ComposeAPI interface {
 // Executor runs local commands with streamed IO.
 type Executor interface {
 	RunStream(ctx context.Context, opts command.StreamOptions, name string, args ...string) error
+	RunWithOutput(ctx context.Context, name string, args ...string) (string, error)
 }
 
 // UpResult reports the outcome of a deploy so callers can present it: the
@@ -243,7 +246,7 @@ func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult,
 
 		s.prog().Step("Starting Services")
 		if err := cm.Up(ctx, envName, secrets); err != nil {
-			return nil, err
+			return nil, s.upFailure(ctx, cfg, err)
 		}
 		s.prog().Success("Services started")
 
@@ -261,6 +264,39 @@ func (s *Service) Up(ctx context.Context, envName string, wait bool) (*UpResult,
 		res.Domains = s.VerifyDomains(ctx, cfg)
 	}
 	return res, nil
+}
+
+// exitedContainerRe matches compose's dependency-abort wording, e.g.
+// "dependency failed to start: container kitchenowl_back exited (1)".
+var exitedContainerRe = regexp.MustCompile(`container ([A-Za-z0-9_.-]+) exited \(\d+\)`)
+
+// upFailure decorates a failed `compose up` with the crashed dependency's
+// log tail. Compose reports THAT a container exited, never why, and CI logs
+// without the traceback cost a debug cycle per failure. The fetch is
+// best-effort: the original error is always preserved and returned verbatim
+// when no container can be identified or its logs cannot be read.
+func (s *Service) upFailure(ctx context.Context, cfg *config.Deployment, err error) error {
+	m := exitedContainerRe.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	name := m[1]
+	script := "docker logs --tail 40 " + command.ShellQuote(name) + " 2>&1"
+
+	var out string
+	var fetchErr error
+	if s.useRemote(cfg) {
+		out, fetchErr = s.Remote.Output(ctx, s.target(cfg), script)
+	} else {
+		out, fetchErr = s.Exec.RunWithOutput(ctx, "sh", "-c", script)
+	}
+	if tail := strings.TrimSpace(out); tail != "" {
+		return fmt.Errorf("%w\nlast logs from %s:\n%s", err, name, tail)
+	}
+	if fetchErr != nil {
+		s.logger().Debug("up-failure log fetch failed", "container", name, "error", fetchErr)
+	}
+	return err
 }
 
 // awaitHealthy samples compose ps once (--no-wait) or polls it to the
@@ -308,7 +344,7 @@ func (s *Service) awaitHealthy(ctx context.Context, cm ComposeAPI, envName strin
 }
 
 func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait bool) ([]compose.ContainerSummary, compose.HealthReport, error) {
-	remoteAddr := fmt.Sprintf("%s@%s", cfg.RemoteUser, cfg.RemoteHost)
+	remoteAddr := s.target(cfg).String()
 	s.prog().Step(fmt.Sprintf("Deploying to remote machine (%s)", remoteAddr))
 
 	s.prog().Step(fmt.Sprintf("Syncing files to %s:%s", remoteAddr, cfg.RemoteDir))
@@ -317,11 +353,6 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 	}
 	s.prog().Success("Files synced")
 
-	// The env subdirectory, under the provisioning-owned project root.
-	// The path comes from project.yaml and reaches a remote shell, so it
-	// rides the same quoting every other remote argument gets — the
-	// operator's config is trusted, but a cloned project.yaml should not
-	// execute.
 	envDir := command.RemoteCommand(nil, "mkdir", "-p", filepath.Join(cfg.RemoteDir, project.EnvDirRel()))
 	if err := s.ssh(ctx, cfg, nil, envDir); err != nil {
 		return nil, compose.HealthReport{}, err
@@ -350,7 +381,7 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 
 	s.prog().Step(fmt.Sprintf("Starting services on (%s)", cfg.RemoteHost))
 	if err := s.remoteCompose(ctx, cfg, secrets, "up", "-d"); err != nil {
-		return nil, compose.HealthReport{}, err
+		return nil, compose.HealthReport{}, s.upFailure(ctx, cfg, err)
 	}
 	s.prog().Success("Services started")
 
@@ -411,12 +442,21 @@ func (s *Service) rsync(ctx context.Context, cfg *config.Deployment, extra []str
 	return nil
 }
 
-// ssh runs a raw shell script on the remote host. A TTY is requested when
-// stdin is non-nil. The script may embed plaintext environment values (secrets
-// travel as a quoted prefix built by command.RemoteCommand), so it is never
-// logged or wrapped into the returned error.
+// ssh runs a secret-free shell script on the remote host. A TTY is
+// requested when stdin is non-nil; the script is ssh argv, readable in
+// process listings, so vault values must not come through here.
 func (s *Service) ssh(ctx context.Context, cfg *config.Deployment, stdin io.Reader, script string) error {
 	if err := s.Remote.RunStream(ctx, s.target(cfg), s.streamOpts(stdin), script); err != nil {
+		s.logger().Error("ssh command failed", "host", cfg.RemoteHost, "error", err)
+		return fmt.Errorf("ssh command failed on %s: %w", cfg.RemoteHost, err)
+	}
+	return nil
+}
+
+// sshPipeline streams a value-bearing script (command.SecretScript) into
+// the remote shell's stdin: no argv, no file, no process listing.
+func (s *Service) sshPipeline(ctx context.Context, cfg *config.Deployment, script string) error {
+	if err := s.Remote.RunPipeline(ctx, s.target(cfg), s.streamOpts(nil), script); err != nil {
 		s.logger().Error("ssh command failed", "host", cfg.RemoteHost, "error", err)
 		return fmt.Errorf("ssh command failed on %s: %w", cfg.RemoteHost, err)
 	}
@@ -432,10 +472,16 @@ func (s *Service) remoteComposeArgs(cfg *config.Deployment) []string {
 	}
 }
 
+// remoteCompose runs one docker compose verb on the target. Loaded env
+// vars ride the pipeline so compose never re-interpolates against a blank
+// shell; an empty map means the payload is secret-free (the degraded
+// read-only path), so argv is fine.
 func (s *Service) remoteCompose(ctx context.Context, cfg *config.Deployment, envVars map[string]string, action ...string) error {
 	args := append(s.remoteComposeArgs(cfg), action...)
-	script := command.RemoteCommand(envVars, "docker", args...)
-	return s.ssh(ctx, cfg, nil, script)
+	if len(envVars) == 0 {
+		return s.ssh(ctx, cfg, nil, command.RemoteCommand(nil, "docker", args...))
+	}
+	return s.sshPipeline(ctx, cfg, command.SecretScript(envVars, "docker", args...))
 }
 
 // remoteEnvQuiet is the best-effort var load for read-only remote compose
@@ -666,9 +712,9 @@ func (s *Service) ContainerExec(ctx context.Context, envName, service string, cm
 		// 2>&1: the remote shell's stderr otherwise vanishes into the
 		// ssh client, and steps classify failures (restic's wording,
 		// lldap's exit codes) from the merged stream — the same text the
-		// local compose exec yields.
-		script := command.RemoteCommand(secrets, "docker", args...) + " 2>&1"
-		out, err := s.Remote.Output(ctx, s.target(cfg), script)
+		// local compose exec yields. Values ride the script payload.
+		script := command.SecretScript(secrets, "docker", args...) + " 2>&1"
+		out, err := s.Remote.OutputPipeline(ctx, s.target(cfg), script)
 		if err != nil {
 			if said := strings.TrimSpace(out); said != "" {
 				return out, fmt.Errorf("exec on %s failed: %w: %s", cfg.RemoteHost, err, said)
@@ -687,7 +733,7 @@ func (s *Service) ContainerExec(ctx context.Context, envName, service string, cm
 
 // RestartService restarts exactly one compose service (brief downtime
 // for that service only), local or over SSH like every other verb. The
-// environment's vars ride the command like they do for pull/up: without
+// environment's vars ride the pipeline like they do for pull/up: without
 // them compose re-interpolates the whole file against a blank shell and
 // floods "variable is not set" warnings for every secret.
 func (s *Service) RestartService(ctx context.Context, envName, service string) error {
@@ -742,10 +788,56 @@ func (s *Service) Shell(ctx context.Context, envName, service string) error {
 
 	if s.useRemote(cfg) {
 		args := append(s.remoteComposeArgs(cfg), "exec", service, "sh")
-		script := command.RemoteCommand(secrets, "docker", args...)
-		return s.ssh(ctx, cfg, s.Streams.In(), script)
+		return s.remoteShell(ctx, cfg, secrets, args)
 	}
 
 	args := append(s.localComposeArgs(envName), "exec", service, "sh")
 	return s.Exec.RunStream(ctx, s.streamOpts(s.Streams.In()), "docker", args...)
+}
+
+// remoteShell opens the interactive session without putting values in an
+// argv. Pipelining is unavailable here (the user's terminal owns stdin),
+// so the export lines are Put onto the target's tmpfs — RAM-backed, 0600
+// — and sourced by a secret-free wrapper that deletes the file on exit.
+func (s *Service) remoteShell(ctx context.Context, cfg *config.Deployment, secrets map[string]string, composeArgs []string) error {
+	if len(secrets) == 0 {
+		// Nothing to stage: the invocation carries no values, argv is fine.
+		return s.ssh(ctx, cfg, s.Streams.In(), command.RemoteCommand(nil, "docker", composeArgs...))
+	}
+
+	var nonce [4]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return fmt.Errorf("generating session env name failed: %w", err)
+	}
+	f := remoteSecretPath(cfg.Name, nonce[:])
+	if err := s.Remote.Put(ctx, s.target(cfg), f, strings.NewReader(command.ExportScript(secrets))); err != nil {
+		s.logger().Error("ssh env staging failed", "host", cfg.RemoteHost, "error", err)
+		return fmt.Errorf("staging session environment on %s failed: %w", cfg.RemoteHost, err)
+	}
+
+	q := command.ShellQuote(f)
+	wrapper := fmt.Sprintf("trap 'rm -f %s' EXIT INT TERM; . %s; %s; exit $?",
+		q, q, command.RemoteCommand(nil, "docker", composeArgs...))
+	err := s.ssh(ctx, cfg, s.Streams.In(), wrapper)
+
+	// Best-effort cleanup in case the connection died before the trap ran.
+	if rmErr := s.Remote.Run(ctx, s.target(cfg), "rm -f "+q); rmErr != nil {
+		s.logger().Warn("remote session env cleanup failed", "host", cfg.RemoteHost, "error", rmErr)
+	}
+	return err
+}
+
+// remoteSecretPath names one session's tmpfs staging file; the nonce
+// isolates concurrent sessions' cleanup traps. envName is sanitized so no
+// spelling can steer the write out of /dev/shm.
+func remoteSecretPath(envName string, nonce []byte) string {
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			return r
+		default:
+			return '_'
+		}
+	}, envName)
+	return fmt.Sprintf("/dev/shm/domus.%s.%x.env", safe, nonce)
 }

@@ -65,13 +65,29 @@ before triage.
   scanning both enforce they never get committed). Plaintext is materialized
   only in-process, never in the repo or on the target host.
 - **The target host never holds the keys.** For remote (`prod`/`homelab`)
-  deploys, domus decrypts locally and injects values into the remote
-  `docker compose` invocation over the SSH control channel; the repo sync
-  deliberately excludes `.sops/`.
-- **Backups are encrypted end-to-end** (restic) before anything reaches
-  Backblaze B2 or the local backup disk.
+  deploys, domus decrypts locally and streams the values into the remote
+  `docker compose` invocation through the SSH channel's stdin — never as
+  process arguments, so nothing secret appears in `ps` on either side of the
+  hop. Interactive sessions stage the environment into a RAM-only tmpfs file
+  on the target for the session's duration (removed on exit; plaintext never
+  touches disk). The repo sync deliberately excludes `.sops/`.
+- **Remote backups are encrypted before transport** (restic): nothing reaches
+  Backblaze B2 (or any `rest:`/`s3:` target) except restic's own encrypted
+  repository. The **optional homelab local mirror is a plaintext, directly
+  restorable copy**. It exists for extra redudancy and fast machine recovery and leans on
+  the physical/trust boundary of the local backup drive. That drive is yours
+  to encrypt (LUKS, an encrypted mount, etc.); domus treats it as trusted
+  storage and does not double-encrypt it. If you cannot trust the local
+  disk, disable the local mirror and keep only the encrypted remote target.
 - **SSH hardening at provision time** and TLS at the edge only (Caddy +
   Authelia in front of every app unless explicitly self-managed).
+- **The `dev` persona is a local, ephemeral environment by contract.** It
+  ships public fallback credentials (throwaway demo passwords, self-signed
+  TLS) so the loopback stack works out of the box, and it is load-enforced
+  as local-only: a `project.yaml` that points `dev` at a `remote_host` is
+  rejected at parse, never deployed. Deploy real workloads to `prod` or
+  `homelab`, which fail closed on missing secrets and bind management
+  ports to loopback.
 
 ## Supply Chain
 
