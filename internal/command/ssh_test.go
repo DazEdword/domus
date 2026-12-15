@@ -47,6 +47,34 @@ func TestRemoteTargetDockerHost(t *testing.T) {
 	assert.Equal(t, "ssh://testuser@vps.example.com", noPort.DockerHost())
 }
 
+func TestRemoteTargetEmptyUser(t *testing.T) {
+	tt := RemoteTarget{Host: "vps.example.com", Port: "2222"}
+	assert.Equal(t, "vps.example.com", tt.String())
+	assert.Equal(t, "vps.example.com:/opt/app", tt.RsyncEndpoint("/opt/app"))
+	assert.Equal(t, "ssh://vps.example.com:2222", tt.DockerHost())
+
+	v6 := RemoteTarget{Host: "2001:db8::1"}
+	assert.Equal(t, "[2001:db8::1]:/opt/app", v6.RsyncEndpoint("/opt/app"),
+		"brackets keep a trailing :path off the address")
+	assert.NoError(t, tt.Validate(), "an unset user is legal, a malformed one is not")
+}
+
+func TestSSHRsyncArgvWithoutUser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX rsync shim required")
+	}
+
+	s := &SSH{RsyncBin: "echo"}
+	var out strings.Builder
+	err := s.RsyncTo(context.Background(), RemoteTarget{Host: "vps.example.com"},
+		StreamOptions{Stdout: &out}, "/src/", "/opt/testproject/")
+	require.NoError(t, err)
+
+	line := out.String()
+	assert.NotContains(t, line, "@vps.example.com", "no empty user@ prefix")
+	assert.Contains(t, line, "vps.example.com:/opt/testproject/")
+}
+
 func TestSSHRsyncArgv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX rsync shim required")
@@ -219,7 +247,7 @@ func TestSSHPutRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "domus 'odd'.env")
 
 	// putScript is the exact remote half of Put; running it locally proves
-	// the quoting survives hostile paths and that umask lands on the file.
+	// the quoting survives awkward paths and that umask lands on the file.
 	cmd := exec.Command("sh", "-c", putScript(path))
 	cmd.Stdin = strings.NewReader("export A='b b'\n")
 	require.NoError(t, cmd.Run())

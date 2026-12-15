@@ -1,6 +1,7 @@
 package validate
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,6 +50,64 @@ func TestRemoteDir(t *testing.T) {
 	assert.Error(t, RemoteDir("/opt/new\nline"), "newlines break out of YAML quoting")
 }
 
+func TestPath(t *testing.T) {
+	cases := []struct {
+		value string
+		ok    bool
+	}{
+		{"/media/backups/domus", true},
+		{"./data", true},
+		{"relative/path", true},
+		{"/opt/x/../y", false},
+		{"/opt/wei rd", false},
+		{"/opt/a\nb", false},
+		{"/opt/quo'te", false},
+		{"/opt/back\\slash", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.value, func(t *testing.T) {
+			assert.Equal(t, tc.ok, Path(tc.value) == nil)
+		})
+	}
+}
+
+func TestImage(t *testing.T) {
+	cases := []struct {
+		ref string
+		ok  bool
+	}{
+		{"caddy:2.11.3", true},
+		{"authelia/authelia:4.39.20", true},
+		{"ghcr.io/dazedword/caddy-desec:2.11.3", true},
+		{"tensorchord/vchord-postgres:pg16-v1.1.1", true},
+		{"ghcr.io/toeverything/affine", true},
+		{"registry.local:5000/team/img:1.2", true},
+		{"img@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true},
+		{"caddy:latest\n  privileged: true", false},
+		{"caddy:2.11.3 -v /:/host", false},
+		{"user\"input:1", false},
+		{"Caddy:2", false}, // docker's grammar, not mine: names must be lowercase
+		{"caddy:_leading_ok", true},
+		{"", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.ref, func(t *testing.T) {
+			assert.Equal(t, tc.ok, Image(tc.ref) == nil)
+		})
+	}
+}
+
+func TestTag(t *testing.T) {
+	assert.NoError(t, Tag("0.27.4"))
+	assert.NoError(t, Tag("8-alpine"))
+	assert.NoError(t, Tag("_leading"), "docker allows it; an invented pattern that rejects it is a bug")
+	assert.Error(t, Tag("-leading"), "a tag that starts with a dash is not a tag")
+	assert.Error(t, Tag("ghcr.io/org/img:1"), "a full ref is not a tag")
+	assert.Error(t, Tag("a/b"))
+	assert.Error(t, Tag(""))
+}
+
 func TestCronLine(t *testing.T) {
 	assert.NoError(t, CronLine("0 2 * * *"))
 	assert.NoError(t, CronLine("*/15 1-5 1,15 MON */2"))
@@ -91,10 +150,18 @@ func TestEmailShape(t *testing.T) {
 	assert.Error(t, EmailShape(""))
 }
 
-func TestRealmAndPlainText(t *testing.T) {
-	assert.NoError(t, Realm("Family"))
-	assert.NoError(t, Realm("Test Cloud"))
-	assert.Error(t, Realm("x\"\n    default_policy: bypass"))
+func TestLabelAndPlainText(t *testing.T) {
+	// Names are names: any script, apostrophes included.
+	assert.NoError(t, Label("Family"))
+	assert.NoError(t, Label("Test Cloud"))
+	assert.NoError(t, Label("Família Cloud"), "accents are a family, not a payload")
+	assert.NoError(t, Label("O'Brien Drive"), "every sink is double-quoted or a comment")
+	assert.NoError(t, Label("雲の家族"))
+	assert.Error(t, Label("x\"\n    default_policy: bypass"), "quote + newline ends the value")
+	assert.Error(t, Label("a\\b"), "a backslash escapes the closing quote")
+	assert.Error(t, Label(""))
+	assert.Error(t, Label(strings.Repeat("a", 65)), "64 characters is the cap")
+
 	assert.NoError(t, PlainText("seafileltd/seafile-mc:13.0.21"))
 	assert.Error(t, PlainText("a\"b"))
 	assert.Error(t, PlainText("a\\b"))

@@ -21,7 +21,10 @@ type RemoteTarget struct {
 
 // String renders the user@host address form.
 func (t RemoteTarget) String() string {
-	return fmt.Sprintf("%s@%s", t.User, t.Host)
+	if t.User == "" {
+		return t.Host
+	}
+	return t.User + "@" + t.Host
 }
 
 // RsyncHost brackets IPv6 addresses for rsync target strings.
@@ -32,15 +35,32 @@ func (t RemoteTarget) RsyncHost() string {
 	return t.Host
 }
 
+// hostAddress renders the [user@]host form every remote transport needs,
+// bracketing an IPv6 literal so a trailing :port cannot read as another
+// address group. An empty user is omitted: "@host" is a syntax error, while a
+// bare host means the client's default identity.
+func (t RemoteTarget) hostAddress() string {
+	if t.User == "" {
+		return t.RsyncHost()
+	}
+	return t.User + "@" + t.RsyncHost()
+}
+
+// RsyncEndpoint renders the [user@]host:path destination for rsync.
+func (t RemoteTarget) RsyncEndpoint(dir string) string {
+	return t.hostAddress() + ":" + dir
+}
+
 // DockerHost renders the Docker CLI -H connection string for a remote
 // daemon. The port MUST be carried in the URL: docker's ssh:// connection
 // helper spawns a bare ssh invocation with no -p flag, so an omitted port
 // silently falls back to 22 — dead on any host whose SSH was migrated.
 func (t RemoteTarget) DockerHost() string {
+	host := t.hostAddress()
 	if t.Port != "" {
-		return "ssh://" + t.User + "@" + t.RsyncHost() + ":" + t.Port
+		host += ":" + t.Port
 	}
-	return "ssh://" + t.String()
+	return "ssh://" + host
 }
 
 func (t RemoteTarget) Validate() error {
@@ -235,7 +255,7 @@ func (s *SSH) RsyncTo(ctx context.Context, t RemoteTarget, opts StreamOptions, s
 		remoteShell = "ssh -p " + t.Port
 	}
 	args = append(args, "-e", remoteShell)
-	args = append(args, src, fmt.Sprintf("%s@%s:%s", t.User, t.RsyncHost(), dstDir))
+	args = append(args, src, t.RsyncEndpoint(dstDir))
 
 	cmd := exec.CommandContext(ctx, s.rsyncBin(), args...)
 	cmd.Stdin = opts.Stdin

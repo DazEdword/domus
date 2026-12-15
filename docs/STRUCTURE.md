@@ -533,6 +533,11 @@ over the RFC1918 ranges. Semantics:
 The shape is locked by `TestAutheliaTrustsTheEdge` (internal/render), which
 renders all three environments and asserts the keys and ranges survive.
 
+### The Project Manifest
+
+`project.yaml` is the operator's file: `domus init` creates it and `domus upgrade`
+re-syncs the generated tree without touching it. `internal/config/validate.go` manages validation.
+
 ## Services
 
 | Service               | Purpose                                      |

@@ -12,6 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/distribution/reference"
 )
 
 // domainLabelPattern is one RFC-1123 hostname label.
@@ -160,7 +164,7 @@ func Slug(slug string) error {
 var projectSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // Token guards names used as path components (environment keys and
-// names): no slashes, so a hostile name cannot traverse.
+// names): no slashes, so a name can never become a traversal.
 func Token(value string) error {
 	if !tokenPattern.MatchString(value) {
 		return fmt.Errorf("name %q: start with a letter or digit, use letters, digits, dots, underscores, hyphens only, at most 63 characters", value)
@@ -181,11 +185,7 @@ func SSHUser(user string) error {
 
 var sshUserPattern = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$`)
 
-// RemoteDir wants an absolute POSIX path without .. segments.
-func RemoteDir(path string) error {
-	if !strings.HasPrefix(path, "/") {
-		return errors.New("an absolute path (/opt/project)")
-	}
+func Path(path string) error {
 	if len(path) > 255 {
 		return errors.New("at most 255 characters")
 	}
@@ -194,13 +194,39 @@ func RemoteDir(path string) error {
 			return errors.New("no .. segments")
 		}
 	}
-	if !remoteDirPattern.MatchString(path) {
+	if !pathPattern.MatchString(path) {
 		return errors.New("letters, digits, and . / _ - only")
 	}
 	return nil
 }
 
-var remoteDirPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+var pathPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// RemoteDir is Path plus the absolute form rsync's <host>:<path> needs.
+func RemoteDir(path string) error {
+	if !strings.HasPrefix(path, "/") {
+		return errors.New("an absolute path (/opt/project)")
+	}
+	return Path(path)
+}
+
+func Image(ref string) error {
+	if _, err := reference.ParseNormalizedNamed(ref); err != nil {
+		return fmt.Errorf("a container image reference (nginx:1.27, ghcr.io/org/img:v1.2, registry.local:5000/img:tag or img@sha256:<digest>): %w", err)
+	}
+	return nil
+}
+
+func Tag(tag string) error {
+	base, err := reference.ParseNormalizedNamed("domus/placeholder")
+	if err != nil {
+		return fmt.Errorf("image tag check unavailable: %w", err)
+	}
+	if _, err := reference.WithTag(base, tag); err != nil {
+		return fmt.Errorf("an image tag (letters, digits, dots, dashes, underscores; at most 128 characters): %w", err)
+	}
+	return nil
+}
 
 // CronLine wants exactly five plain cron fields: it renders raw into the
 // crontab supercronic executes.
@@ -230,16 +256,20 @@ func Upstream(addr string) error {
 
 var upstreamPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)?[A-Za-z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$`)
 
-// Realm is one display phrase, safe inside YAML double quotes and the
-// Www-Authenticate header.
-func Realm(realm string) error {
-	if !realmPattern.MatchString(realm) {
-		return errors.New("a short display name (letters, digits, spaces, dots, dashes, underscores; at most 64 characters)")
+func Label(label string) error {
+	if label == "" {
+		return errors.New("a short display name is required")
+	}
+	if utf8.RuneCountInString(label) > 64 {
+		return errors.New("at most 64 characters")
+	}
+	for _, r := range label {
+		if r == '"' || r == '\\' || unicode.IsControl(r) {
+			return errors.New("no quotes, backslashes, or control characters (it renders inside a quoted value)")
+		}
 	}
 	return nil
 }
-
-var realmPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
 
 // PlainText rejects the quote and control characters that break out of a
 // quoted scalar (YAML, JSON, Caddy); everything else stays free-form.

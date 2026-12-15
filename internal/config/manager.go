@@ -530,13 +530,19 @@ func (d *Deployment) validateLLDAP() error {
 			}
 		}
 		if u.DisplayName != "" {
-			if err := validate.Realm(u.DisplayName); err != nil {
+			if err := validate.Label(u.DisplayName); err != nil {
 				return fmt.Errorf("lldap user %q display_name: %w", u.ID, err)
 			}
 		}
 		if u.Avatar != "" {
 			if err := validate.PlainText(u.Avatar); err != nil {
 				return fmt.Errorf("lldap user %q avatar: %w", u.ID, err)
+			}
+		}
+		if u.Password != "" {
+			// Dev-only plaintext creds, still inside a quoted JSON value.
+			if err := validate.EnvRefOrPlainText(u.Password); err != nil {
+				return fmt.Errorf("lldap user %q password: %w", u.ID, err)
 			}
 		}
 		if seen[u.ID] {

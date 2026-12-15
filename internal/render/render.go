@@ -10,6 +10,7 @@ package render
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -512,11 +513,17 @@ func (s *Service) rejectSymlinkEscape(rel, full string) error {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
-	for p := full; ; {
-		target, err := filepath.EvalSymlinks(p)
+
+	target, err := resolveLinkChain(full)
+	if err != nil {
+		return fmt.Errorf("path %q: %w", rel, err)
+	}
+
+	for p := target; ; {
+		resolved, err := filepath.EvalSymlinks(p)
 		if err == nil {
-			if target != root && !strings.HasPrefix(target, root+string(os.PathSeparator)) {
-				return fmt.Errorf("path %q resolves outside the project root (%s) — generated files cannot be symlinked out", rel, target)
+			if resolved != root && !strings.HasPrefix(resolved, root+string(os.PathSeparator)) {
+				return fmt.Errorf("path %q resolves outside the project root (%s) — generated files cannot be symlinked out", rel, resolved)
 			}
 			return nil
 		}
@@ -526,6 +533,33 @@ func (s *Service) rejectSymlinkEscape(rel, full string) error {
 		}
 		p = parent
 	}
+}
+
+func resolveLinkChain(full string) (string, error) {
+	const maxLinks = 40
+
+	cur := filepath.Clean(full)
+	for i := 0; i < maxLinks; i++ {
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return cur, nil
+			}
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return cur, nil
+		}
+		link, err := os.Readlink(cur)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(cur), link)
+		}
+		cur = filepath.Clean(link)
+	}
+	return "", errors.New("symlink chain too deep")
 }
 
 // plannedFiles renders every manifest entry for one environment plus the

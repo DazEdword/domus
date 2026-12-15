@@ -1,6 +1,7 @@
 package render
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -926,4 +927,83 @@ func TestGenerateRefusesSymlinkedTargetOutsideRoot(t *testing.T) {
 	b, readErr := os.ReadFile(outside)
 	require.NoError(t, readErr)
 	assert.Equal(t, "original\n", string(b), "the symlink target must survive untouched")
+}
+
+func TestGenerateRefusesDanglingSymlinkOutsideRoot(t *testing.T) {
+	cases := map[string]func(t *testing.T, link string) string{
+		"dangling": func(t *testing.T, link string) string {
+			target := filepath.Join(t.TempDir(), "authorized_keys")
+			require.NoError(t, os.Symlink(target, link))
+			return target
+		},
+		"relative escape": func(t *testing.T, link string) string {
+			// "../../escaped.json" from <root>/deploy lands beside the root.
+			target := filepath.Join("..", "..", "escaped.json")
+			require.NoError(t, os.Symlink(target, link))
+			return filepath.Clean(filepath.Join(filepath.Dir(link), target))
+		},
+		"chained through root": func(t *testing.T, link string) string {
+			// link -> in-root hop -> outside: only the whole chain shows it.
+			hop := filepath.Join(filepath.Dir(link), "hop.json")
+			target := filepath.Join(t.TempDir(), "authorized_keys")
+			require.NoError(t, os.Symlink(hop, link))
+			require.NoError(t, os.Symlink(target, hop))
+			return target
+		},
+		"outside directory ancestor": func(t *testing.T, link string) string {
+			// deploy/ is the escape: a link to an outside directory with a
+			// dangling leaf inside it.
+			sub := filepath.Join(t.TempDir(), "sub")
+			require.NoError(t, os.Mkdir(sub, 0o755))
+			require.NoError(t, os.Remove(filepath.Dir(link)))
+			require.NoError(t, os.Symlink(sub, filepath.Dir(link)))
+
+			target := filepath.Join(sub, "gone.json")
+			require.NoError(t, os.Symlink(target, link))
+			return target
+		},
+	}
+
+	for name, plant := range cases {
+		t.Run(name, func(t *testing.T) {
+			manifestYAML := `entries:
+  - template: hello.tmpl
+    output: deploy/out.json
+`
+			paths, src := newTestProject(t, testProjectYAML, manifestYAML, testTemplates())
+			svc, _ := newTestService(t, paths, src)
+			link := filepath.Join(paths.ProjectRoot, "deploy", "out.json")
+			require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+			target := plant(t, link)
+
+			_, err := svc.Generate("dev", ApplyOptions{Force: true})
+			require.Error(t, err, "%s must not be written through", target)
+			assert.Contains(t, err.Error(), "resolves outside the project root")
+
+			_, statErr := os.Stat(target)
+			assert.True(t, errors.Is(statErr, os.ErrNotExist),
+				"the write must not create the outside target: %v", statErr)
+		})
+	}
+}
+
+func TestGenerateWritesThroughInRootSymlink(t *testing.T) {
+	manifestYAML := `entries:
+  - template: hello.tmpl
+    output: deploy/out.json
+`
+	paths, src := newTestProject(t, testProjectYAML, manifestYAML, testTemplates())
+	svc, _ := newTestService(t, paths, src)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(paths.ProjectRoot, "deploy"), 0o755))
+	real := filepath.Join(paths.ProjectRoot, "deploy", "real.json")
+	link := filepath.Join(paths.ProjectRoot, "deploy", "out.json")
+	require.NoError(t, os.Symlink(real, link))
+
+	_, err := svc.Generate("dev", ApplyOptions{Force: true})
+	require.NoError(t, err)
+
+	b, readErr := os.ReadFile(real)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(b), "env=dev")
 }

@@ -309,7 +309,7 @@ func (s *Service) awaitHealthy(ctx context.Context, cm ComposeAPI, envName strin
 }
 
 func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait bool) ([]compose.ContainerSummary, compose.HealthReport, error) {
-	remoteAddr := fmt.Sprintf("%s@%s", cfg.RemoteUser, cfg.RemoteHost)
+	remoteAddr := s.target(cfg).String()
 	s.prog().Step(fmt.Sprintf("Deploying to remote machine (%s)", remoteAddr))
 
 	s.prog().Step(fmt.Sprintf("Syncing files to %s:%s", remoteAddr, cfg.RemoteDir))
@@ -318,11 +318,6 @@ func (s *Service) deployRemote(ctx context.Context, cfg *config.Deployment, wait
 	}
 	s.prog().Success("Files synced")
 
-	// The env subdirectory, under the provisioning-owned project root.
-	// The path comes from project.yaml and reaches a remote shell, so it
-	// rides the same quoting every other remote argument gets — the
-	// operator's config is trusted, but a cloned project.yaml should not
-	// execute.
 	envDir := command.RemoteCommand(nil, "mkdir", "-p", filepath.Join(cfg.RemoteDir, project.EnvDirRel()))
 	if err := s.ssh(ctx, cfg, nil, envDir); err != nil {
 		return nil, compose.HealthReport{}, err
@@ -798,8 +793,8 @@ func (s *Service) remoteShell(ctx context.Context, cfg *config.Deployment, secre
 }
 
 // remoteSecretPath names one session's tmpfs staging file; the nonce
-// isolates concurrent sessions' cleanup traps. envName is sanitized so a
-// hostile project.yaml cannot steer the write out of /dev/shm.
+// isolates concurrent sessions' cleanup traps. envName is sanitized so no
+// spelling can steer the write out of /dev/shm.
 func remoteSecretPath(envName string, nonce []byte) string {
 	safe := strings.Map(func(r rune) rune {
 		switch {
