@@ -27,8 +27,9 @@ services:
   caddy:
     restart: no
     ports:
-      - "80:80"
-      - "443:443"
+      # Loopback-only to prevent leaking and accidental clashes on CICD
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
     networks:
       default:
         aliases:
@@ -166,8 +167,6 @@ services:
     restart: no
     ports:
       - "2283:2283"
-    extra_hosts:
-      - "{{ .Cfg.Host "auth" }}:host-gateway"
     environment:
       - DB_HOSTNAME=postgres
       - DB_USERNAME=immich
@@ -214,8 +213,6 @@ services:
     restart: no
     ports:
       - "8000:80"
-    extra_hosts:
-      - "{{ .Cfg.Host "auth" }}:host-gateway"
     volumes:
       - caddy_data:/caddy_data:ro
     environment:
@@ -245,8 +242,6 @@ services:
     restart: no
     ports:
       - "8088:8080"
-    extra_hosts:
-      - "{{ .Cfg.Host "auth" }}:host-gateway"
     environment:
       - APP_KEY=${FIREFLY_APP_KEY}
       - APP_ENV=local
@@ -269,8 +264,6 @@ services:
     # flake). Bounded retries absorb the blip; a real failure still exits
     # last and still aborts the deploy, with its log tail attached.
     restart: "on-failure:5"
-    extra_hosts:
-      - "{{ .Cfg.Host "auth" }}:host-gateway"
     # Trust Caddy's self-signed CA for OIDC discovery
     volumes:
       - caddy_data:/caddy_data:ro

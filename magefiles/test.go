@@ -60,6 +60,45 @@ func (Test) Coverage() error {
 	return nil
 }
 
+// fuzzPackages are the floor packages that swallow untrusted bytes.
+var fuzzPackages = []string{
+	"./internal/validate",
+	"./internal/config",
+	"./internal/env",
+	"./internal/control",
+	"./internal/backup",
+}
+
+func (Test) Fuzz() error {
+	println(headerStyle.Render("▸ Running fuzz targets..."))
+
+	session := os.Getenv("DOMUS_FUZZ_TIME")
+	if session == "" {
+		session = "15s"
+	}
+
+	for _, pkg := range fuzzPackages {
+		out, err := sh.Output("go", "test", "-list", "Fuzz.*", pkg)
+		if err != nil {
+			return fmt.Errorf("failed to list fuzz targets in %s: %w", pkg, err)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			name := strings.TrimSpace(line)
+			// -list also prints PASS/ok lines; targets are bare names.
+			if !strings.HasPrefix(name, "Fuzz") || strings.ContainsAny(name, " \t") {
+				continue
+			}
+			println(infoStyle.Render("  Fuzzing " + name + " for " + session + "..."))
+			if err := sh.RunV("go", "test", "-run=^$", "-fuzz=^"+name+"$", "-fuzztime="+session, pkg); err != nil {
+				return fmt.Errorf("fuzzing %s in %s failed (check testdata/fuzz/%s): %w", name, pkg, name, err)
+			}
+		}
+	}
+
+	println(successStyle.Render("✓ Fuzz targets clean"))
+	return nil
+}
+
 // Integration runs the sops/age-backed integration and CLI end-to-end tests.
 // These drive the real toolchain against throwaway temp sandboxes (never the
 // repository's own keys or secrets) and skip when sops/age/openssl are absent.
