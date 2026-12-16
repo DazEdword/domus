@@ -131,6 +131,7 @@ func TestDevMiseMatchesDevcontainerTools(t *testing.T) {
 		"svu":               "SVU_VERSION",
 		"golangci-lint":     "GOLANGCI_LINT_VERSION",
 		"shellcheck":        "SHELLCHECK_VERSION",
+		"hadolint":          "HADOLINT_VERSION",
 		"restic":            "RESTIC_VERSION",
 		"goreleaser":        "GORELEASER_VERSION",
 		"pipx:yamllint":     "YAMLLINT_VERSION",

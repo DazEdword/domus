@@ -106,6 +106,17 @@ before triage.
 
 ## CI Scanning
 
-TruffleHog secret scanning and Trivy run on every PR (`verify.yml`);
-Dependabot opens update PRs for Go modules, Actions, and Docker bases.
-A finding here is a normal bug, please open a regular issue, not a private report.
+CodeQL (`codeql.yml`) analyzes the Go sources on every PR, push to `main`
+and weekly, publishing to GitHub code scanning.
+
+Hadolint lints the shipped
+Dockerfiles (`build-and-test.yml`).
+
+TruffleHog secret scanning and Trivy
+run on every PR (`verify.yml`).
+
+Dependabot opens update PRs for Go
+modules, Actions, and Docker bases.
+
+A finding here is a normal bug, please open a regular
+issue, not a private report.

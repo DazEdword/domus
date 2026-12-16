@@ -173,7 +173,10 @@ domus/
 │   │   ├── pr-lint.yml                # PR title/label linting
 │   │   ├── pr-pipeline.yml            # PR CI pipeline
 │   │   ├── main-cicd.yml              # Main branch CI/CD
-│   │   └── release.yml                # Release pipeline (GoReleaser, on release tags)
+│   │   ├── release.yml                # Release pipeline (GoReleaser, on release tags)
+│   │   ├── e2e.yml                    # Playwright suite (called from pr-pipeline)
+│   │   ├── codeql.yml                 # CodeQL (Go) → GitHub code scanning
+│   │   └── scorecard.yml              # OSSF Scorecard (weekly + on main)
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml             # Bug report template
 │   │   └── feature_request.yml        # Feature request template
@@ -455,6 +458,12 @@ CI/CD pipelines:
   each artifact's cosign identity stays
   `release.yml@refs/tags/vX.Y.Z` — from v0.55.0 onward; earlier releases
   were signed with the `refs/heads/main` identity
+- **`e2e.yml`** — Playwright suite, called from `pr-pipeline.yml` for
+  service-affecting PRs
+- **`codeql.yml`** — CodeQL (Go) on PRs, pushes to `main`, and weekly →
+  GitHub code scanning; with the hadolint step in `build-and-test.yml` it
+  feeds the OSSF Scorecard SAST check
+- **`scorecard.yml`** — OSSF Scorecard weekly and on `main`
 
 ## Deployment Transport Internals
 

@@ -42,6 +42,11 @@ jobs:
       - name: Check production-dead functions
         run: mage lint:deadcode
 
+      - name: Run hadolint
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: internal/assets/static/deploy/provision/vps/Dockerfile
+
       - name: Run lint checks
         run: mage lint:yaml lint:shell lint:typeScript
 

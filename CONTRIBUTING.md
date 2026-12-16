@@ -129,6 +129,9 @@ mage test:unit
 # With coverage
 mage test:coverage
 
+# Fuzz targets (per-target budget via DOMUS_FUZZ_TIME)
+mage test:fuzz
+
 # Generate mocks
 mage test:generate
 ```
@@ -140,6 +143,9 @@ mage test:generate
 - Mock external dependencies (see `internal/command/mock_runner.go`)
 - Test both success and error paths
 - Name tests descriptively: `TestFunctionName_scenario`
+- New untrusted-input parsers get a `fuzz_test.go` target: `go test`
+  replays its seeds, `mage test:fuzz` runs the generative half. Crashers
+  land in `testdata/fuzz/` and stay as seeds.
 
 ### Test Structure
 

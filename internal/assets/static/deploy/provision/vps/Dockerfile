@@ -4,7 +4,11 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 # Avoid interactive prompts during build
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Pipefail for the chpasswd pipeline below (hadolint DL4006)
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # Install OpenSSH Server and Python (needed for Ansible)
+# hadolint ignore=DL3008
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     openssh-server \
@@ -14,7 +18,8 @@ RUN apt-get update && \
     ca-certificates \
     curl \
     gnupg \
-    lsb-release
+    lsb-release && \
+    rm -rf /var/lib/apt/lists/*
 
 # Generate SSH host keys and privilege separation directory
 RUN ssh-keygen -A && mkdir -p /run/sshd
@@ -36,6 +41,7 @@ EXPOSE 22
 EXPOSE 77
 
 # Default to non-root user (override with --user root for sshd)
+# hadolint ignore=DL3066
 USER testuser
 
 # Start SSH service
