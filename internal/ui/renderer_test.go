@@ -9,8 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +37,8 @@ func TestPlainRendererLines(t *testing.T) {
 
 func TestStyledRendererLines(t *testing.T) {
 	var out bytes.Buffer
-	r := NewStyled(&out, nil)
+
+	r := NewStyled(&out, nil, ColorEnv{})
 
 	r.Step("doing")
 	r.Success("done")
@@ -53,12 +53,11 @@ func TestStyledRendererLines(t *testing.T) {
 }
 
 func TestStyledRendererEmitsANSIWhenForced(t *testing.T) {
-	prev := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.ANSI)
-	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
-
 	var out bytes.Buffer
-	r := NewStyled(&out, nil)
+	r := NewStyled(&out, nil, ColorEnv{})
+	// A buffer is no terminal, so detection strips; pin the profile on the
+	// writer instead — v2 downsamples at output, not in Render.
+	r.(ColorProfileSetter).SetColorProfile(colorprofile.ANSI)
 
 	r.Success("done")
 	assert.Contains(t, out.String(), "\x1b[", "styled output should emit ANSI when color profile is active")
@@ -89,7 +88,7 @@ func TestPlainTable(t *testing.T) {
 
 func TestStyledTable(t *testing.T) {
 	var out bytes.Buffer
-	r := NewStyled(&out, nil)
+	r := NewStyled(&out, nil, ColorEnv{})
 
 	r.Table(Table{
 		Headers: []string{"NAME", "SERVICE", "STATUS", "PORTS"},
@@ -126,7 +125,7 @@ func TestConfirm(t *testing.T) {
 		new  func(out io.Writer, in io.Reader) Renderer
 	}{
 		{"plain", NewPlain},
-		{"styled", NewStyled},
+		{"styled", func(out io.Writer, in io.Reader) Renderer { return NewStyled(out, in, ColorEnv{}) }},
 	} {
 		for _, tc := range cases {
 			t.Run(renderers.name+"/"+tc.name, func(t *testing.T) {
@@ -152,22 +151,18 @@ func TestConfirmNilReaderDeclines(t *testing.T) {
 
 func TestForcePlain(t *testing.T) {
 	cases := []struct {
-		name    string
-		noColor string
-		want    bool
+		name string
+		env  ColorEnv
+		want bool
 	}{
-		{"no color", "1", true},
-		{"default non-tty writer", "", true},
+		{"no color declared", ColorEnv{NoColor: "1"}, true},
+		{"default non-tty writer", ColorEnv{}, true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.noColor != "" {
-				t.Setenv("NO_COLOR", tc.noColor)
-			}
-
 			var out bytes.Buffer
-			assert.Equal(t, tc.want, ForcePlain(&out))
+			assert.Equal(t, tc.want, ForcePlain(&out, tc.env))
 		})
 	}
 }
@@ -205,11 +200,10 @@ func TestIsInteractiveRequiresTerminalStreams(t *testing.T) {
 func TestNewSelectsRenderer(t *testing.T) {
 	var out bytes.Buffer
 
-	assert.True(t, New(Settings{Plain: true}, &out, nil).Plain())
+	assert.True(t, New(Settings{Plain: true}, &out, nil, ColorEnv{}).Plain())
 
-	t.Setenv("NO_COLOR", "")
 	// bytes.Buffer is not a terminal, so styled falls back to plain.
-	assert.True(t, New(Settings{}, &out, nil).Plain())
+	assert.True(t, New(Settings{}, &out, nil, ColorEnv{}).Plain())
 }
 
 // TestPromptsAbortOnInterrupt pins the Ctrl+C contract: once an interrupt

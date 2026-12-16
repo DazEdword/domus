@@ -248,7 +248,7 @@ func devInstancePaths() (Paths, error) {
 // so this is a no-op today but keeps the two entrypoints behaviorally
 // identical).
 func deployDev(paths Paths) error {
-	render := ui.NewStyled(os.Stdout, os.Stdin)
+	render := ui.NewStyled(os.Stdout, os.Stdin, ui.ColorEnvFrom(os.Getenv))
 	svc := deploy.NewService(paths, render, console.Streams{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stdout,
 	})

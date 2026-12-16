@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/dazedword/domus/internal/ui"
@@ -57,13 +56,12 @@ Use "domus deploy [command] --help" for more information about a command.
 // TestRenderHelpStyledRoles pins the branding: sections and the header
 // take the header role, key columns the accent, descriptions the dim.
 func TestRenderHelpStyledRoles(t *testing.T) {
-	prev := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
-
 	s := ui.StylesFor("dark", true)
 	var out bytes.Buffer
-	RenderHelp(ui.NewStyledWithStyles(&out, nil, s), sampleHelp())
+
+	r := ui.NewStyledWithStyles(&out, nil, s, ui.ColorEnv{})
+	r.(ui.ColorProfileSetter).SetColorProfile(colorprofile.TrueColor)
+	RenderHelp(r, sampleHelp())
 	got := out.String()
 
 	assert.Contains(t, got, s.Header.Render("Available Commands:"))

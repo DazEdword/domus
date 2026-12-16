@@ -43,13 +43,14 @@ type VersionInfo struct {
 // RootCommand owns the root domus command, its Viper config, the user
 // config store, and the active renderer.
 type RootCommand struct {
-	cfg     *viper.Viper
-	config  *config.Manager
-	userCfg *config.Store
-	render  ui.Renderer
-	in      io.Reader
-	out     io.Writer
-	version VersionInfo
+	cfg      *viper.Viper
+	config   *config.Manager
+	userCfg  *config.Store
+	render   ui.Renderer
+	in       io.Reader
+	out      io.Writer
+	version  VersionInfo
+	colorEnv ui.ColorEnv
 	// pflags lets env resolution see whether --env was explicitly set.
 	pflags *pflag.FlagSet
 }
@@ -57,12 +58,13 @@ type RootCommand struct {
 // NewRootCommand returns a RootCommand bound to the given Viper instance.
 func NewRootCommand(cfg *viper.Viper, v VersionInfo) *RootCommand {
 	return &RootCommand{
-		cfg:     cfg,
-		config:  &config.Manager{},
-		userCfg: config.NewStore(),
-		in:      os.Stdin,
-		out:     os.Stdout,
-		version: v,
+		cfg:      cfg,
+		config:   &config.Manager{},
+		userCfg:  config.NewStore(),
+		in:       os.Stdin,
+		out:      os.Stdout,
+		version:  v,
+		colorEnv: ui.ColorEnvFrom(os.Getenv),
 	}
 }
 
@@ -123,7 +125,7 @@ func (c *RootCommand) Command() *cobra.Command {
 			if paths, err := c.projectPaths(); err == nil {
 				control.ApplyToolchainPATH(cmd.Context(), paths.ProjectRoot)
 			}
-			c.render = ui.New(c.uiSettings(), c.out, c.in)
+			c.render = ui.New(c.uiSettings(), c.out, c.in, c.colorEnv)
 			// Ctrl+C must abort blocked prompts too: the renderer turns
 			// the cancelled context into ui.ErrInterrupted.
 			if i, ok := c.render.(ui.Interruptible); ok {
@@ -209,7 +211,7 @@ func (c *RootCommand) customHelpWrapper(cmd *cobra.Command, configFile string) {
 	// Help stays useful even with a broken config: it is how the user
 	// finds --config. Commands hard-fail on the same error.
 	_ = c.initConfig(configFile)
-	views.RenderHelp(ui.New(c.uiSettings(), c.out, c.in), helpOf(cmd))
+	views.RenderHelp(ui.New(c.uiSettings(), c.out, c.in, c.colorEnv), helpOf(cmd))
 }
 
 // helpOf reads cobra's structured APIs into plain data — the same fields

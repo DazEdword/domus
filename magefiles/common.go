@@ -3,11 +3,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
-	charmlog "github.com/charmbracelet/log"
+	charmlog "charm.land/log/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/ui"
 )
@@ -28,6 +30,12 @@ var (
 )
 
 var logger = charmlog.New(os.Stdout)
+
+var styledErr = colorprofile.NewWriter(os.Stderr, os.Environ())
+
+func print(v ...any) { _, _ = fmt.Fprint(styledErr, v...) }
+
+func println(v ...any) { _, _ = fmt.Fprintln(styledErr, v...) }
 
 func GetPaths(root string) Paths {
 	if root == "" {

@@ -16,7 +16,7 @@ func main() {
 
 	err := cli.Execute(ctx, buildVersion())
 	if err != nil {
-		render := ui.New(ui.Settings{}, os.Stderr, nil)
+		render := ui.New(ui.Settings{}, os.Stderr, nil, ui.ColorEnvFrom(os.Getenv))
 		render.Error(err.Error())
 		os.Exit(1)
 	}

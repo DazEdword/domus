@@ -110,7 +110,7 @@ The tarball destination is ~/.config/domus/backups by default (macOS:
 			if backupOut == "-" {
 				// The tarball owns stdout: reroute the human surface to
 				// stderr so the pipe receives nothing but bundle bytes.
-				render := ui.New(root.uiSettings(), os.Stderr, root.in)
+				render := ui.New(root.uiSettings(), os.Stderr, root.in, root.colorEnv)
 				if i, ok := render.(ui.Interruptible); ok {
 					i.WithContext(cmd.Context())
 				}

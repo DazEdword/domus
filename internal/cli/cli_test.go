@@ -187,7 +187,7 @@ func TestWizardOptionsPlainRendererSelectsAccessible(t *testing.T) {
 func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
 	root.cfg.Set("theme", "light")
-	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("light", false))
+	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("light", false), ui.ColorEnv{})
 
 	opts := root.wizardOptions()
 	assert.False(t, opts.Accessible)
@@ -198,7 +198,7 @@ func TestWizardOptionsStyledCarriesRendererPalette(t *testing.T) {
 func TestWizardOptionsAutoLeavesPaletteToForms(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"})
 	root.cfg.Set("theme", "auto")
-	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("dark", true))
+	root.render = ui.NewStyledWithStyles(io.Discard, nil, ui.StylesFor("dark", true), ui.ColorEnv{})
 
 	// Empty palette: forms paints from huh's live terminal-background
 	// detection. The v1 COLORFGBG guess must not pre-bake this choice.
@@ -264,7 +264,7 @@ func TestStyledHelpRendersSections(t *testing.T) {
 	root := NewRootCommand(NewViper(), VersionInfo{Version: "test"}).WithStreams(nil, &out)
 	cmd := root.Command()
 
-	views.RenderHelp(ui.NewStyled(&out, nil), helpOf(cmd))
+	views.RenderHelp(ui.NewStyled(&out, nil, ui.ColorEnv{}), helpOf(cmd))
 
 	got := out.String()
 	assert.Contains(t, got, "Domus operations")

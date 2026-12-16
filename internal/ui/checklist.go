@@ -70,9 +70,9 @@ func (r *styled) Checklist(rows []CheckRow) {
 		if row.Detail != "" {
 			line += "  " + r.styles.Dim.Render(row.Detail)
 		}
-		writeLine(r.out, line)
+		writeLine(r.cw, line)
 		if row.Hint != "" {
-			writeLine(r.out, r.styles.Dim.Render("   → "+row.Hint))
+			writeLine(r.cw, r.styles.Dim.Render("   → "+row.Hint))
 		}
 	}
 }
