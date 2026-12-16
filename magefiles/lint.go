@@ -18,12 +18,13 @@ import (
 
 type Lint mg.Namespace
 
-// All runs all linters (YAML, Shell, Compose, Go, TypeScript, Deadcode).
+// All runs all linters (YAML, Shell, Dockerfile, Compose, Go, TypeScript, Deadcode).
 // Usage: mage lint:all
 func (Lint) All() {
 	mg.Deps(
 		Lint.YAML,
 		Lint.Shell,
+		Lint.Dockerfile,
 		Lint.Compose,
 		Lint.Go,
 		Lint.TypeScript,
@@ -96,6 +97,36 @@ func (Lint) Shell() error {
 	}
 
 	println(successStyle.Render("✓ Shell lint passed"))
+	return nil
+}
+
+func (Lint) Dockerfile() error {
+	println(headerStyle.Render("▸ Linting Dockerfiles..."))
+
+	var files []string
+	root := staticDeployDir()
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasPrefix(d.Name(), "Dockerfile") {
+			files = append(files, path)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("failed to scan payload for Dockerfiles: %w", err)
+	}
+
+	if len(files) == 0 {
+		println(infoStyle.Render("ℹ No Dockerfiles found"))
+		return nil
+	}
+
+	if err := sh.Run("hadolint", files...); err != nil {
+		return fmt.Errorf("hadolint failed: %w", err)
+	}
+
+	println(successStyle.Render("✓ Dockerfile lint passed"))
 	return nil
 }
 

@@ -13,6 +13,7 @@ ARG ANSIBLE_POSIX_VERSION=2.2.2
 ARG ANSIBLE_LINT_VERSION=24.10.0
 ARG RESTIC_VERSION=0.17.3
 ARG SHELLCHECK_VERSION=0.10.0
+ARG HADOLINT_VERSION=2.16.1
 
 # Remove problematic yarn repository from base image
 RUN rm -f /etc/apt/sources.list.d/yarn.list /etc/apt/sources.list.d/*yarn* 2>/dev/null || true
@@ -40,6 +41,10 @@ RUN wget -qO- "https://github.com/koalaman/shellcheck/releases/download/v${SHELL
     | tar -xJ -C /tmp \
     && mv /tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck /usr/local/bin/ \
     && rm -rf /tmp/shellcheck-v${SHELLCHECK_VERSION}
+
+# Install hadolint (binary release)
+RUN wget -qO /usr/local/bin/hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" \
+    && chmod +x /usr/local/bin/hadolint
 
 # Install restic (binary release)
 RUN wget -qO- "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
@@ -101,6 +106,7 @@ RUN echo "Verifying installations..." \
     && ansible-galaxy collection list ansible.posix > /dev/null \
     && restic version \
     && shellcheck --version \
+    && hadolint --version \
     && echo "All tools verified successfully"
 
 # Switch to non-root user
