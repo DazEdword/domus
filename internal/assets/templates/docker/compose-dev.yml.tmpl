@@ -27,8 +27,9 @@ services:
   caddy:
     restart: no
     ports:
-      - "80:80"
-      - "443:443"
+      # Loopback-only to prevent leaking and accidental clashes on CICD
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
     networks:
       default:
         aliases:
