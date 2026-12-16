@@ -43,7 +43,7 @@ func TestChecklistPlainWordsAndHints(t *testing.T) {
 
 func TestChecklistStyledMarkersAndAlignment(t *testing.T) {
 	var out bytes.Buffer
-	NewStyledWithStyles(&out, nil, StylesFor("light", false)).Checklist(checkRows)
+	NewStyledWithStyles(&out, nil, StylesFor("light", false), ColorEnv{}).Checklist(checkRows)
 
 	got := out.String()
 	// (lipgloss auto-detects the writer: a buffer strips ANSI, which is

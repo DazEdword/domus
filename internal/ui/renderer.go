@@ -11,8 +11,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/lipgloss/table"
+	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/dazedword/domus/internal/console"
 	"golang.org/x/term"
 )
@@ -26,6 +27,11 @@ var ErrInterrupted = errors.New("interrupted")
 // cancellation; the CLI wires Ctrl+C through WithContext.
 type Interruptible interface {
 	WithContext(ctx context.Context)
+}
+
+// ColorProfileSetter pins the output color profile, bypassing detection.
+type ColorProfileSetter interface {
+	SetColorProfile(p colorprofile.Profile)
 }
 
 // The terminal renderers satisfy the services' console.Progress contract
@@ -96,9 +102,53 @@ type Settings struct {
 	Theme string
 }
 
+// ColorEnv declares the environment variables color detection reads;
+// undeclared ones go unheard, so the zero value means "strip to proven".
+type ColorEnv struct {
+	Term      string
+	ColorTerm string
+	NoColor   string
+	CliColor  string
+	CliForce  string
+	TTYForce  string
+	Tmux      string
+}
+
+// ColorEnvFrom collects the variables through getenv, at the edge.
+func ColorEnvFrom(getenv func(string) string) ColorEnv {
+	return ColorEnv{
+		Term:      getenv("TERM"),
+		ColorTerm: getenv("COLORTERM"),
+		NoColor:   getenv("NO_COLOR"),
+		CliColor:  getenv("CLICOLOR"),
+		CliForce:  getenv("CLICOLOR_FORCE"),
+		TTYForce:  getenv("TTY_FORCE"),
+		Tmux:      getenv("TMUX"),
+	}
+}
+
+// environ rebuilds the KEY=value list detection reads, skipping unset fields.
+func (e ColorEnv) environ() []string {
+	var out []string
+	for _, kv := range [...]struct{ key, val string }{
+		{"TERM", e.Term},
+		{"COLORTERM", e.ColorTerm},
+		{"NO_COLOR", e.NoColor},
+		{"CLICOLOR", e.CliColor},
+		{"CLICOLOR_FORCE", e.CliForce},
+		{"TTY_FORCE", e.TTYForce},
+		{"TMUX", e.Tmux},
+	} {
+		if kv.val != "" {
+			out = append(out, kv.key+"="+kv.val)
+		}
+	}
+	return out
+}
+
 // New builds a Renderer from s; ForcePlain's signals apply on top.
-func New(s Settings, out io.Writer, in io.Reader) Renderer {
-	if s.Plain || ForcePlain(out) {
+func New(s Settings, out io.Writer, in io.Reader, env ColorEnv) Renderer {
+	if s.Plain || ForcePlain(out, env) {
 		return NewPlain(out, in)
 	}
 	// Only auto pays for a live terminal-background query.
@@ -106,7 +156,7 @@ func New(s Settings, out io.Writer, in io.Reader) Renderer {
 	if !ExplicitTheme(s.Theme) {
 		darkBG = DetectDarkBackground(in, out)
 	}
-	return NewStyledWithStyles(out, in, StylesFor(s.Theme, darkBG))
+	return NewStyledWithStyles(out, in, StylesFor(s.Theme, darkBG), env)
 }
 
 // IsInteractive reports whether both streams are terminals; it gates
@@ -130,10 +180,10 @@ func IsTerminalReader(in io.Reader) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
-// ForcePlain reports whether the environment leaves no choice but plain:
-// NO_COLOR set, or out is not a terminal. The CLI ORs it into Settings.
-func ForcePlain(out io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" {
+// ForcePlain reports whether the declared environment plus the stream
+// leave no choice but plain: NO_COLOR set, or out is not a terminal.
+func ForcePlain(out io.Writer, env ColorEnv) bool {
+	if env.NoColor != "" {
 		return true
 	}
 	if f, ok := out.(*os.File); ok {
@@ -144,20 +194,25 @@ func ForcePlain(out io.Writer) bool {
 
 type styled struct {
 	out    io.Writer
+	cw     *colorprofile.Writer
 	in     io.Reader
 	br     *bufio.Reader
 	ctx    context.Context // nil: prompt reads block until EOF (tests, pipes)
 	styles Styles
 }
 
+// SetColorProfile pins the writer's color profile, bypassing detection.
+func (r *styled) SetColorProfile(p colorprofile.Profile) { r.cw.Profile = p }
+
 // NewStyled returns a lipgloss Renderer with auto palette detection.
-func NewStyled(out io.Writer, in io.Reader) Renderer {
-	return NewStyledWithStyles(out, in, DetectStyles())
+func NewStyled(out io.Writer, in io.Reader, env ColorEnv) Renderer {
+	return NewStyledWithStyles(out, in, DetectStyles(), env)
 }
 
-// NewStyledWithStyles returns a lipgloss Renderer with explicit styles.
-func NewStyledWithStyles(out io.Writer, in io.Reader, s Styles) Renderer {
-	return &styled{out: out, in: in, br: lineReader(in), styles: s}
+// NewStyledWithStyles returns a styled Renderer with explicit styles; env
+// decides the writer's color profile.
+func NewStyledWithStyles(out io.Writer, in io.Reader, s Styles, env ColorEnv) Renderer {
+	return &styled{out: out, cw: colorprofile.NewWriter(out, env.environ()), in: in, br: lineReader(in), styles: s}
 }
 
 // WithContext wires the interrupt context into prompt reads.
@@ -165,21 +220,22 @@ func (r *styled) WithContext(ctx context.Context) { r.ctx = ctx }
 func (r *plain) WithContext(ctx context.Context)  { r.ctx = ctx }
 
 var (
-	_ Interruptible = (*styled)(nil)
-	_ Interruptible = (*plain)(nil)
+	_ Interruptible      = (*styled)(nil)
+	_ Interruptible      = (*plain)(nil)
+	_ ColorProfileSetter = (*styled)(nil)
 )
 
-func (r *styled) Header(text string)       { writeLine(r.out, r.styles.Header.Render(text)) }
-func (r *styled) Step(text string)         { writeLine(r.out, r.styles.Info.Render("==> "+text)) }
-func (r *styled) Success(text string)      { writeLine(r.out, r.styles.Success.Render("\u2713 "+text)) }
-func (r *styled) Warn(text string)         { writeLine(r.out, r.styles.Warn.Render("\u26a0 "+text)) }
-func (r *styled) Error(text string)        { writeLine(r.out, r.styles.Error.Render("\u2717 "+text)) }
-func (r *styled) Note(text string)         { writeLine(r.out, r.styles.Dim.Render(text)) }
+func (r *styled) Header(text string)       { writeLine(r.cw, r.styles.Header.Render(text)) }
+func (r *styled) Step(text string)         { writeLine(r.cw, r.styles.Info.Render("==> "+text)) }
+func (r *styled) Success(text string)      { writeLine(r.cw, r.styles.Success.Render("\u2713 "+text)) }
+func (r *styled) Warn(text string)         { writeLine(r.cw, r.styles.Warn.Render("\u26a0 "+text)) }
+func (r *styled) Error(text string)        { writeLine(r.cw, r.styles.Error.Render("\u2717 "+text)) }
+func (r *styled) Note(text string)         { writeLine(r.cw, r.styles.Dim.Render(text)) }
 func (r *styled) Info(text string) string  { return r.styles.Info.Render(text) }
 func (r *styled) Faint(text string) string { return r.styles.Dim.Render(text) }
-func (r *styled) Blank()                   { writeLine(r.out, "") }
+func (r *styled) Blank()                   { writeLine(r.cw, "") }
 func (r *styled) Plain() bool              { return false }
-func (r *styled) Out() io.Writer           { return r.out }
+func (r *styled) Out() io.Writer           { return r.cw }
 func (r *styled) In() io.Reader            { return r.in }
 
 func (r *styled) Table(t Table) {
@@ -192,10 +248,10 @@ func (r *styled) Table(t Table) {
 		Wrap(true).
 		StyleFunc(func(row, col int) lipgloss.Style {
 			switch {
-			case row == -1:
+			case row == table.HeaderRow:
 				return r.styles.Header.Bold(true)
 			case t.StatusCol >= 0 && col == t.StatusCol && row < len(rows):
-				return lipgloss.NewStyle().Foreground(r.styles.pal.statusColor(rows[row][col]))
+				return lipgloss.NewStyle().Foreground(lipgloss.Color(r.styles.pal.statusColor(rows[row][col])))
 			default:
 				return lipgloss.NewStyle()
 			}
@@ -208,27 +264,27 @@ func (r *styled) Table(t Table) {
 	}
 
 	r.Blank()
-	writeLine(r.out, tbl.Render())
+	writeLine(r.cw, tbl.Render())
 	r.Blank()
 }
 
 func (r *styled) ConfirmText(prompt, expected string) (bool, error) {
-	write(r.out, r.styles.Warn.Render(prompt))
+	write(r.cw, r.styles.Warn.Render(prompt))
 	return readConfirm(r.br, r.ctx, expected)
 }
 
 func (r *styled) ConfirmYesNo(prompt string) (bool, error) {
-	write(r.out, r.styles.Warn.Render(prompt))
+	write(r.cw, r.styles.Warn.Render(prompt))
 	return readConfirm(r.br, r.ctx, "y", "yes")
 }
 
 func (r *styled) SelectOne(title string, options []string) (string, error) {
-	writeLine(r.out, r.styles.Header.Render(title))
-	return selectOne(r.out, r.br, r.ctx, options)
+	writeLine(r.cw, r.styles.Header.Render(title))
+	return selectOne(r.cw, r.br, r.ctx, options)
 }
 
 func (r *styled) PromptSecret(title string) (string, error) {
-	return readSecret(r.out, r.in, r.br, r.ctx, title)
+	return readSecret(r.cw, r.in, r.br, r.ctx, title)
 }
 
 type plain struct {

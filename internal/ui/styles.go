@@ -5,54 +5,56 @@ import (
 	"os"
 	"strings"
 
-	lipglossv2 "charm.land/lipgloss/v2"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"golang.org/x/term"
 )
 
-// palette holds foreground colors for one terminal-background mode.
+// palette holds foreground colors for one terminal-background mode, as hex
+// strings — lipgloss v2 parses them into color.Color at style-build time,
+// and the strings double as the portable form for non-lipgloss consumers
+// (Colors below).
 type palette struct {
-	header  lipgloss.Color
-	info    lipgloss.Color
-	success lipgloss.Color
-	warn    lipgloss.Color
-	err     lipgloss.Color
-	dim     lipgloss.Color
+	header  string
+	info    string
+	success string
+	warn    string
+	err     string
+	dim     string
 	// highlight/onHighlight: the forms layer fills a chosen confirm
 	// answer with the pair and leaves the other plain.
-	highlight   lipgloss.Color
-	onHighlight lipgloss.Color
+	highlight   string
+	onHighlight string
 }
 
 var (
 	// darkPalette mirrors the site's dark mode: glow-mint headings,
 	// glow-cyan accents, secondary-mint success; warn/err stay semantic.
 	darkPalette = palette{
-		header:      lipgloss.Color("#F4FFE8"), // glow-mint
-		info:        lipgloss.Color("#66FFFF"), // glow-cyan
-		success:     lipgloss.Color("#78D7C5"), // secondary-300
-		warn:        lipgloss.Color("#F1FA8C"),
-		err:         lipgloss.Color("#FF5555"),
-		dim:         lipgloss.Color("#658F91"), // neutral-400
-		highlight:   lipgloss.Color("#66FFFF"),
-		onHighlight: lipgloss.Color("#003333"), // neutral-800
+		header:      "#F4FFE8", // glow-mint
+		info:        "#66FFFF", // glow-cyan
+		success:     "#78D7C5", // secondary-300
+		warn:        "#F1FA8C",
+		err:         "#FF5555",
+		dim:         "#658F91", // neutral-400
+		highlight:   "#66FFFF",
+		onHighlight: "#003333", // neutral-800
 	}
 	// lightPalette is the same roles against white: neutral-600 headings,
 	// glow-teal accents, deep-teal surface with cyan text.
 	lightPalette = palette{
-		header:      lipgloss.Color("#2B5966"), // neutral-600
-		info:        lipgloss.Color("#12847F"), // glow-teal
-		success:     lipgloss.Color("#2D8271"), // secondary-600
-		warn:        lipgloss.Color("#8A6D00"),
-		err:         lipgloss.Color("#C21E2E"),
-		dim:         lipgloss.Color("#4A7076"), // neutral-500
-		highlight:   lipgloss.Color("#003333"),
-		onHighlight: lipgloss.Color("#66FFFF"),
+		header:      "#2B5966", // neutral-600
+		info:        "#12847F", // glow-teal
+		success:     "#2D8271", // secondary-600
+		warn:        "#8A6D00",
+		err:         "#C21E2E",
+		dim:         "#4A7076", // neutral-500
+		highlight:   "#003333",
+		onHighlight: "#66FFFF",
 	}
 )
 
 // Colors exposes the resolved palette as hex strings for presentation
-// layers built on a different lipgloss major version (e.g. the init
+// layers that theme by color value rather than by style (e.g. the init
 // wizard's charm.land/huh/v2 theme), keeping one color scheme across the
 // CLI. An empty value means "no explicit color".
 type Colors struct {
@@ -93,7 +95,7 @@ func resolvePalette(theme string, hasDarkBackground bool) palette {
 	return lightPalette
 }
 
-func (p palette) statusColor(status string) lipgloss.Color {
+func (p palette) statusColor(status string) string {
 	lower := strings.ToLower(status)
 	switch {
 	case strings.Contains(lower, "running") || strings.Contains(lower, "healthy"):
@@ -130,13 +132,13 @@ type Styles struct {
 func StylesFor(theme string, hasDarkBackground bool) Styles {
 	p := resolvePalette(theme, hasDarkBackground)
 	return Styles{
-		Header:  lipgloss.NewStyle().Bold(true).Foreground(p.header),
-		Info:    lipgloss.NewStyle().Foreground(p.info),
-		Success: lipgloss.NewStyle().Foreground(p.success),
-		Warn:    lipgloss.NewStyle().Foreground(p.warn),
-		Error:   lipgloss.NewStyle().Foreground(p.err),
-		Dim:     lipgloss.NewStyle().Foreground(p.dim),
-		Border:  lipgloss.NewStyle().Foreground(p.dim),
+		Header:  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.header)),
+		Info:    lipgloss.NewStyle().Foreground(lipgloss.Color(p.info)),
+		Success: lipgloss.NewStyle().Foreground(lipgloss.Color(p.success)),
+		Warn:    lipgloss.NewStyle().Foreground(lipgloss.Color(p.warn)),
+		Error:   lipgloss.NewStyle().Foreground(lipgloss.Color(p.err)),
+		Dim:     lipgloss.NewStyle().Foreground(lipgloss.Color(p.dim)),
+		Border:  lipgloss.NewStyle().Foreground(lipgloss.Color(p.dim)),
 		pal:     p,
 	}
 }
@@ -145,14 +147,14 @@ func StylesFor(theme string, hasDarkBackground bool) Styles {
 // layers (huh forms, mage tooling) can render with the exact same scheme.
 func (s Styles) Colors() Colors {
 	return Colors{
-		Header:      string(s.pal.header),
-		Info:        string(s.pal.info),
-		Success:     string(s.pal.success),
-		Warn:        string(s.pal.warn),
-		Error:       string(s.pal.err),
-		Dim:         string(s.pal.dim),
-		Highlight:   string(s.pal.highlight),
-		OnHighlight: string(s.pal.onHighlight),
+		Header:      s.pal.header,
+		Info:        s.pal.info,
+		Success:     s.pal.success,
+		Warn:        s.pal.warn,
+		Error:       s.pal.err,
+		Dim:         s.pal.dim,
+		Highlight:   s.pal.highlight,
+		OnHighlight: s.pal.onHighlight,
 	}
 }
 
@@ -176,11 +178,11 @@ func DetectDarkBackground(in io.Reader, out io.Writer) bool {
 	outTTY := outFile && term.IsTerminal(int(outF.Fd()))
 	switch {
 	case inTTY && outTTY:
-		return lipglossv2.HasDarkBackground(inF, outF)
+		return lipgloss.HasDarkBackground(inF, outF)
 	case outTTY:
-		return lipglossv2.HasDarkBackground(outF, outF)
+		return lipgloss.HasDarkBackground(outF, outF)
 	case inTTY:
-		return lipglossv2.HasDarkBackground(inF, inF)
+		return lipgloss.HasDarkBackground(inF, inF)
 	default:
 		return true
 	}
