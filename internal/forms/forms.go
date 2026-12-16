@@ -20,7 +20,7 @@ import (
 var ErrAborted = errors.New("setup aborted")
 
 // Palette is ui.Colors: the CLI renderer's resolved role colors as hex
-// strings, shared across the two lipgloss majors. Empty fields follow the
+// strings, shared across the presentation layers. Empty fields follow the
 // dark or light scheme for the terminal background huh detects.
 type Palette = ui.Colors
 

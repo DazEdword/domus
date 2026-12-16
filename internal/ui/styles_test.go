@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,11 +42,11 @@ func TestPalettesDiffer(t *testing.T) {
 
 func TestStylesFor(t *testing.T) {
 	light := StylesFor("light", true)
-	assert.Equal(t, lightPalette.success, light.Success.GetForeground())
+	assert.Equal(t, lipgloss.Color(lightPalette.success), light.Success.GetForeground())
 	assert.Equal(t, lightPalette.err, light.pal.statusColor("exited"))
 
 	dark := StylesFor("dark", false)
-	assert.Equal(t, darkPalette.success, dark.Success.GetForeground())
+	assert.Equal(t, lipgloss.Color(darkPalette.success), dark.Success.GetForeground())
 	assert.Equal(t, darkPalette.err, dark.pal.statusColor("exited"))
 }
 

@@ -7,18 +7,11 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 var spinDim = lipgloss.NewStyle().Faint(true)
 
-// Spin runs fn while animating a clockwise MiniDot spinner on one
-// self-overwriting line, then clears the line, so nothing interleaves
-// with following output. (MiniDot on purpose: charm's stock Dot spins
-// counter-clockwise, which reads as running backwards.) fn's step func
-// relabels the live line on the next tick; an empty label is silence,
-// not a blank line. fn must not write to w — the spinner owns that line.
-// Plain streams must not call Spin: plain output promises no animation.
 func Spin(w io.Writer, text string, fn func(step func(string))) {
 	if w == nil || text == "" {
 		fn(func(string) {})
