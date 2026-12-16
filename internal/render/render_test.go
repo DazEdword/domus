@@ -470,11 +470,16 @@ func TestComposeOverrides(t *testing.T) {
 		{
 			env:  "dev",
 			path: "deploy/docker/docker-compose.dev.yml",
-			want: []string{"mailpit:", "restart: no", "on-failure:5", "17170:17170", "auth.dev.test:host-gateway"},
+			want: []string{"mailpit:", "restart: no", "on-failure:5", "17170:17170",
+				// Edge publishes on loopback only (runner hosts can hold :443,
+				// actions/runner-images#15496) and services reach auth through
+				// the caddy network alias, never a host-gateway hairpin.
+				`"127.0.0.1:443:443"`, "aliases:\n          - auth.dev.test",
+			},
 			notWant: []string{
 				// No compose.resources in the fixture: no service gets a
 				// deploy block (caps render only for listed services).
-				"    deploy:", "caddy-desec", "POSTGRES_USER=",
+				"    deploy:", "caddy-desec", "POSTGRES_USER=", "host-gateway",
 			},
 		},
 		{
