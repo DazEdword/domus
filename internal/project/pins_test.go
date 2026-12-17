@@ -16,14 +16,15 @@ func TestImageRepo(t *testing.T) {
 	cases := []struct {
 		ref, want string
 	}{
-		{"caddy:2.11.3", "caddy"},
-		{"authelia/authelia:4.39.28", "authelia/authelia"},
+		{"caddy:2.11.3", "docker.io/library/caddy"},
+		{"authelia/authelia:4.39.28", "docker.io/authelia/authelia"},
 		{"ghcr.io/dazedword/caddy-desec:2.11.3", "ghcr.io/dazedword/caddy-desec"},
 		{"ghcr.io/toeverything/affine", "ghcr.io/toeverything/affine"}, // tagless base
-		{"tensorchord/vchord-postgres:pg16-v1.1.1", "tensorchord/vchord-postgres"},
-		{"registry.local:5000/img:v1", "registry.local:5000/img"}, // registry port kept
-		{"alpine@sha256:deadbeef", "alpine"},
-		{"0.27.4", "0.27.4"}, // not a ref: whole value is its own repo
+		{"tensorchord/vchord-postgres:pg16-v1.1.1", "docker.io/tensorchord/vchord-postgres"},
+		{"registry.local:5000/img:v1", "registry.local:5000/img"},                                                      // registry port kept
+		{"alpine@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "docker.io/library/alpine"}, // digest stripped
+		{"0.27.4", "docker.io/library/0.27.4"},                                                                         // a bare version still normalizes
+		{"not a ref!!", "not a ref!!"},                                                                                 // invalid ref: returned unchanged
 		{"", ""},
 	}
 	for _, tc := range cases {

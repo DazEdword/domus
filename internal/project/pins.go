@@ -1,12 +1,16 @@
 package project
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/distribution/reference"
 
 	"github.com/dazedword/domus/internal/config"
 )
@@ -60,19 +64,17 @@ func PlanImagePins(current, baseline, defaults map[string]string) (changes []Pin
 			}
 		}
 	}
-	slices.SortFunc(changes, func(a, b PinChange) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortFunc(changes, func(a, b PinChange) int { return cmp.Compare(a.Key, b.Key) })
 	slices.Sort(preserved)
 	return changes, preserved
 }
 
 func imageRepo(ref string) string {
-	if i := strings.IndexByte(ref, '@'); i >= 0 {
-		return ref[:i]
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return ref
 	}
-	if j := strings.LastIndexByte(ref, ':'); j > strings.LastIndexByte(ref, '/') {
-		return ref[:j]
-	}
-	return ref
+	return named.Name()
 }
 
 func WriteImagePins(path string, changes []PinChange) error {
@@ -105,11 +107,11 @@ func WriteImagePins(path string, changes []PinChange) error {
 }
 
 func rewriteImages(lines []string, updates map[string]string) (newLines []string, ok bool) {
-	sharedLine := indexOfTopKey(lines, "shared")
+	sharedLine := findKey(lines, "shared", 0, 0)
 	if sharedLine < 0 {
 		return lines, false
 	}
-	rel := indexOfChildKey(lines[sharedLine+1:], "images")
+	rel := findKey(lines[sharedLine+1:], "images", 1, math.MaxInt)
 	if rel < 0 {
 		return lines, false
 	}
@@ -158,27 +160,16 @@ func rewriteImages(lines []string, updates map[string]string) (newLines []string
 	return lines, true
 }
 
-// indexOfTopKey returns the line index of a top-level mapping key ("shared:").
-func indexOfTopKey(lines []string, key string) int {
-	for i, ln := range lines {
-		if !isBlankOrComment(ln) && indentOf(ln) == 0 && mapKey(ln) == key {
-			return i
-		}
-	}
-	return -1
-}
-
-// indexOfChildKey finds the first mapping key at indent > 0 within the remaining
-// lines, stopping at the first dedent to column 0 (a new top-level key).
-func indexOfChildKey(lines []string, key string) int {
+func findKey(lines []string, key string, minIndent, maxIndent int) int {
 	for i, ln := range lines {
 		if isBlankOrComment(ln) {
 			continue
 		}
-		if indentOf(ln) == 0 {
-			return -1 // left the parent block before finding the key
+		ind := indentOf(ln)
+		if ind < minIndent {
+			return -1 // dedented out of the block we were searching
 		}
-		if mapKey(ln) == key {
+		if ind <= maxIndent && mapKey(ln) == key {
 			return i
 		}
 	}
