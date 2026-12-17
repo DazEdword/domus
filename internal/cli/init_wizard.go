@@ -17,10 +17,7 @@ type wizardResult struct {
 	Path string
 }
 
-// runProjectWizard drives the init wizard and writes project.yaml under
-// paths. An existing project.yaml seeds the answers; without one the
-// wizard starts from project.DefaultBase. A cancelled ctx aborts
-// mid-form with nothing written.
+// runProjectWizard drives the init wizard and writes project.yaml.
 func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts forms.Options) (*wizardResult, error) {
 	w := &projectWizard{Session: forms.New(ctx, opts)}
 
@@ -31,30 +28,22 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 
 	answers := project.NewAnswers(existing)
 	seedTimezone(answers, existing)
-	if err := w.collectAnswers(answers, existing); err != nil {
+	flow := newProjectFlow(w, answers, existing)
+	if err := w.Wizard(flow.steps()...); err != nil {
 		return nil, err
 	}
-	answers.Normalize()
-	spec := answers.ToSpec(existing.Shared)
-	data, err := spec.YAML()
-	if err != nil {
-		// Render before the review: confirming can only approve what the
-		// writer can produce.
-		return nil, err
-	}
-
-	write := true
-	if err := w.Group("Ready to write",
-		huh.NewNote().Title("Review project configuration").Description(answers.Summary()),
-		huh.NewConfirm().Title("Write project.yaml?").Affirmative("Write").Negative("Cancel").Value(&write),
-	); err != nil {
-		return nil, err
-	}
-	if !write {
+	if !flow.write {
 		return nil, forms.ErrAborted
 	}
+	if flow.rendered == nil {
+		// Defensive: the review stage caches the bytes the confirmation
+		// validated; render before the writer sees an empty hand.
+		if err := flow.render(); err != nil {
+			return nil, err
+		}
+	}
 
-	if _, err := project.WriteSpec(cfg, paths, data); err != nil {
+	if _, err := project.WriteSpec(cfg, paths, flow.rendered); err != nil {
 		return nil, err
 	}
 	return &wizardResult{Path: paths.ProjectFile}, nil

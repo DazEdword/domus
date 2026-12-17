@@ -93,7 +93,8 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 
 	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
 	seedTimezone(a, &config.Project{Shared: project.DefaultBase()})
-	require.NoError(t, w.collectAnswers(a, &config.Project{Shared: project.DefaultBase()}))
+	flow := newProjectFlow(w, a, &config.Project{Shared: project.DefaultBase()})
+	require.NoError(t, w.Wizard(flow.steps()...))
 
 	assert.Equal(t, "cloud.example.test", a.Domain)
 	assert.Equal(t, "admin@cloud.example.test", a.AdminEmail,
@@ -152,9 +153,13 @@ func TestMailSectionNeverCollectsThePassword(t *testing.T) {
 			Output:     &out,
 		}),
 	}
-	a := &project.Answers{SMTPEnabled: true, SMTPPort: project.DefaultSMTPPort,
-		Source: "homelab", Domain: "cloud.test"}
-	require.NoError(t, w.mail(a))
+	existing := &config.Project{Shared: project.DefaultBase()}
+	a := project.NewAnswers(existing)
+	a.SMTPEnabled = true
+	a.SMTPPort = project.DefaultSMTPPort
+	a.Domain = "cloud.test"
+	f := newProjectFlow(w, a, existing)
+	require.NoError(t, w.Wizard(f.mail()...))
 	assert.Equal(t, "smtp.test", a.SMTPHost)
 	assert.Contains(t, out.String(), "Keep the app password at hand",
 		"the settings screen itself carries the later-stage handoff note")
