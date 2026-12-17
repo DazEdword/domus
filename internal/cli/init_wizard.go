@@ -79,9 +79,16 @@ func (w *projectWizard) guardedInput(title string, value *string, check func(str
 
 // suggestionInput prompts a derive-from-blank answer: the placeholder shows
 // live what project.Answers.Resolve will take when the field is left empty;
-// a typed value must satisfy check (when given).
+// a typed value must satisfy check (when given). Plain prompts print the
+// suggestion in the title, since they render no placeholder.
 func (w *projectWizard) suggestionInput(title string, value *string, suggest func() string, bindings any, check func(string) error) *huh.Input {
-	in := w.Input(title, value).
+	shown := strings.TrimSpace(*value)
+	if shown == "" {
+		shown = strings.TrimSpace(suggest())
+	}
+	in := huh.NewInput().
+		Title(w.PlainHint(title, shown)).
+		Value(value).
 		Placeholder(suggest()).PlaceholderFunc(suggest, bindings)
 	if check == nil {
 		return in

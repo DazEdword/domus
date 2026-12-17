@@ -80,12 +80,15 @@ func (f *projectFlow) reseed() {
 // answer reseeds everything the later prompts bind, so a form must not
 // offer back-navigation into it.
 func (f *projectFlow) start() []forms.Step {
-	a := f.a
+	w, a := f.w, f.a
+	desc := "The choice decides DNS, TLS, and backups — the comparison is here:\n→ " + app.DocsHosting
 	options := make([]huh.Option[project.Hosting], 0, len(project.HostingOptions))
 	for _, option := range project.HostingOptions {
-		options = append(options, huh.NewOption(option.Label, option.Hosting).
+		options = append(options, huh.NewOption(
+			w.PlainChoice(option.Label, option.Hosting == a.Hosting), option.Hosting).
 			Selected(option.Hosting == a.Hosting))
 	}
+	title := w.PlainHint("Where will this family cloud live?", string(a.Hosting))
 	return []forms.Step{{
 		Title: "Hosting",
 		Fields: func() []huh.Field {
@@ -93,8 +96,8 @@ func (f *projectFlow) start() []forms.Step {
 			// not a second deployment target to configure.
 			return []huh.Field{
 				huh.NewSelect[project.Hosting]().
-					Title("Where will this family cloud live?").
-					Description("The choice decides DNS, TLS, and backups — the comparison is here:\n→ " + app.DocsHosting).
+					Title(w.PlainDescribe(title, desc)).
+					Description(desc).
 					Value(&a.Hosting).
 					Options(options...),
 			}
@@ -230,19 +233,26 @@ func (f *projectFlow) mail() []forms.Step {
 
 func (f *projectFlow) family() []forms.Step {
 	w, a := f.w, f.a
-	countOptions := make([]huh.Option[int], 0, project.MaxUsers)
-	for n := 1; n <= project.MaxUsers; n++ {
-		countOptions = append(countOptions, huh.NewOption(fmt.Sprintf("%d", n), n))
-	}
 	steps := []forms.Step{
 		{
 			Title: "Family accounts",
 			Fields: func() []huh.Field {
+				countDesc := "The member screens follow this count; families beyond " +
+					fmt.Sprint(project.MaxUsers) + " edit project.yaml by hand."
+				if w.Accessible() {
+					// A bare number prompt: line mode has no cursor to
+					// move, and a twelve-item menu only stands between
+					// the reader and typing "3".
+					return []huh.Field{w.Number("How many family members will use domus?", countDesc, &a.UserCount, project.MaxUsers)}
+				}
+				countOptions := make([]huh.Option[int], 0, project.MaxUsers)
+				for n := 1; n <= project.MaxUsers; n++ {
+					countOptions = append(countOptions, huh.NewOption(fmt.Sprint(n), n))
+				}
 				return []huh.Field{
 					huh.NewSelect[int]().
 						Title("How many family members will use domus?").
-						Description("The member screens follow this count; families beyond " +
-							fmt.Sprint(project.MaxUsers) + " edit project.yaml by hand.").
+						Description(countDesc).
 						Value(&a.UserCount).
 						Options(countOptions...),
 				}
@@ -253,7 +263,11 @@ func (f *projectFlow) family() []forms.Step {
 			Hide:  func() bool { return !a.ShowKeepUsers() },
 			Fields: func() []huh.Field {
 				seedCount := func() string {
-					return fmt.Sprintf("Keep the existing user list (%d users)?", len(a.SeedUsers))
+					noun := "users"
+					if len(a.SeedUsers) == 1 {
+						noun = "user"
+					}
+					return fmt.Sprintf("Keep the existing user list (%d %s)?", len(a.SeedUsers), noun)
 				}
 				return []huh.Field{
 					huh.NewConfirm().Title(seedCount()).TitleFunc(seedCount, a).Value(&a.KeepUsers),
