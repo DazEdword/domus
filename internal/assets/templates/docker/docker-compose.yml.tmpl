@@ -428,8 +428,8 @@ services:
       test: ["CMD", "uwsgi_curl", "localhost:5000", "/api/health/8M4F88S8ooi4sMbLBfkkV7ctWwgibW6V"]
       interval: 30s
       timeout: 3s
-      retries: 3
-      start_period: 60s
+      retries: 5
+      start_period: 180s
 
   kitchenowl-web:
     image: {{ .Shared.Images.KitchenOwlWeb }}
@@ -441,12 +441,14 @@ services:
     depends_on:
       kitchenowl-back:
         condition: service_healthy
+    # The rootless frontend runs its customization + nginx envsubst on boot;
+    # 15s was too tight to be a stable gate, so give it a real grace window.
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/ || exit 1"]
       interval: 30s
       timeout: 3s
-      retries: 3
-      start_period: 15s
+      retries: 5
+      start_period: 60s
 
   restic-scheduler:
     image: {{ .Shared.Images.Restic }}
