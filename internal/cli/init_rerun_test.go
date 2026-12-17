@@ -16,6 +16,25 @@ import (
 // TestAccessibleRerunKeepsExistingAnswers drives the whole wizard with
 // nothing but Enter presses against an existing project.yaml: every answer
 // in the file must survive untouched.
+// TestCountAnswerFloorsAndCaps pins the string mirror: the prompt refuses
+// junk and out-of-cap numbers, and the fallbacks behind it floor and
+// clamp without a terminal.
+func TestCountAnswerFloorsAndCaps(t *testing.T) {
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
+	existing := &config.Project{Shared: project.DefaultBase()}
+	f := newProjectFlow(w, project.NewAnswers(existing), existing)
+
+	assert.NoError(t, f.validateCount(""))
+	assert.NoError(t, f.validateCount("3"))
+	assert.Error(t, f.validateCount("junk"))
+	assert.Error(t, f.validateCount("13"), "the cap the model enforces is the cap the prompt refuses")
+
+	f.count = "junk"
+	assert.Equal(t, 1, f.visibleCount(), "junk floors at one member")
+	f.count = "99"
+	assert.Equal(t, project.MaxUsers, f.visibleCount())
+}
+
 func TestAccessibleRerunKeepsExistingAnswers(t *testing.T) {
 	existing := &config.Project{
 		Shared: config.Shared{
@@ -70,9 +89,8 @@ func TestAccessibleRerunKeepsExistingAnswers(t *testing.T) {
 		"plain titles carry what styled forms show as Description")
 	assert.Contains(t, prompts, "homelab: your own hardware in your local network (current)")
 	assert.NotContains(t, prompts, "vps: remote cloud server (current)")
-	assert.Contains(t, prompts, "How many family members will use domus? [1]")
-	assert.Contains(t, prompts, "Enter a number between 1 and 12:",
-		"plain family size is a bare numeric prompt")
-	assert.NotContains(t, prompts, "1. one", "no twelve-item menu between the reader and the number")
+	assert.Contains(t, prompts, "How many family members will use domus? [1]",
+		"the count answer is typed, not menu-picked")
+	assert.NotContains(t, prompts, "12. twelve")
 	assert.Contains(t, prompts, "Keep the existing user list (1 user)?", "plural follows the count")
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/huh/v2"
@@ -30,15 +31,24 @@ type projectFlow struct {
 	a        *project.Answers
 	existing *config.Project
 
-	write    bool   // the review's confirmation
-	rendered []byte // the YAML that confirmation validated
+	// count mirrors Answers.UserCount because huh binds text fields to
+	// strings; the member-stage hides and resolve() read it back through
+	// visibleCount, so nothing but Answers holds the settled number.
+	count string
+
+	// the review's confirmation, and the YAML that confirmation validated
+	write    bool
+	rendered []byte
 }
 
 func newProjectFlow(w *projectWizard, a *project.Answers, existing *config.Project) *projectFlow {
 	if len(a.Users) < project.MaxUsers {
 		a.Users = make([]project.UserAnswer, project.MaxUsers)
 	}
-	return &projectFlow{w: w, a: a, existing: existing, write: true}
+	return &projectFlow{
+		w: w, a: a, existing: existing, write: true,
+		count: fmt.Sprint(a.VisibleUserCount()),
+	}
 }
 
 // run walks the phases. A nil error means the review committed and
@@ -71,6 +81,7 @@ func (f *projectFlow) run() error {
 func (f *projectFlow) reseed() {
 	f.a.Source = f.a.DefaultSource()
 	f.a.ApplySource(f.existing)
+	f.count = fmt.Sprint(f.a.VisibleUserCount())
 	if len(f.a.SeedUsers) == 0 {
 		f.a.Users[0].Admin = true // the fresh roster's first member is the admin
 	}
@@ -233,28 +244,21 @@ func (f *projectFlow) mail() []forms.Step {
 
 func (f *projectFlow) family() []forms.Step {
 	w, a := f.w, f.a
+	countDesc := "The member screens follow this count; families beyond " +
+		fmt.Sprint(project.MaxUsers) + " edit project.yaml by hand."
 	steps := []forms.Step{
 		{
 			Title: "Family accounts",
 			Fields: func() []huh.Field {
-				countDesc := "The member screens follow this count; families beyond " +
-					fmt.Sprint(project.MaxUsers) + " edit project.yaml by hand."
-				if w.Accessible() {
-					// A bare number prompt: line mode has no cursor to
-					// move, and a twelve-item menu only stands between
-					// the reader and typing "3".
-					return []huh.Field{w.Number("How many family members will use domus?", countDesc, &a.UserCount, project.MaxUsers)}
-				}
-				countOptions := make([]huh.Option[int], 0, project.MaxUsers)
-				for n := 1; n <= project.MaxUsers; n++ {
-					countOptions = append(countOptions, huh.NewOption(fmt.Sprint(n), n))
-				}
+				// One field, both modes: the line runner re-prompts on
+				// invalid input and keeps the pre-filled count on blank or
+				// EOF; the styled field writes the mirror per keystroke, so
+				// the member stages below appear and vanish as it changes.
+				title := w.PlainDescribe(w.PlainHint("How many family members will use domus?", f.count), countDesc)
 				return []huh.Field{
-					huh.NewSelect[int]().
-						Title("How many family members will use domus?").
+					huh.NewInput().Title(title).Value(&f.count).
 						Description(countDesc).
-						Value(&a.UserCount).
-						Options(countOptions...),
+						Validate(f.validateCount),
 				}
 			},
 		},
@@ -277,14 +281,14 @@ func (f *projectFlow) family() []forms.Step {
 	}
 
 	// One stage per member slot; a stage past the answered count never
-	// renders. The select writes a.UserCount natively, so in styled mode
-	// the member stages appear and vanish as the cursor moves.
+	// renders. The count field writes f.count per keystroke, so in styled
+	// mode the member stages appear and vanish as it is edited.
 	for i := 0; i < project.MaxUsers; i++ {
 		u := &a.Users[i]
 		steps = append(steps, forms.Step{
 			Title: fmt.Sprintf("Family member %d", i+1),
 			Hide: func() bool {
-				return (a.KeepUsers && a.ShowKeepUsers()) || i >= a.VisibleUserCount()
+				return (a.KeepUsers && a.ShowKeepUsers()) || i >= f.visibleCount()
 			},
 			Fields: func() []huh.Field {
 				return []huh.Field{
@@ -299,6 +303,29 @@ func (f *projectFlow) family() []forms.Step {
 		})
 	}
 	return steps
+}
+
+// validateCount guards the family-size answer; blanks pass through, since
+// the line runner restores the pre-filled value after validation.
+func (f *projectFlow) validateCount(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 1 || n > project.MaxUsers {
+		return fmt.Errorf("type a number between 1 and %d", project.MaxUsers)
+	}
+	return nil
+}
+
+// visibleCount reads the family-size answer back from its string mirror,
+// flooring junk and clamping to the slot pool the Answers model holds.
+func (f *projectFlow) visibleCount() int {
+	n, err := strconv.Atoi(strings.TrimSpace(f.count))
+	if err != nil || n < 1 {
+		return 1
+	}
+	return min(n, project.MaxUsers)
 }
 
 func (f *projectFlow) backups() []forms.Step {
@@ -351,6 +378,7 @@ func (f *projectFlow) resolve() error {
 	if err := requireAnswered("Primary domain", a.Domain); err != nil {
 		return err
 	}
+	a.UserCount = f.visibleCount()
 	a.Resolve()
 
 	if err := project.ValidateDomain(a.Domain); err != nil {
