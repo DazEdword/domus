@@ -223,9 +223,7 @@ func (a *Answers) DefaultAdminEmail() string {
 	return orDefault(a.AdminEmail, "admin@"+a.Domain)
 }
 
-// DefaultAcmeEmail suggests the admin mailbox for TLS registration — the
-// person who owns the certificates is the person who reads their expiry
-// notices.
+// DefaultAcmeEmail suggests the admin mailbox for TLS registration.
 func (a *Answers) DefaultAcmeEmail() string { return orDefault(a.AcmeEmail, a.DefaultAdminEmail()) }
 
 // DefaultSMTPUser falls back to a hello@ mailbox on the project domain.
@@ -273,19 +271,15 @@ func (a *Answers) VisibleUserCount() int {
 	return min(a.UserCount, MaxUsers)
 }
 
-// DefaultSlug suggests the machine slug: the stored one, or the project
-// name slugged. The wizard shows it as the live placeholder of the slug
-// prompt; a blank answer lets Resolve take it.
+// DefaultSlug suggests the machine slug: the stored one, or the name slugged.
 func (a *Answers) DefaultSlug() string { return orDefault(a.ProjectSlug, SlugFrom(a.ProjectName)) }
 
-// SuggestedID is the login a member slot receives when its id is left
-// blank: the display name slugged ("Jane Doe" → jane-doe). Pointer
-// receiver so a field's live func sees edits as they happen.
+// SuggestedID is a member's stored login, or their display name slugged.
+// Pointer receiver so a field's live func sees edits as they happen.
 func (u *UserAnswer) SuggestedID() string { return orDefault(u.ID, SlugFrom(u.Name)) }
 
 // SuggestedUserEmail is the mailbox slot i receives when left blank: the
-// admin's own for the first member, login@domain for the rest — the same
-// fallback UsersList applies at build time.
+// admin's own for the first member, login@domain for the rest.
 func (a *Answers) SuggestedUserEmail(i int) string {
 	u := a.Users[i]
 	if u.Email != "" {
@@ -297,17 +291,10 @@ func (a *Answers) SuggestedUserEmail(i int) string {
 	return u.SuggestedID() + "@" + a.Domain
 }
 
-// Resolve finalizes the wizard answers: every field left blank takes the
-// suggestion its prompt displayed — the derived slug, realm, admin and TLS
-// mailboxes (Normalize's domain), the login ids built from display names,
-// the first member's admin mailbox — then Normalize brings everything into
-// spec shape. Non-empty answers are never rewritten: a login id that
-// exists survives a rename of its display name, because silently moving a
-// live deployment's usernames is worse than a stale suggestion.
-//
-// This replaces keystroke-level derivation: the prompts react through huh's
-// live funcs (placeholders, hide conditions), and the model settles the
-// consequences once, at the commit boundary.
+// Resolve settles the wizard's derive-from-blank answers — slug, realm,
+// mailboxes, login ids — then normalizes. Non-empty answers are never
+// rewritten: a deployment's logins survive renames made inside the form.
+// Prompts show these suggestions live through huh's PlaceholderFunc.
 func (a *Answers) Resolve() {
 	a.Normalize()
 	if a.KeepUsers && a.ShowKeepUsers() {

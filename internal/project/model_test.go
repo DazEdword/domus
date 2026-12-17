@@ -82,10 +82,8 @@ func TestNormalizeHomelabKeepsLocalBackupMount(t *testing.T) {
 	assert.Equal(t, "/srv/backups", a.LocalBackupMount)
 }
 
-// TestResolveDerivesBlankAnswers pins the commit-boundary contract: every
-// prompt left blank takes the suggestion it displayed — slug and realm
-// from the name, login ids from display names, the first member's mailbox
-// from the admin answer.
+// TestResolveDerivesBlankAnswers pins the commit boundary: every field left
+// blank takes the suggestion its prompt displayed.
 func TestResolveDerivesBlankAnswers(t *testing.T) {
 	a := &Answers{
 		Hosting:     HostingVPS,
@@ -106,10 +104,8 @@ func TestResolveDerivesBlankAnswers(t *testing.T) {
 	assert.Empty(t, a.Users[1].Email, "later members keep UsersList's login@domain fallback")
 }
 
-// TestResolveNeverRewritesAnsweredFields pins the safety rule replacing
-// the wizard's keystroke tracking: derivation only fills empties, so a
-// deployment's slug, realm, and login ids survive every rename made
-// inside the wizard.
+// TestResolveNeverRewritesAnsweredFields pins the safety rule: derivation
+// only fills empties, so existing logins and slugs survive wizard renames.
 func TestResolveNeverRewritesAnsweredFields(t *testing.T) {
 	a := &Answers{
 		Hosting: HostingVPS, ProjectName: "Renamed", ProjectSlug: "hand-picked", Realm: "Homelab",
@@ -125,8 +121,8 @@ func TestResolveNeverRewritesAnsweredFields(t *testing.T) {
 	assert.Equal(t, "jane@elsewhere.test", a.Users[0].Email)
 }
 
-// TestSuggestionsAreWhatResolveTakes pins the placeholder contract: the
-// live func a prompt shows and the value Resolve settles must agree.
+// TestSuggestionsAreWhatResolveTakes pins that live placeholders and the
+// commit-time settling never disagree.
 func TestSuggestionsAreWhatResolveTakes(t *testing.T) {
 	a := &Answers{
 		ProjectName: "Old Cloud", Domain: "cloud.test", UserCount: 2,

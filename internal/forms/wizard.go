@@ -7,22 +7,11 @@ import (
 	"charm.land/huh/v2"
 )
 
-// Step is one stage of a multi-stage wizard: Fields builds its prompts,
-// Hide skips (accessible) or hides (styled) it while true.
-//
-// Styled runs render the steps as ONE huh form (per-stage groups, native
-// back/forth via the footer-advertised keys, hides re-evaluated per
-// keystroke); accessible runs prompt the visible steps linearly — line
-// terminals can't scroll back, so plain mode has no undo and relies on
-// pre-filled re-runs.
-//
-// There is deliberately no per-field change hook and no step-level Save:
-// huh v2.0.3 removed OnChange, and emulating it (wrapped accessors firing
-// derivations per keystroke) forced every derivation to exist twice with
-// different firing times. Reactive display rides on huh's live funcs
-// (HideFunc, TitleFunc, DescriptionFunc, PlaceholderFunc, OptionsFunc —
-// all re-evaluated when their bound struct changes), and consequences are
-// settled in plain Go at the boundaries between Wizard calls.
+// Step is one wizard stage. Styled runs render every stage as ONE huh form
+// (per-stage groups, native back/forth, hides re-evaluated per keystroke);
+// accessible prompts the visible stages linearly. There is no field-change
+// hook and no stage Save: reactive display rides on huh's live funcs bound
+// to the answers, and consequences settle in plain Go between Wizard calls.
 type Step struct {
 	Title  string
 	Fields func() []huh.Field
@@ -65,8 +54,8 @@ func (s *Session) wizardAccessible(steps []Step) error {
 	return nil
 }
 
-// styledForm builds the multi-group form. Split out so tests can pump
-// messages through it without owning a terminal.
+// styledForm builds the multi-group form; split out so driver tests can
+// run the form without owning a terminal.
 func (s *Session) styledForm(steps []Step) (*huh.Form, bool) {
 	groups := make([]*huh.Group, 0, len(steps))
 	for _, step := range steps {
@@ -97,8 +86,7 @@ func hidden(step Step) bool {
 }
 
 // LiveNote seeds description for line prompts (which never refresh) and
-// binds the live func for styled forms. Same seed-then-func pattern
-// applies inline: .Title(seed).TitleFunc(fn, bindings).
+// binds the live func for styled forms.
 func LiveNote(title, description string, descriptionFn func() string, bindings any) *huh.Note {
 	return huh.NewNote().Title(title).Description(description).DescriptionFunc(descriptionFn, bindings)
 }

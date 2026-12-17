@@ -12,10 +12,8 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// requireAnswered is the inter-phase guard for a required field: a dead
-// terminal (EOF, Ctrl+C) closes a huh group leaving the stored value
-// untouched, so every required field verifies an answer actually arrived
-// rather than proceeding on a blank it never got.
+// requireAnswered guards a required field against a dead terminal: huh
+// closes a line read on EOF leaving the stored value untouched.
 func requireAnswered(field, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("input closed while answering %q", field)
@@ -23,25 +21,17 @@ func requireAnswered(field, value string) error {
 	return nil
 }
 
-// projectFlow is one init wizard run: the answers model, the existing
-// project.yaml seeding it, and the three form phases the run walks —
-// hosting, project, review — with plain Go settling consequences at the
-// boundaries between them.
-//
-// Reactivity is pull-based throughout: sections appear and vanish through
-// huh's hide funcs, suggestions and prompts refresh through huh's live
-// funcs bound to the answers, and every derive-from-blank answer lands in
-// project.Answers.Resolve at the phase boundary. Nothing hooks field
-// writes, so styled and accessible runs derive identically.
+// projectFlow is one init wizard run: three form phases — hosting,
+// project, review — with plain Go settling consequences at the boundaries.
+// Reactivity is pull-based: hides and suggestions ride on huh's live funcs,
+// derive-from-blank answers land in project.Answers.Resolve.
 type projectFlow struct {
 	w        *projectWizard
 	a        *project.Answers
 	existing *config.Project
 
-	// Review outputs: the confirmation and the YAML the confirmation
-	// validated — writing what was never rendered is not a thing.
-	write    bool
-	rendered []byte
+	write    bool   // the review's confirmation
+	rendered []byte // the YAML that confirmation validated
 }
 
 func newProjectFlow(w *projectWizard, a *project.Answers, existing *config.Project) *projectFlow {
@@ -51,8 +41,8 @@ func newProjectFlow(w *projectWizard, a *project.Answers, existing *config.Proje
 	return &projectFlow{w: w, a: a, existing: existing, write: true}
 }
 
-// run walks the phases. A nil error means the review committed to the
-// answers as resolved; the caller owns the write.
+// run walks the phases. A nil error means the review committed and
+// flow.rendered holds the confirmed bytes; the caller owns the write.
 func (f *projectFlow) run() error {
 	if err := f.w.Wizard(f.start()...); err != nil {
 		return err
@@ -68,32 +58,27 @@ func (f *projectFlow) run() error {
 		return err
 	}
 	if f.write {
-		// Styled mode already rendered through the confirmation's
-		// validation; this is the same idempotent pass, and the only one
-		// accessible mode gets (line confirms cannot run validators).
+		// Styled already rendered through the confirm's Validate; line
+		// confirms cannot run validators, so this pass settles both modes.
 		return f.render()
 	}
 	return nil
 }
 
-// reseed is the hosting choice's consequence: the chosen model decides
-// which environment seeds the answers. Running it as plain Go the moment
-// the first phase closes is what makes it safe — no later answer exists
-// yet for it to stomp, and the phase can never be revisited mid-form.
+// reseed lets the chosen hosting model decide which environment seeds the
+// answers. It runs the moment phase one closes: no later answer exists yet
+// for it to stomp, and the phase can never be revisited mid-form.
 func (f *projectFlow) reseed() {
 	f.a.Source = f.a.DefaultSource()
 	f.a.ApplySource(f.existing)
 	if len(f.a.SeedUsers) == 0 {
-		// The fresh roster's first member is the admin holding the admin
-		// mailbox; a seeded roster keeps the file's groups.
-		f.a.Users[0].Admin = true
+		f.a.Users[0].Admin = true // the fresh roster's first member is the admin
 	}
 }
 
-// start is phase one. The hosting choice is a phase rather than a group
-// inside the project form because its answer reseeds everything the later
-// prompts bind: back-navigation into it could only either stomp those
-// answers or pretend the reseed never mattered.
+// start is phase one. The hosting choice is a phase, not a group: its
+// answer reseeds everything the later prompts bind, so a form must not
+// offer back-navigation into it.
 func (f *projectFlow) start() []forms.Step {
 	a := f.a
 	options := make([]huh.Option[project.Hosting], 0, len(project.HostingOptions))
@@ -104,9 +89,8 @@ func (f *projectFlow) start() []forms.Step {
 	return []forms.Step{{
 		Title: "Hosting",
 		Fields: func() []huh.Field {
-			// dev is intentionally automatic: it is a complete local
-			// environment, not a second deployment target the user has to
-			// configure, so the hosting choice is the only interaction.
+			// dev is intentionally automatic: a complete local environment,
+			// not a second deployment target to configure.
 			return []huh.Field{
 				huh.NewSelect[project.Hosting]().
 					Title("Where will this family cloud live?").
@@ -118,8 +102,6 @@ func (f *projectFlow) start() []forms.Step {
 	}}
 }
 
-// project is phase two: everything else, in the order the decisions
-// depend on each other.
 func (f *projectFlow) project() []forms.Step {
 	steps := []forms.Step{f.yourProject(), f.identity()}
 	steps = append(steps, f.hostnames()...)
@@ -280,10 +262,9 @@ func (f *projectFlow) family() []forms.Step {
 		},
 	}
 
-	// One stage per member slot. The count select writes a.UserCount
-	// through its native accessor, so in styled mode the member stages
-	// appear and vanish as the cursor moves, and a stage past the answered
-	// size simply does not exist: never rendered, never tabbed into.
+	// One stage per member slot; a stage past the answered count never
+	// renders. The select writes a.UserCount natively, so in styled mode
+	// the member stages appear and vanish as the cursor moves.
 	for i := 0; i < project.MaxUsers; i++ {
 		u := &a.Users[i]
 		steps = append(steps, forms.Step{
@@ -346,10 +327,8 @@ func (f *projectFlow) remote() forms.Step {
 	}
 }
 
-// resolve settles phase two before the review shows anything: EOF guards
-// for the fields that had to be answered, then project.Answers.Resolve —
-// derive-from-blank plus normalization. Checks run on settled values, so
-// the review can only ever be shown what the writer can produce.
+// resolve settles phase two before the review shows anything: EOF guards,
+// the model's derive-from-blank Resolve, then checks on settled values.
 func (f *projectFlow) resolve() error {
 	a := f.a
 	if err := requireAnswered("Project name", a.ProjectName); err != nil {
@@ -377,8 +356,7 @@ func (f *projectFlow) resolve() error {
 	if err := requireAnswered("Server address (IP or hostname for SSH)", a.RemoteHost); err != nil {
 		return err
 	}
-	keeping := a.KeepUsers && a.ShowKeepUsers()
-	if !keeping {
+	if !a.KeepUsers || !a.ShowKeepUsers() {
 		for i := 0; i < min(a.VisibleUserCount(), len(a.Users)); i++ {
 			if err := requireAnswered(fmt.Sprintf("Family member %d login id", i+1), a.Users[i].ID); err != nil {
 				return err
@@ -390,10 +368,8 @@ func (f *projectFlow) resolve() error {
 
 // review is phase three and the write gate: the summary of the RESOLVED
 // answers, then one confirmation whose validation is the real render —
-// confirming can only approve what the writer can produce, and a failure
-// keeps the user in the form (back is one keystroke away) instead of
-// aborting the wizard. The admin-grant question lives here too: it can
-// only be judged once the logins it names are settled.
+// a failure keeps the user in the form instead of aborting the wizard.
+// The admin-grant question lives here: it needs settled logins to name.
 func (f *projectFlow) review() []forms.Step {
 	a := f.a
 	return []forms.Step{
@@ -428,10 +404,8 @@ func (f *projectFlow) review() []forms.Step {
 	}
 }
 
-// render normalizes the answers and produces the exact bytes the command
-// writes, so the confirmed review and the written file can never differ.
-// run calls it once the review commits; it is idempotent, so the styled
-// confirmation's validating pass and this one cannot disagree.
+// render produces the exact bytes the command writes, so the confirmed
+// review and the written file can never differ.
 func (f *projectFlow) render() error {
 	f.a.Normalize()
 	data, err := f.a.ToSpec(f.existing.Shared).YAML()

@@ -46,9 +46,8 @@ func TestWizardAccessibleRunsStepsInOrderHonoringHide(t *testing.T) {
 }
 
 func TestWizardAccessibleHideIsJudgedAtStepEntry(t *testing.T) {
-	// A plain-bound input answers step one; step two's Hide reads that
-	// value at entry. No change hook involved: line mode settles each
-	// group before the next is judged.
+	// Line mode settles each group before the next is judged: no change
+	// hook is needed for step one's answer to hide step two.
 	s, _ := lines("yes\n")
 
 	reached := false

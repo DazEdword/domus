@@ -35,9 +35,6 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 	if !flow.write {
 		return nil, forms.ErrAborted
 	}
-
-	// flow.run rendered exactly the bytes the review confirmed; writing
-	// what was never rendered is not a thing that gets this far.
 	if _, err := project.WriteSpec(cfg, paths, flow.rendered); err != nil {
 		return nil, err
 	}
@@ -80,11 +77,9 @@ func (w *projectWizard) guardedInput(title string, value *string, check func(str
 	})
 }
 
-// suggestionInput is a prompt whose blank answer accepts the generated
-// suggestion: the placeholder shows it live (huh re-evaluates the func
-// whenever the bound struct changes) and project.Answers.Resolve takes it
-// at the phase boundary. A typed value must satisfy check, when one is
-// given; a pre-filled answer from the file survives a blank Enter.
+// suggestionInput prompts a derive-from-blank answer: the placeholder shows
+// live what project.Answers.Resolve will take when the field is left empty;
+// a typed value must satisfy check (when given).
 func (w *projectWizard) suggestionInput(title string, value *string, suggest func() string, bindings any, check func(string) error) *huh.Input {
 	in := w.Input(title, value).
 		Placeholder(suggest()).PlaceholderFunc(suggest, bindings)

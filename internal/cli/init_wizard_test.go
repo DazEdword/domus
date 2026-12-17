@@ -20,9 +20,9 @@ import (
 // invisible-default input) lives in internal/forms and is pinned by its
 // own tests. These cover what this package adds on top of it.
 
-// TestRunCancelledContextAbortsEveryForm pins requirement #1: a cancelled
-// context (SIGINT from main's signal.NotifyContext) aborts the wizard at
-// the very next form boundary — no terminal IO, no writes.
+// TestRunCancelledContextAbortsEveryForm pins: a cancelled context (SIGINT
+// from main's signal.NotifyContext) aborts at the very next form boundary —
+// no terminal IO, no writes.
 func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -36,12 +36,9 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	assert.NoFileExists(t, paths.ProjectFile, "a cancelled wizard never writes project.yaml")
 }
 
-// TestSuggestionInputKeepsAndDerives pins the prompt-layer half of the
-// derive-from-blank contract: a blank keeps a pre-filled answer, a typed
-// answer overrides, junk survives the line reader (huh's accessible
-// runner returns whatever it last read) only to be refused by the
-// belt-and-braces project.Spec guard — and a blank on an empty field is
-// nothing until Resolve applies the live suggestion.
+// TestSuggestionInputKeepsAndDerives pins the prompt half of the
+// derive-from-blank contract: blank keeps a pre-filled answer or takes
+// nothing yet, typed wins, junk survives to be refused by Spec.Validate.
 func TestSuggestionInputKeepsAndDerives(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
 	slug := func(a *project.Answers) *huh.Input {
@@ -130,8 +127,7 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 }
 
 // TestAdminGrantQuestionRidesTheReviewPhase pins the phase move: a roster
-// whose every member declined the Administrator confirm is caught after
-// Resolve settled the logins, and the grant answer lands on the first one.
+// with no admin is caught after Resolve settled the logins it names.
 func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,
@@ -162,10 +158,9 @@ func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
 	assert.Contains(t, users[0].Groups, "admin", "the grant reaches the built roster")
 }
 
-// TestEOFLeavesThePhaseGuardsToRefuse pins the dead-terminal path across
-// whole phases: line prompts answer EOF with the current value, so an
-// unanswered required field surfaces as the inter-phase guard refusing to
-// settle — never as a silently blank project.yaml.
+// TestEOFLeavesThePhaseGuardsToRefuse pins the dead-terminal path: line
+// prompts answer EOF with the current value, so the phase guards refuse —
+// never a silently blank project.yaml.
 func TestEOFLeavesThePhaseGuardsToRefuse(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,

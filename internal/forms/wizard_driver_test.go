@@ -12,26 +12,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// pumper drives a styled form like bubbletea: messages queue, commands
+// driver runs a styled form like bubbletea would: messages queue, commands
 // run off-line (timer blinks are out of scope), results feed back through
-// Update. A self-sustaining chain never drains the queue — this is the
-// deterministic render-storm detector.
-type pumper struct {
-	form  *huh.Form
-	queue []tea.Msg
-	pumps int
+// Update. A self-sustaining chain never drains the queue — the budget is
+// the deterministic render-storm detector.
+type driver struct {
+	form   *huh.Form
+	queue  []tea.Msg
+	cycles int
 }
 
-func newPumper(t *testing.T, s *Session, steps []Step) *pumper {
+func newDriver(t *testing.T, s *Session, steps []Step) *driver {
 	t.Helper()
 	form, ok := s.styledForm(steps)
 	require.True(t, ok, "steps must produce a form")
-	p := &pumper{form: form}
-	p.run(t, form.Init())
-	return p
+	d := &driver{form: form}
+	d.run(t, form.Init())
+	return d
 }
 
-func (p *pumper) run(t *testing.T, cmd tea.Cmd) {
+func (d *driver) run(t *testing.T, cmd tea.Cmd) {
 	t.Helper()
 	if cmd == nil {
 		return
@@ -49,33 +49,33 @@ func (p *pumper) run(t *testing.T, cmd tea.Cmd) {
 	}
 	if batch, ok := msg.(tea.BatchMsg); ok {
 		for _, c := range batch {
-			p.run(t, c)
+			d.run(t, c)
 		}
 		return
 	}
-	p.queue = append(p.queue, msg)
+	d.queue = append(d.queue, msg)
 }
 
 // settle drains within a budget; exhaustion means the form feeds itself.
-func (p *pumper) settle(t *testing.T, budget int) bool {
+func (d *driver) settle(t *testing.T, budget int) bool {
 	t.Helper()
-	for p.pumps < budget && len(p.queue) > 0 {
-		msg := p.queue[0]
-		p.queue = p.queue[1:]
-		p.pumps++
-		m, cmd := p.form.Update(msg)
+	for d.cycles < budget && len(d.queue) > 0 {
+		msg := d.queue[0]
+		d.queue = d.queue[1:]
+		d.cycles++
+		m, cmd := d.form.Update(msg)
 		f, ok := m.(*huh.Form)
 		require.True(t, ok)
-		p.form = f
-		p.run(t, cmd)
+		d.form = f
+		d.run(t, cmd)
 	}
-	return len(p.queue) == 0
+	return len(d.queue) == 0
 }
 
-func (p *pumper) key(t *testing.T, msg tea.Msg) {
+func (d *driver) key(t *testing.T, msg tea.Msg) {
 	t.Helper()
-	p.queue = append(p.queue, msg)
-	require.True(t, p.settle(t, 3000), "form must settle after a keypress")
+	d.queue = append(d.queue, msg)
+	require.True(t, d.settle(t, 3000), "form must settle after a keypress")
 }
 
 func press(code rune) tea.Msg {
@@ -86,10 +86,9 @@ func shift(code rune) tea.Msg {
 	return tea.KeyPressMsg{Code: code, Mod: tea.ModShift}
 }
 
-// TestStyledFormSettlesAfterNavigation pumps the wizard's exact field
-// shapes: native-bound selects flipping per-key hides, live placeholder
-// and note funcs bound to a struct the fields write through. If any eval
-// fed the message loop, the pump never settles.
+// TestStyledFormSettlesAfterNavigation drives the wizard's exact field
+// shapes: native selects flipping per-key hides, live funcs bound to a
+// struct the fields write through.
 func TestStyledFormSettlesAfterNavigation(t *testing.T) {
 	s := New(context.Background(), Options{})
 
@@ -143,24 +142,24 @@ func TestStyledFormSettlesAfterNavigation(t *testing.T) {
 		}},
 	}
 
-	p := newPumper(t, s, steps)
+	d := newDriver(t, s, steps)
 
-	p.key(t, press('a'))
-	p.key(t, press('b'))
-	p.key(t, press(tea.KeyTab))  // field: name -> slug
-	p.key(t, press(tea.KeyTab))  // group: hosting select
-	p.key(t, press(tea.KeyDown)) // select: cursor to vps — accessor writes through
-	p.key(t, press(tea.KeyUp))   // select: cursor back
-	p.key(t, press(tea.KeyTab))  // group: members select
-	p.key(t, press(tea.KeyDown)) // count 2 -> 3: member 3 becomes walkable
-	p.key(t, press(tea.KeyUp))   // count back to 2: member 3 hides again
-	p.key(t, shift(tea.KeyTab))  // back into the previous group
-	p.key(t, press(tea.KeyTab))  // forward past the hidden custom group
-	p.key(t, press(tea.KeyTab))  // members -> member 2
-	p.key(t, press(tea.KeyTab))  // member 2 -> review
-	p.key(t, press(tea.KeyTab))  // review: submit
+	d.key(t, press('a'))
+	d.key(t, press('b'))
+	d.key(t, press(tea.KeyTab))  // field: name -> slug
+	d.key(t, press(tea.KeyTab))  // group: hosting select
+	d.key(t, press(tea.KeyDown)) // select: cursor to vps — accessor writes through
+	d.key(t, press(tea.KeyUp))   // select: cursor back
+	d.key(t, press(tea.KeyTab))  // group: members select
+	d.key(t, press(tea.KeyDown)) // count 2 -> 3: member 3 becomes walkable
+	d.key(t, press(tea.KeyUp))   // count back to 2: member 3 hides again
+	d.key(t, shift(tea.KeyTab))  // back into the previous group
+	d.key(t, press(tea.KeyTab))  // forward past the hidden custom group
+	d.key(t, press(tea.KeyTab))  // members -> member 2
+	d.key(t, press(tea.KeyTab))  // member 2 -> review
+	d.key(t, press(tea.KeyTab))  // review: submit
 	assert.Equal(t, "homelab", m.Hosting, "cursor returned to the original option")
 	assert.Equal(t, 2, m.Count, "the last cursor position settled the count")
 
-	require.True(t, p.settle(t, 3000), "idle form must not self-feed")
+	require.True(t, d.settle(t, 3000), "idle form must not self-feed")
 }
