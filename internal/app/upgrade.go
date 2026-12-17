@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
 	"github.com/dazedword/domus/internal/state"
 )
@@ -37,6 +39,14 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 	}
 	stale := st.AssetsVersion != s.Version
 
+	// Repo-owned image pins: which project.yaml images this build moves forward,
+	// and which it leaves because the operator customized them. Diffed against
+	// the last-sync baseline so untouched defaults bump and overrides stick.
+	changes, preserved, err := planPinMoves(s, st)
+	if err != nil {
+		return err
+	}
+
 	if opts.Check {
 		if st.AssetsVersion == "" {
 			s.UI.Note("No scaffold baseline yet — run 'domus upgrade' to record one.")
@@ -45,6 +55,7 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 		} else {
 			s.UI.Success("Scaffold matches CLI version " + s.Version)
 		}
+		reportPins(s.UI, changes, preserved, true)
 		drift, err := svc.Check(nil)
 		for _, d := range drift {
 			s.UI.Warn(d.Message())
@@ -62,12 +73,32 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 		return err
 	}
 
+	// Bump the operator's pins BEFORE rendering so this same pass emits the new
+	// images (and any version-coupled wiring) into deploy/. Surgical edit only —
+	// comments and every other section are preserved.
+	if err := project.WriteImagePins(s.Paths.ProjectFile, changes); err != nil {
+		return err
+	}
+
 	firstRun := st.AssetsVersion == "" && len(st.Managed) == 0
 	res, err := svc.GenerateAll(render.ApplyOptions{Force: opts.Force, Adopt: opts.AdoptAll})
 	if err != nil {
 		return err
 	}
 
+	// Record the converged defaults so the next upgrade can tell an untouched
+	// pin from a deliberate override. Re-load: GenerateAll just rewrote the
+	// managed hashes in this file.
+	st, err = state.Load(s.Paths.StateFile)
+	if err != nil {
+		return err
+	}
+	st.Images = project.DefaultImages()
+	if err := st.Save(s.Paths.StateFile); err != nil {
+		return err
+	}
+
+	reportPins(s.UI, changes, preserved, false)
 	s.UI.ShowUpgradeSummary(res)
 	s.UI.ShowConflicts(res.Conflicts)
 	if firstRun {
@@ -77,6 +108,38 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 		s.UI.Note("Review the refreshed files with 'git diff' before committing.")
 	}
 	return nil
+}
+
+// planPinMoves loads the operator's current pins and diffs them against the
+// recorded baseline and this build's repo-owned defaults.
+func planPinMoves(s *Session, st *state.State) ([]project.PinChange, []string, error) {
+	proj, err := s.ConfigService().Load(s.Paths.ProjectFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	changes, preserved := project.PlanImagePins(
+		project.ImagesMap(proj.Shared.Images), st.Images, project.DefaultImages())
+	return changes, preserved, nil
+}
+
+func reportPins(ui UI, changes []project.PinChange, preserved []string, dry bool) {
+	if len(changes) == 0 && len(preserved) == 0 {
+		return
+	}
+	verb := "Updated"
+	if dry {
+		verb = "Would update"
+	}
+	for _, c := range changes {
+		if c.NewlySet {
+			ui.Success(fmt.Sprintf("%s image pin %s = %s (newly bundled service)", verb, c.Key, c.To))
+			continue
+		}
+		ui.Success(fmt.Sprintf("%s image pin %s: %s -> %s", verb, c.Key, c.From, c.To))
+	}
+	if len(preserved) > 0 {
+		ui.Note(fmt.Sprintf("Left %d customized image pin(s) at your value: %s", len(preserved), strings.Join(preserved, ", ")))
+	}
 }
 
 // WarnStaleScaffold is the upgrade gate's cheap, non-blocking cousin:
