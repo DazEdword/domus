@@ -1,10 +1,9 @@
 name: Scorecard
 
 on:
+  # repo-level hygiene, not per-commit correctness
   schedule:
     - cron: "0 6 * * 4"
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions: read-all

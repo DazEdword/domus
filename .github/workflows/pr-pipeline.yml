@@ -5,6 +5,11 @@ on:
 permissions:
   contents: read # called workflows declare their own scopes
 
+concurrency:
+  # cancel superseded runs on the same PR
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     uses: ./.github/workflows/build-and-test.yml
