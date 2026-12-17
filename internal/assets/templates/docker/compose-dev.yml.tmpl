@@ -39,6 +39,13 @@ services:
       {{ $edge }}:
 {{ end }}    volumes:
       - ../configs/caddy/Caddyfile.{{ .Env }}:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      # Force Caddy to mint its internal CA before dependents import it (#1300).
+      test: ["CMD-SHELL", "curl -ks -o /dev/null --resolve {{ .Cfg.Host "auth" }}:443:127.0.0.1 https://{{ .Cfg.Host "auth" }}/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 {{- with index $r "caddy" }}
     deploy:
       resources:
@@ -269,6 +276,30 @@ services:
       - caddy_data:/caddy_data:ro
     environment:
       - REQUESTS_CA_BUNDLE=/caddy_data/caddy/pki/authorities/local/root.crt
+    depends_on:
+      caddy:
+        condition: service_healthy
+    # Rootless 0.9 (gosu drop) can't read Caddy's 0700/600 CA at import and
+    # crash-loops; stage a readable copy before the drop. TomBursch/kitchenowl#1300.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ca="$$REQUESTS_CA_BUNDLE"
+        if [ -n "$$ca" ]; then
+          i=0
+          while [ ! -f "$$ca" ] && [ "$$i" -lt 180 ]; do
+            sleep 1
+            i=$$((i+1))
+          done
+          if [ -f "$$ca" ]; then
+            cp "$$ca" /tmp/domus-caddy-ca.crt && chmod 0644 /tmp/domus-caddy-ca.crt
+            export REQUESTS_CA_BUNDLE=/tmp/domus-caddy-ca.crt
+          fi
+        fi
+        exec ./entrypoint.sh "$$@"
+      - domus-ca-stage
+    command: ["wsgi.ini", "--gevent", "200", "--max-fd", "1048576"] # image CMD (entrypoint override nulls it)
 {{- with index $r "kitchenowl-back" }}
     deploy:
       resources:
@@ -280,7 +311,7 @@ services:
   kitchenowl-web:
     restart: no
     ports:
-      - "8090:80"
+      - "8090:8080"
 {{- with index $r "kitchenowl-web" }}
     deploy:
       resources:
