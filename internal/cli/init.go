@@ -18,14 +18,11 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 		Short: "Generate the fundamental project.yaml (first onboarding step, before deploy setup)",
 		Long: `Interactive setup that writes project.yaml — the source of truth every other
 command consumes. Name your project — the machine slug is generated from
-the name you give (prefilled, editable) — choose a
+the name you give (suggested live, editable) — choose a
 hosting model (homelab or VPS), your domain, mail, family users, and
 backups; existing project.yaml values load into the forms, so
-re-running means review, not re-typing. Ctrl+C cancels anytime — nothing is
-written. Requires an interactive terminal; without one the command prints how to
-create project.yaml by hand instead of running the wizard.
---plain (or DOMUS_PLAIN=1) switches to huh's accessibility mode: one
-ANSI-free line prompt per question, screen-reader and dumb-terminal friendly.
+re-running means review, not re-typing.
+
 Runs anywhere: without an existing project.yaml it starts from the built-in
 defaults (image pins + shared infrastructure), and re-running edits the
 existing file idempotently.`,

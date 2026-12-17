@@ -66,7 +66,7 @@ domus/
 │   │   ├── config_wizard.go           # the `config set` wizard (huh forms)
 │   │   ├── init.go                    # init: gate + receipt around the project wizard
 │   │   ├── init_wizard.go             # the `init` wizard (huh forms -> project spec)
-│   │   ├── init_sections.go           # init form sections
+│   │   ├── init_sections.go           # init wizard
 │   │   ├── env.go                     # env list|get|activate|generate (gcloud-style)
 │   │   ├── deploy.go                  # deploy up|down|destroy|logs|ps|shell|setup|bootstrap (verbs only)
 │   │   ├── onboard.go                 # onboard: flags, walk selection, stageRunner (verbs + wizard closure)
@@ -125,7 +125,8 @@ domus/
 │   │   ├── bootstrap.go               # first-startup automated steps
 │   │   └── *_test.go
 │   ├── forms/
-│   │   ├── forms.go                   # Shared huh wizard machinery (init + config set): theme, keymap, a11y
+│   │   ├── forms.go                   # Shared huh session machinery (init + config set): theme, keymap, a11y
+│   │   ├── wizard.go
 │   │   └── forms_test.go
 │   ├── project/                       # what a project IS: location + source of truth
 │   │   ├── project.go                 # marker, upward discovery, the path vocabulary

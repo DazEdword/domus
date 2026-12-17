@@ -93,9 +93,37 @@ func (s *Session) Group(title string, fields ...huh.Field) error {
 	return err
 }
 
+// PlainHint decorates a prompt title with what a blank Enter answers with.
+// Line prompts print nothing but the title, so without this the loaded
+// answers and suggestions are invisible in plain mode.
+func (s *Session) PlainHint(title, value string) string {
+	if s.opts.Accessible && strings.TrimSpace(value) != "" {
+		return title + " [" + value + "]"
+	}
+	return title
+}
+
+// PlainChoice marks which option a select line prompt already holds; the
+// numbered list otherwise gives no hint what Enter answers.
+func (s *Session) PlainChoice(label string, current bool) string {
+	if s.opts.Accessible && current {
+		return label + " (current)"
+	}
+	return label
+}
+
+// PlainDescribe carries field text that line prompts never render: styled
+// forms show each field's Description, plain runs print titles only.
+func (s *Session) PlainDescribe(title, description string) string {
+	if s.opts.Accessible && strings.TrimSpace(description) != "" {
+		return title + "\n" + description
+	}
+	return title
+}
+
 // Input is a titled text field whose current value doubles as its default.
 func (s *Session) Input(title string, value *string) *huh.Input {
-	return huh.NewInput().Title(title).Value(value)
+	return huh.NewInput().Title(s.PlainHint(title, *value)).Value(value)
 }
 
 // RequiredInput refuses to advance on an empty answer — except in

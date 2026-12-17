@@ -390,7 +390,7 @@ func TestProjectSlugFromName(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := projectSlugFrom(tc.name)
+			got := SlugFrom(tc.name)
 			assert.Equal(t, tc.want, got)
 			if got != "" {
 				require.NoError(t, ValidateSlug(got), "derived slug %q must pass validation", got)
@@ -399,12 +399,12 @@ func TestProjectSlugFromName(t *testing.T) {
 		})
 	}
 	t.Run("overlong names are capped at the pattern limit", func(t *testing.T) {
-		got := projectSlugFrom(strings.Repeat("a", 100))
+		got := SlugFrom(strings.Repeat("a", 100))
 		assert.Len(t, got, 63)
 		require.NoError(t, ValidateSlug(got))
 	})
 	t.Run("cap never leaves a trailing separator", func(t *testing.T) {
-		got := projectSlugFrom(strings.Repeat("a", 62) + " b")
+		got := SlugFrom(strings.Repeat("a", 62) + " b")
 		require.NoError(t, ValidateSlug(got), "slug %q must pass after the cap trims", got)
 	})
 }

@@ -60,9 +60,7 @@ documented file (workspaces.yaml beside it is not touched).
 user config file: existing values load into the forms,
 unset keys (and a missing file) suggest the
 documented defaults, and after one review the whole file is written
-with its per-key comments. Ctrl+C cancels anytime — nothing is
-written; without a terminal the command prints the non-interactive
-paths instead of half-running the wizard.
+with its per-key comments.
 
 With 'key value', edits just that one key and rewrites the file:
   domus config set theme dark
