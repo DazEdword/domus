@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # only the latest scan per PR/branch matters
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     name: CodeQL (Go)
