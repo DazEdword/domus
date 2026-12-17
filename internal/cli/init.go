@@ -18,7 +18,7 @@ func newInitCommand(root *RootCommand) *cobra.Command {
 		Short: "Generate the fundamental project.yaml (first onboarding step, before deploy setup)",
 		Long: `Interactive setup that writes project.yaml — the source of truth every other
 command consumes. Name your project — the machine slug is generated from
-the name you give (prefilled, editable) — choose a
+the name you give (suggested live, editable) — choose a
 hosting model (homelab or VPS), your domain, mail, family users, and
 backups; existing project.yaml values load into the forms, so
 re-running means review, not re-typing.

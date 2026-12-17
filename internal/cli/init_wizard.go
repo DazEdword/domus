@@ -29,20 +29,15 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 	answers := project.NewAnswers(existing)
 	seedTimezone(answers, existing)
 	flow := newProjectFlow(w, answers, existing)
-	if err := w.Wizard(flow.steps()...); err != nil {
+	if err := flow.run(); err != nil {
 		return nil, err
 	}
 	if !flow.write {
 		return nil, forms.ErrAborted
 	}
-	if flow.rendered == nil {
-		// Defensive: the review stage caches the bytes the confirmation
-		// validated; render before the writer sees an empty hand.
-		if err := flow.render(); err != nil {
-			return nil, err
-		}
-	}
 
+	// flow.run rendered exactly the bytes the review confirmed; writing
+	// what was never rendered is not a thing that gets this far.
 	if _, err := project.WriteSpec(cfg, paths, flow.rendered); err != nil {
 		return nil, err
 	}
@@ -85,8 +80,21 @@ func (w *projectWizard) guardedInput(title string, value *string, check func(str
 	})
 }
 
-// slugInput guards the project slug: compose project name, /opt/<slug>,
-// volume prefix.
-func (w *projectWizard) slugInput(title string, value *string) *huh.Input {
-	return w.guardedInput(title, value, project.ValidateSlug)
+// suggestionInput is a prompt whose blank answer accepts the generated
+// suggestion: the placeholder shows it live (huh re-evaluates the func
+// whenever the bound struct changes) and project.Answers.Resolve takes it
+// at the phase boundary. A typed value must satisfy check, when one is
+// given; a pre-filled answer from the file survives a blank Enter.
+func (w *projectWizard) suggestionInput(title string, value *string, suggest func() string, bindings any, check func(string) error) *huh.Input {
+	in := w.Input(title, value).
+		Placeholder(suggest()).PlaceholderFunc(suggest, bindings)
+	if check == nil {
+		return in
+	}
+	return in.Validate(func(v string) error {
+		if strings.TrimSpace(v) == "" {
+			return nil
+		}
+		return check(v)
+	})
 }

@@ -51,10 +51,6 @@ type Session struct {
 
 	// lines is the shared line-at-a-time stdin source (see lineReader).
 	lines *lineReader
-
-	// syncs holds deferred derivations registered by fields whose huh
-	// accessor must stay untouched (see SyncSelect).
-	syncs map[huh.Field]func()
 }
 
 // New starts a session.

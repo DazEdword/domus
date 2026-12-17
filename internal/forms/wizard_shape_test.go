@@ -67,7 +67,7 @@ func TestStyledFormOneGroupPerPromptedStage(t *testing.T) {
 		{Title: "A", Fields: func() []huh.Field { return []huh.Field{s.Input("q1", &v)} }},
 		{Title: "no fields"},
 		{Title: "empty fields", Fields: func() []huh.Field { return []huh.Field{} }},
-		{Title: "B", Skip: func() bool { return true }, Fields: func() []huh.Field { return []huh.Field{s.Input("q2", &v)} }},
+		{Title: "B", Hide: func() bool { return true }, Fields: func() []huh.Field { return []huh.Field{s.Input("q2", &v)} }},
 		{Title: "C", Fields: func() []huh.Field { return []huh.Field{s.Input("q3", &v)} }},
 	}
 
@@ -90,7 +90,7 @@ func TestStyledFormHideAndBackTrackAnswers(t *testing.T) {
 			i := i
 			steps = append(steps, Step{
 				Title:  "member",
-				Skip:   func() bool { return i >= count },
+				Hide:   func() bool { return i >= count },
 				Fields: func() []huh.Field { return []huh.Field{s.Input("m"+string(rune('0'+i)), &names[i])} },
 			})
 		}

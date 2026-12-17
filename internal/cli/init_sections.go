@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"charm.land/huh/v2"
@@ -13,10 +12,10 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// requireAnswered is the shared stage guard for a required field: a
-// dead terminal (EOF, Ctrl+C) closes a huh group leaving the stored value
-// untouched, so every RequiredInput screen verifies an answer actually
-// arrived rather than proceeding on a blank it never got.
+// requireAnswered is the inter-phase guard for a required field: a dead
+// terminal (EOF, Ctrl+C) closes a huh group leaving the stored value
+// untouched, so every required field verifies an answer actually arrived
+// rather than proceeding on a blank it never got.
 func requireAnswered(field, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("input closed while answering %q", field)
@@ -25,111 +24,110 @@ func requireAnswered(field, value string) error {
 }
 
 // projectFlow is one init wizard run: the answers model, the existing
-// project.yaml seeding it, and the mirrors the prompts bind. It turns the
-// wizard into an ordered list of stages (forms.Step) that styled runs
-// navigate back and forth through and accessible runs walk forward, the
-// derivations riding along identically either way.
+// project.yaml seeding it, and the three form phases the run walks —
+// hosting, project, review — with plain Go settling consequences at the
+// boundaries between them.
+//
+// Reactivity is pull-based throughout: sections appear and vanish through
+// huh's hide funcs, suggestions and prompts refresh through huh's live
+// funcs bound to the answers, and every derive-from-blank answer lands in
+// project.Answers.Resolve at the phase boundary. Nothing hooks field
+// writes, so styled and accessible runs derive identically.
 type projectFlow struct {
 	w        *projectWizard
 	a        *project.Answers
 	existing *config.Project
 
-	// Values Answers stores as types huh cannot bind directly: the hosting
-	// choice and the family size arrive as strings.
-	hosting string
-	count   string
-
 	// Review outputs: the confirmation and the YAML the confirmation
 	// validated — writing what was never rendered is not a thing.
 	write    bool
 	rendered []byte
-
-	// Derivation bookkeeping. Generated fields follow their source until
-	// the user types over them, exactly as the section boundaries did in
-	// the linear flow: a name regenerates an untouched slug, the admin
-	// mailbox carries to a fresh first member, a display name builds a
-	// login id.
-	seeded     bool
-	prevName   string
-	firstUser  bool
-	u0EmailSet bool
-	userPrev   [project.MaxUsers]string
 }
 
-// newProjectFlow primes the derivations the linear flow always ran at its
-// first boundaries — the untouched hosting choice still applies its source
-// environment, an empty slug/realm generates from the seeded name — so a
-// prompt never shows a state the model has not reached.
 func newProjectFlow(w *projectWizard, a *project.Answers, existing *config.Project) *projectFlow {
 	if len(a.Users) < project.MaxUsers {
 		a.Users = make([]project.UserAnswer, project.MaxUsers)
 	}
-	f := &projectFlow{
-		w: w, a: a, existing: existing,
-		hosting:  string(a.Hosting),
-		count:    strconv.Itoa(a.VisibleUserCount()),
-		write:    true,
-		prevName: a.ProjectName,
-	}
-	f.syncName()
-	f.applyHosting()
-	for i, u := range a.Users {
-		f.userPrev[i] = u.Name
-	}
-	f.seedFirstUser()
-	return f
+	return &projectFlow{w: w, a: a, existing: existing, write: true}
 }
 
-// steps is the whole wizard in presentation order.
-func (f *projectFlow) steps() []forms.Step {
-	steps := []forms.Step{f.yourProject(), f.start(), f.identity()}
+// run walks the phases. A nil error means the review committed to the
+// answers as resolved; the caller owns the write.
+func (f *projectFlow) run() error {
+	if err := f.w.Wizard(f.start()...); err != nil {
+		return err
+	}
+	f.reseed()
+	if err := f.w.Wizard(f.project()...); err != nil {
+		return err
+	}
+	if err := f.resolve(); err != nil {
+		return err
+	}
+	if err := f.w.Wizard(f.review()...); err != nil {
+		return err
+	}
+	if f.write {
+		// Styled mode already rendered through the confirmation's
+		// validation; this is the same idempotent pass, and the only one
+		// accessible mode gets (line confirms cannot run validators).
+		return f.render()
+	}
+	return nil
+}
+
+// reseed is the hosting choice's consequence: the chosen model decides
+// which environment seeds the answers. Running it as plain Go the moment
+// the first phase closes is what makes it safe — no later answer exists
+// yet for it to stomp, and the phase can never be revisited mid-form.
+func (f *projectFlow) reseed() {
+	f.a.Source = f.a.DefaultSource()
+	f.a.ApplySource(f.existing)
+	if len(f.a.SeedUsers) == 0 {
+		// The fresh roster's first member is the admin holding the admin
+		// mailbox; a seeded roster keeps the file's groups.
+		f.a.Users[0].Admin = true
+	}
+}
+
+// start is phase one. The hosting choice is a phase rather than a group
+// inside the project form because its answer reseeds everything the later
+// prompts bind: back-navigation into it could only either stomp those
+// answers or pretend the reseed never mattered.
+func (f *projectFlow) start() []forms.Step {
+	a := f.a
+	options := make([]huh.Option[project.Hosting], 0, len(project.HostingOptions))
+	for _, option := range project.HostingOptions {
+		options = append(options, huh.NewOption(option.Label, option.Hosting).
+			Selected(option.Hosting == a.Hosting))
+	}
+	return []forms.Step{{
+		Title: "Hosting",
+		Fields: func() []huh.Field {
+			// dev is intentionally automatic: it is a complete local
+			// environment, not a second deployment target the user has to
+			// configure, so the hosting choice is the only interaction.
+			return []huh.Field{
+				huh.NewSelect[project.Hosting]().
+					Title("Where will this family cloud live?").
+					Description("The choice decides DNS, TLS, and backups — the comparison is here:\n→ " + app.DocsHosting).
+					Value(&a.Hosting).
+					Options(options...),
+			}
+		},
+	}}
+}
+
+// project is phase two: everything else, in the order the decisions
+// depend on each other.
+func (f *projectFlow) project() []forms.Step {
+	steps := []forms.Step{f.yourProject(), f.identity()}
 	steps = append(steps, f.hostnames()...)
 	steps = append(steps, f.mail()...)
 	steps = append(steps, f.family()...)
 	steps = append(steps, f.backups()...)
-	steps = append(steps, f.remote(), f.review())
+	steps = append(steps, f.remote())
 	return steps
-}
-
-// syncName regenerates the derived fields a project rename owns: the slug
-// and the realm follow while they are still what generation produced.
-func (f *projectFlow) syncName() {
-	f.a.GenerateSlug(f.prevName)
-	f.a.GenerateRealm(f.prevName)
-	f.prevName = f.a.ProjectName
-}
-
-// applyHosting is the source-of-truth sync: the chosen hosting model
-// decides which environment seeds the answers. Re-selecting the same
-// model does nothing — peeking at the menu must not stomp later edits.
-func (f *projectFlow) applyHosting() {
-	a := f.a
-	if f.seeded && a.Hosting == project.Hosting(f.hosting) {
-		return
-	}
-	a.Hosting = project.Hosting(f.hosting)
-	a.Source = a.DefaultSource()
-	a.ApplySource(f.existing)
-	f.count = strconv.Itoa(a.VisibleUserCount())
-	f.seeded = true
-	f.seedFirstUser()
-}
-
-// seedFirstUser keeps the fresh roster's first member the admin holding
-// the admin mailbox: the prefill the linear flow applied when the family
-// section was reached, now applied whenever its inputs move. Later
-// overrides stick: a typed login id or mailbox ends the follow.
-func (f *projectFlow) seedFirstUser() {
-	u := &f.a.Users[0]
-	if !f.firstUser && u.ID == "" {
-		u.Admin = true
-		u.Email = f.a.AdminEmail
-		f.firstUser = true
-		return
-	}
-	if u.ID == "" && !f.u0EmailSet {
-		u.Email = f.a.AdminEmail
-	}
 }
 
 func (f *projectFlow) yourProject() forms.Step {
@@ -138,37 +136,9 @@ func (f *projectFlow) yourProject() forms.Step {
 		Title: "Your project",
 		Fields: func() []huh.Field {
 			return []huh.Field{
-				w.SyncInput(w.RequiredInput("Project name", &a.ProjectName), &a.ProjectName, f.syncName),
-				w.slugInput("Project Slug", &a.ProjectSlug).
-					Description("Names /opt/<slug>, the compose project, and every volume. Generated from the project name, feel free to modify."),
-			}
-		},
-		Save: func() error { return requireAnswered("Project name", a.ProjectName) },
-	}
-}
-
-func (f *projectFlow) start() forms.Step {
-	return forms.Step{
-		Title: "project.Hosting and existing configuration",
-		Fields: func() []huh.Field {
-			hostOptions := make([]huh.Option[string], 0, len(project.HostingOptions))
-			for _, option := range project.HostingOptions {
-				hostOptions = append(hostOptions, huh.NewOption(option.Label, string(option.Hosting)).Selected(option.Hosting == f.a.Hosting))
-			}
-			// dev is intentionally automatic: it is a complete local
-			// environment, not a second deployment target the user has to
-			// configure. So it rides along as a note under the hosting
-			// choice instead of a screen of its own — the note is
-			// informational, the select is the only interaction.
-			return []huh.Field{
-				forms.SyncSelect(
-					f.w.Session,
-					huh.NewSelect[string]().
-						Title("Where will this family cloud live?").
-						Description("The choice decides DNS, TLS, and backups — the comparison is here:\n→ "+app.DocsHosting).
-						Value(&f.hosting).
-						Options(hostOptions...),
-					&f.hosting, f.applyHosting),
+				w.RequiredInput("Project name", &a.ProjectName),
+				w.suggestionInput("Project slug", &a.ProjectSlug, a.DefaultSlug, a, project.ValidateSlug).
+					Description("Names /opt/<slug>, the compose project, and every volume. Blank keeps the suggestion the project name generates."),
 			}
 		},
 	}
@@ -176,63 +146,27 @@ func (f *projectFlow) start() forms.Step {
 
 func (f *projectFlow) identity() forms.Step {
 	w, a := f.w, f.a
-	domainDesc := "A top-level domain (example.com) or a subdomain (cloud.example.com).\nYou will need access to its DNS: " + app.DocsDomain
+	hint := "A top-level domain (example.com) or a subdomain (cloud.example.com).\nYou will need access to its DNS: " + app.DocsDomain
+	if a.Hosting == project.HostingHomelab {
+		hint += "\nHomelab certificates answer the deSEC DNS-01 challenge: " + app.DocsDesec
+	}
 
 	return forms.Step{
 		Title: "Identity and network",
 		Fields: func() []huh.Field {
-			hint := domainDesc
-			if a.Hosting == project.HostingHomelab {
-				hint += "\nHomelab certificates answer the deSEC DNS-01 challenge: " + app.DocsDesec
-			}
 			return []huh.Field{
-				w.SyncInput(
-					w.guardedInput("Primary domain", &a.Domain, project.ValidateDomain).Description(hint),
-					&a.Domain, f.prefillAdminEmail),
-				w.Input("Auth realm", &a.Realm).
-					Description("The name shown on login pages."),
-				w.SyncInput(
-					w.guardedInput("Admin email", &a.AdminEmail, project.ValidateEmail).
-						Description("Family admin — owner of certificate notices, backups and support mail."),
-					&a.AdminEmail, f.prefillAcmeEmail),
-				w.guardedInput("TLS registration email", &a.AcmeEmail, project.ValidateEmail).
-					Description("Where the certificate authority sends expiry notices."),
+				w.guardedInput("Primary domain", &a.Domain, project.ValidateDomain).Description(hint),
+				w.suggestionInput("Auth realm", &a.Realm, a.DefaultRealm, a, nil).
+					Description("The name shown on login pages. Blank keeps the project name."),
+				w.suggestionInput("Admin email", &a.AdminEmail, a.DefaultAdminEmail, a, project.ValidateEmail).
+					Description("Family admin — owner of certificate notices, backups and support mail.\nBlank suggests admin@<domain>."),
+				w.suggestionInput("TLS registration email", &a.AcmeEmail, a.DefaultAcmeEmail, a, project.ValidateEmail).
+					Description("Where the certificate authority sends expiry notices. Blank keeps the admin answer."),
 				w.guardedInput("Local timezone", &a.Timezone, project.ValidateTimezone).
 					Description("Where the family lives (e.g. Europe/Madrid)."),
 			}
 		},
-		Save: func() error {
-			if err := requireAnswered("Primary domain", a.Domain); err != nil {
-				return err
-			}
-			a.Normalize()
-			if err := project.ValidateDomain(a.Domain); err != nil {
-				return err
-			}
-			return project.ValidateTimezone(a.Timezone)
-		},
 	}
-}
-
-// prefillAdminEmail is the domain answer's downstream: admin@<domain> is
-// the suggested family admin until a real answer exists (anywhere — the
-// source environment may already have carried one). The fresh first
-// member rides along: its mailbox follows the admin until it is typed
-// over.
-func (f *projectFlow) prefillAdminEmail() {
-	if f.a.AdminEmail == "" {
-		f.a.AdminEmail = "admin@" + strings.ToLower(strings.TrimSpace(f.a.Domain))
-	}
-	f.seedFirstUser()
-}
-
-// prefillAcmeEmail is the admin answer's downstream: the TLS registration
-// suggestion is the admin mailbox until someone says otherwise.
-func (f *projectFlow) prefillAcmeEmail() {
-	if f.a.AcmeEmail == "" {
-		f.a.AcmeEmail = f.a.AdminEmail
-	}
-	f.seedFirstUser()
 }
 
 func (f *projectFlow) hostnames() []forms.Step {
@@ -248,7 +182,7 @@ func (f *projectFlow) hostnames() []forms.Step {
 		},
 		{
 			Title: "Custom service hostnames",
-			Skip:  func() bool { return a.StandardHostnames },
+			Hide:  func() bool { return a.StandardHostnames },
 			Fields: func() []huh.Field {
 				fields := make([]huh.Field, 0, len(a.Subdomains))
 				for i := range a.Subdomains {
@@ -280,7 +214,7 @@ func (f *projectFlow) mail() []forms.Step {
 		},
 		{
 			Title: "Outbound mail deferred",
-			Skip:  func() bool { return a.SMTPEnabled },
+			Hide:  func() bool { return a.SMTPEnabled },
 			Fields: func() []huh.Field {
 				return []huh.Field{
 					huh.NewNote().
@@ -293,12 +227,8 @@ func (f *projectFlow) mail() []forms.Step {
 		},
 		{
 			Title: "SMTP settings",
-			Skip:  func() bool { return !a.ShowSMTPFields() },
+			Hide:  func() bool { return !a.ShowSMTPFields() },
 			Fields: func() []huh.Field {
-				if a.SMTPPort == "" {
-					a.SMTPPort = project.DefaultSMTPPort
-				}
-				a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
 				smtpNote := func() string {
 					return "This wizard prepares the app manifest only (project.yaml) which does not store secrets.\n" +
 						"Instead, the password is collected via 'domus onboard' (and 'domus secrets edit -e " + a.MailEnv() + "')"
@@ -308,17 +238,9 @@ func (f *projectFlow) mail() []forms.Step {
 						Description("Your email server's hostname (e.g. smtp.fastmail.com) or IP.\nProvider endpoints and app-password quirks:\n→ " + app.DocsSMTP),
 					w.guardedInput("SMTP port", &a.SMTPPort, project.ValidatePort).
 						Description("587 (STARTTLS) or 465 (implicit TLS) at most providers."),
-					w.Input("SMTP user / from address", &a.SMTPUser).
-						Placeholder(a.DefaultSMTPUser()).
-						PlaceholderFunc(a.DefaultSMTPUser, a),
+					w.suggestionInput("SMTP user / from address", &a.SMTPUser, a.DefaultSMTPUser, a, nil),
 					forms.LiveNote("Keep the app password at hand, you'll need it later!", smtpNote(), smtpNote, a),
 				}
-			},
-			Save: func() error {
-				if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
-					return err
-				}
-				return project.ValidateHost(a.SMTPHost)
 			},
 		},
 	}
@@ -326,93 +248,62 @@ func (f *projectFlow) mail() []forms.Step {
 
 func (f *projectFlow) family() []forms.Step {
 	w, a := f.w, f.a
+	countOptions := make([]huh.Option[int], 0, project.MaxUsers)
+	for n := 1; n <= project.MaxUsers; n++ {
+		countOptions = append(countOptions, huh.NewOption(fmt.Sprintf("%d", n), n))
+	}
 	steps := []forms.Step{
 		{
 			Title: "Family accounts",
 			Fields: func() []huh.Field {
 				return []huh.Field{
-					w.SyncInput(w.Input("How many family members will use domus?", &f.count), &f.count,
-						func() { a.SetUserCountFromInput(f.count) }),
+					huh.NewSelect[int]().
+						Title("How many family members will use domus?").
+						Description("The member screens follow this count; families beyond " +
+							fmt.Sprint(project.MaxUsers) + " edit project.yaml by hand.").
+						Value(&a.UserCount).
+						Options(countOptions...),
 				}
 			},
 		},
 		{
 			Title: "Existing family accounts",
-			Skip:  func() bool { return !a.ShowKeepUsers() },
+			Hide:  func() bool { return !a.ShowKeepUsers() },
 			Fields: func() []huh.Field {
-				prompt := fmt.Sprintf("Keep the existing user list (%d users)?", len(a.SeedUsers))
+				seedCount := func() string {
+					return fmt.Sprintf("Keep the existing user list (%d users)?", len(a.SeedUsers))
+				}
 				return []huh.Field{
-					huh.NewConfirm().Title(prompt).
-						TitleFunc(func() string {
-							return fmt.Sprintf("Keep the existing user list (%d users)?", len(a.SeedUsers))
-						}, a).
-						Value(&a.KeepUsers),
+					huh.NewConfirm().Title(seedCount()).TitleFunc(seedCount, a).Value(&a.KeepUsers),
 				}
 			},
 		},
 	}
 
-	// One stage per member, capped at the slot pool the Answers model
-	// pre-allocates. Families beyond MaxUsers edit project.yaml by hand —
-	// the same limit the generator enforces. A stage past the answered
+	// One stage per member slot. The count select writes a.UserCount
+	// through its native accessor, so in styled mode the member stages
+	// appear and vanish as the cursor moves, and a stage past the answered
 	// size simply does not exist: never rendered, never tabbed into.
 	for i := 0; i < project.MaxUsers; i++ {
-		i := i
 		u := &a.Users[i]
 		steps = append(steps, forms.Step{
 			Title: fmt.Sprintf("Family member %d", i+1),
-			Skip: func() bool {
+			Hide: func() bool {
 				return (a.KeepUsers && a.ShowKeepUsers()) || i >= a.VisibleUserCount()
 			},
 			Fields: func() []huh.Field {
 				return []huh.Field{
-					w.SyncInput(
-						w.Input("Display name", &u.Name).
-							Description("What the family sees, e.g. Jane Doe, John, Dad."),
-						&u.Name, f.syncUserID(i)),
-					w.RequiredInput("Login id", &u.ID).
-						Description("The username they log in with."),
-					w.SyncInput(w.Input("Email", &u.Email), &u.Email, f.syncUserEmail(i)),
+					w.Input("Display name", &u.Name).
+						Description("What the family sees, e.g. Jane Doe, John, Dad."),
+					w.suggestionInput("Login id", &u.ID, u.SuggestedID, u, nil).
+						Description("The username they log in with. Blank keeps the suggestion built from the display name."),
+					w.suggestionInput("Email", &u.Email, func() string { return a.SuggestedUserEmail(i) }, a, project.ValidateEmail),
 					huh.NewConfirm().Title("Administrator?").Value(&u.Admin),
 				}
 			},
-			Save: func() error { return requireAnswered("Login id", u.ID) },
 		})
 	}
-
-	steps = append(steps, forms.Step{
-		Title: "Administrator",
-		Skip:  func() bool { return !a.NeedsAdminGrant() },
-		Fields: func() []huh.Field {
-			return []huh.Field{
-				huh.NewConfirm().Title(a.AdminGrantPrompt()).
-					TitleFunc(a.AdminGrantPrompt, a).
-					Value(&a.GrantAdmin),
-			}
-		},
-	})
 	return steps
-}
-
-// syncUserID keeps a member's login following their display name until it
-// is hand-typed — the same rule the linear flow applied between the name
-// and details screens.
-func (f *projectFlow) syncUserID(i int) func() {
-	return func() {
-		u := &f.a.Users[i]
-		u.GenerateID(f.userPrev[i])
-		f.userPrev[i] = u.Name
-	}
-}
-
-// syncUserEmail records that member 0 typed its own mailbox: the admin
-// prefill stops following.
-func (f *projectFlow) syncUserEmail(i int) func() {
-	return func() {
-		if i == 0 {
-			f.u0EmailSet = f.a.Users[0].Email != "" && f.a.Users[0].Email != f.a.AdminEmail
-		}
-	}
 }
 
 func (f *projectFlow) backups() []forms.Step {
@@ -429,7 +320,7 @@ func (f *projectFlow) backups() []forms.Step {
 		},
 		{
 			Title: "Local backup",
-			Skip:  func() bool { return !a.ShowLocalBackup() },
+			Hide:  func() bool { return !a.ShowLocalBackup() },
 			Fields: func() []huh.Field {
 				return []huh.Field{
 					w.Input("Local backup mount point", &a.LocalBackupMount),
@@ -447,44 +338,100 @@ func (f *projectFlow) remote() forms.Step {
 			return []huh.Field{
 				w.RequiredInput("Server address (IP or hostname for SSH)", &a.RemoteHost).
 					Description("The machine domus deploys onto. Keys and the ssh_config block:\n→ " + app.DocsSSH),
-				w.Input("SSH user", &a.RemoteUser),
+				w.suggestionInput("SSH user", &a.RemoteUser, a.DefaultRemoteUser, a, nil),
 				w.Input("SSH port", &a.RemotePort),
-				w.Input("Deployment directory", &a.RemoteDir),
+				w.suggestionInput("Deployment directory", &a.RemoteDir, a.DefaultRemoteDir, a, nil),
 			}
-		},
-		Save: func() error {
-			return requireAnswered("Server address (IP or hostname for SSH)", a.RemoteHost)
 		},
 	}
 }
 
-// review is the write gate: the live summary, then one confirmation whose
-// validation is the real render — confirming can only approve what the
-// writer can produce, and a failure keeps the user in the form (back is
-// one keystroke away) instead of aborting the wizard.
-func (f *projectFlow) review() forms.Step {
-	return forms.Step{
-		Title: "Ready to write",
-		Fields: func() []huh.Field {
-			return []huh.Field{
-				forms.LiveNote("Review project configuration", f.a.Summary(), f.a.Summary, f.a),
-				huh.NewConfirm().Title("Write project.yaml?").
-					Affirmative("Write").Negative("Cancel").
-					Value(&f.write).
-					Validate(func(v bool) error {
-						if !v {
-							return nil // declining writes nothing, renderable or not
-						}
-						return f.render()
-					}),
+// resolve settles phase two before the review shows anything: EOF guards
+// for the fields that had to be answered, then project.Answers.Resolve —
+// derive-from-blank plus normalization. Checks run on settled values, so
+// the review can only ever be shown what the writer can produce.
+func (f *projectFlow) resolve() error {
+	a := f.a
+	if err := requireAnswered("Project name", a.ProjectName); err != nil {
+		return err
+	}
+	if err := requireAnswered("Primary domain", a.Domain); err != nil {
+		return err
+	}
+	a.Resolve()
+
+	if err := project.ValidateDomain(a.Domain); err != nil {
+		return err
+	}
+	if err := project.ValidateTimezone(a.Timezone); err != nil {
+		return err
+	}
+	if a.SMTPEnabled {
+		if err := requireAnswered("SMTP host", a.SMTPHost); err != nil {
+			return err
+		}
+		if err := project.ValidateHost(a.SMTPHost); err != nil {
+			return err
+		}
+	}
+	if err := requireAnswered("Server address (IP or hostname for SSH)", a.RemoteHost); err != nil {
+		return err
+	}
+	keeping := a.KeepUsers && a.ShowKeepUsers()
+	if !keeping {
+		for i := 0; i < min(a.VisibleUserCount(), len(a.Users)); i++ {
+			if err := requireAnswered(fmt.Sprintf("Family member %d login id", i+1), a.Users[i].ID); err != nil {
+				return err
 			}
+		}
+	}
+	return nil
+}
+
+// review is phase three and the write gate: the summary of the RESOLVED
+// answers, then one confirmation whose validation is the real render —
+// confirming can only approve what the writer can produce, and a failure
+// keeps the user in the form (back is one keystroke away) instead of
+// aborting the wizard. The admin-grant question lives here too: it can
+// only be judged once the logins it names are settled.
+func (f *projectFlow) review() []forms.Step {
+	a := f.a
+	return []forms.Step{
+		{
+			Title: "Administrator",
+			Hide:  func() bool { return !a.NeedsAdminGrant() },
+			Fields: func() []huh.Field {
+				return []huh.Field{
+					huh.NewConfirm().Title(a.AdminGrantPrompt()).
+						TitleFunc(a.AdminGrantPrompt, a).
+						Value(&a.GrantAdmin),
+				}
+			},
 		},
-		Save: f.render,
+		{
+			Title: "Ready to write",
+			Fields: func() []huh.Field {
+				return []huh.Field{
+					forms.LiveNote("Review project configuration", a.Summary(), a.Summary, a),
+					huh.NewConfirm().Title("Write project.yaml?").
+						Affirmative("Write").Negative("Cancel").
+						Value(&f.write).
+						Validate(func(v bool) error {
+							if !v {
+								return nil // declining writes nothing, renderable or not
+							}
+							return f.render()
+						}),
+				}
+			},
+		},
 	}
 }
 
 // render normalizes the answers and produces the exact bytes the command
 // writes, so the confirmed review and the written file can never differ.
+// run calls it once the review commits; it is idempotent, so the styled
+// confirmation's validating pass and this one cannot disagree.
 func (f *projectFlow) render() error {
 	f.a.Normalize()
 	data, err := f.a.ToSpec(f.existing.Shared).YAML()
