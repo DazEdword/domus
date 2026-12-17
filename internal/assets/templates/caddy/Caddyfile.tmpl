@@ -272,10 +272,10 @@ https://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }} {
     copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
   }
 
-  reverse_proxy @web kitchenowl-web:80 {
+  reverse_proxy @web kitchenowl-web:8080 {
     header_up -Authorization
   }
-  reverse_proxy @api kitchenowl-web:80
+  reverse_proxy @api kitchenowl-web:8080
 }
 {{ range $name, $svc := .Cfg.ExternalServices }}
 # External service "{{ $name }}" at https://{{ $svc.Subdomain }}.{{ $dom }} —

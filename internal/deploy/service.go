@@ -132,7 +132,7 @@ func NewService(paths project.Paths, progress console.Progress, streams console.
 
 const (
 	defaultHealthInterval = 5 * time.Second
-	defaultHealthDeadline = 90 * time.Second
+	defaultHealthDeadline = 240 * time.Second
 )
 
 func (s *Service) prog() console.Progress {

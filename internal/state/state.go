@@ -33,6 +33,12 @@ type State struct {
 	// conflict, so the tool stops managing them (no refresh, no drift
 	// report) until the entry is removed from this file.
 	OptedOut []string `json:"optedOut,omitempty"`
+	// Images records the repo-owned image pins at the last completed sync
+	// (project.yaml shared.images key -> ref). Upgrade diffs the operator's
+	// current pins against this baseline to tell an untouched default (safe to
+	// bump to the new CLI's default) from a deliberate override (left alone).
+	// Absent on projects predating pin tracking; written after the next upgrade.
+	Images map[string]string `json:"images,omitempty"`
 }
 
 // New returns an empty baseline.
