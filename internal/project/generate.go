@@ -80,12 +80,12 @@ func DefaultSubdomains() map[string]string {
 // Spec.Validate: whatever the wizard accepts, the generator must accept.
 func ValidateSlug(slug string) error { return validate.Slug(slug) }
 
-// projectSlugFrom derives the machine slug from a human project name:
+// SlugFrom derives the machine slug from a human project name:
 // lowercased, words joined by single hyphens, punctuation folded away,
 // capped at the pattern's length limit. The result is always exactly what
 // ValidateSlug accepts — or empty, when the name holds nothing a
 // slug could be built from (the caller then falls back to asking).
-func projectSlugFrom(name string) string {
+func SlugFrom(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
 		switch {
@@ -110,7 +110,7 @@ func projectSlugFrom(name string) string {
 // the prompts own the grouping, the generator owns the mapping to schema.
 type Spec struct {
 	// Branding & hosting model
-	ProjectSlug string // machine name: compose project, /opt/<slug>, volume prefix; generated from ProjectName (see projectSlugFrom), editable in the wizard, e.g. "familycloud"
+	ProjectSlug string // machine name: compose project, /opt/<slug>, volume prefix; generated from ProjectName (see SlugFrom), editable in the wizard, e.g. "familycloud"
 	ProjectName string // human name, e.g. "Family Cloud"
 	Realm       string // auth realm shown in WebUI prompts
 	Hosting     Hosting

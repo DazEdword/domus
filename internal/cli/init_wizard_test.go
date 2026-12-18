@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/huh/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,9 +20,9 @@ import (
 // invisible-default input) lives in internal/forms and is pinned by its
 // own tests. These cover what this package adds on top of it.
 
-// TestRunCancelledContextAbortsEveryForm pins requirement #1: a cancelled
-// context (SIGINT from main's signal.NotifyContext) aborts the wizard at
-// the very next form boundary — no terminal IO, no writes.
+// TestRunCancelledContextAbortsEveryForm pins: a cancelled context (SIGINT
+// from main's signal.NotifyContext) aborts at the very next form boundary —
+// no terminal IO, no writes.
 func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -35,29 +36,35 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	assert.NoFileExists(t, paths.ProjectFile, "a cancelled wizard never writes project.yaml")
 }
 
-// TestAccessibleSlugAnswerKeepsCurrent pins the project-specific layer on
-// top of the shared required-input semantics: an empty line in a required
-// slug prompt keeps the stored slug, a typed answer overrides, and a junk
-// slug survives the line reader (huh's accessible runner returns whatever
-// it last read) only to be refused by the belt-and-braces project.Spec guard —
-// nothing invalid ever reaches project.yaml.
-func TestAccessibleSlugAnswerKeepsCurrent(t *testing.T) {
+// TestSuggestionInputKeepsAndDerives pins the prompt half of the
+// derive-from-blank contract: blank keeps a pre-filled answer or takes
+// nothing yet, typed wins, junk survives to be refused by Spec.Validate.
+func TestSuggestionInputKeepsAndDerives(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
+	slug := func(a *project.Answers) *huh.Input {
+		return w.suggestionInput("Project slug", &a.ProjectSlug, a.DefaultSlug, a, project.ValidateSlug)
+	}
 
-	slug := "familycloud"
-	require.NoError(t, w.slugInput("Project Slug", &slug).RunAccessible(io.Discard, strings.NewReader("\n")))
-	assert.Equal(t, "familycloud", slug, "empty line must keep the pre-filled slug")
+	seeded := &project.Answers{ProjectName: "Family Cloud", ProjectSlug: "familycloud"}
+	require.NoError(t, slug(seeded).RunAccessible(io.Discard, strings.NewReader("\n")))
+	assert.Equal(t, "familycloud", seeded.ProjectSlug, "empty line must keep the pre-filled slug")
 
-	require.NoError(t, w.slugInput("Project Slug", &slug).RunAccessible(io.Discard, strings.NewReader("better-slug\n")))
-	assert.Equal(t, "better-slug", slug)
+	require.NoError(t, slug(seeded).RunAccessible(io.Discard, strings.NewReader("better-slug\n")))
+	assert.Equal(t, "better-slug", seeded.ProjectSlug)
 
-	require.NoError(t, w.slugInput("Project Slug", &slug).RunAccessible(io.Discard, strings.NewReader("Bad Slug!\n")))
-	assert.Equal(t, "Bad Slug!", slug)
-	err := project.Spec{ProjectSlug: slug, ProjectName: "x", Domain: "d.test",
+	require.NoError(t, slug(seeded).RunAccessible(io.Discard, strings.NewReader("Bad Slug!\n")))
+	assert.Equal(t, "Bad Slug!", seeded.ProjectSlug)
+	err := project.Spec{ProjectSlug: seeded.ProjectSlug, ProjectName: "x", Domain: "d.test",
 		AdminEmail: "a@d.test", Hosting: project.HostingVPS,
 		Users: []config.LLDAPUser{{ID: "mom"}}}.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project slug")
+
+	fresh := &project.Answers{ProjectName: "Family Cloud"}
+	require.NoError(t, slug(fresh).RunAccessible(io.Discard, strings.NewReader("\n")))
+	assert.Empty(t, fresh.ProjectSlug, "a blank answer takes nothing yet")
+	fresh.Resolve()
+	assert.Equal(t, "family-cloud", fresh.ProjectSlug, "the commit boundary applies the suggestion")
 }
 
 func TestIdentityScreensValidateAndPrefill(t *testing.T) {
@@ -68,36 +75,39 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,
 		Input: strings.NewReader(strings.Join([]string{
+			"",           // hosting: the select keeps the pre-set model
 			"Test Cloud", // name
-			"",           // slug keeps the generated one
-			"",           // hosting keeps the default choice
+			"",           // slug accepts the generated suggestion
 			"cloud",      // domain: single label — refused, re-prompted
 			"cloud.example.test",
 			"",         // realm keeps the project name
-			"",         // admin email — Enter keeps admin@cloud.example.test
-			"",         // TLS email — Enter keeps the admin answer
+			"",         // admin email — Enter accepts admin@cloud.example.test
+			"",         // TLS email — Enter accepts the admin answer
 			"",         // timezone — Enter keeps the detected zone
 			"",         // standard hostnames
 			"n",        // SMTP: defer — the mandatory relay, postponed with a warning
-			"",         // user count keeps 2
-			"Jane Doe", // display name leads, login is built from it
-			"", "", "", // login keeps derived jane-doe; email keeps the admin pre-fill; admin pre-set Yes
+			"",         // member count: the select keeps 2
+			"Jane Doe", // display name leads, login is suggested from it
+			"", "", "", // login accepts jane-doe; email accepts the admin pre-fill; admin pre-set Yes
 			"Jane",
-			"", "", "", // login keeps derived jane; email blank; admin off
+			"", "", "n", // login accepts jane; email blank; admin off
 			"",                        // restic empty: backups disabled
 			"",                        // local backup mount (homelab asks; blank is fine)
 			"192.168.1.2", "", "", "", // remote host, user/port/dir defaults
+			"", // review: write (no admin grant needed)
 		}, "\n") + "\n"),
 		Output: io.Discard,
 	})}
 
 	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
 	seedTimezone(a, &config.Project{Shared: project.DefaultBase()})
-	require.NoError(t, w.collectAnswers(a, &config.Project{Shared: project.DefaultBase()}))
+	flow := newProjectFlow(w, a, &config.Project{Shared: project.DefaultBase()})
+	require.NoError(t, flow.run())
 
 	assert.Equal(t, "cloud.example.test", a.Domain)
+	assert.Equal(t, "Test Cloud", a.Realm, "the blank realm took the project-name suggestion")
 	assert.Equal(t, "admin@cloud.example.test", a.AdminEmail,
-		"blank admin keeps the domain-derived suggestion")
+		"blank admin accepts the domain-derived suggestion")
 	assert.Equal(t, "admin@cloud.example.test", a.AcmeEmail,
 		"the admin answer IS the TLS registration suggestion")
 	assert.Equal(t, "Europe/Lisbon", a.Timezone, "the machine zone rode through untouched")
@@ -105,14 +115,64 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 	assert.Contains(t, a.Summary(), "smtp:       deferred — required",
 		"the review never reads the relay as optional")
 
-	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is inferred from the display name")
-	assert.Equal(t, "jane", a.Users[1].ID, "Jane alone infers jane")
+	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is built from the display name")
+	assert.Equal(t, "jane", a.Users[1].ID, "Jane alone builds jane")
 	assert.True(t, a.Users[0].Admin, "the first member pre-sets Administrator: Yes")
 	assert.False(t, a.Users[1].Admin, "and only the first")
 	assert.Equal(t, "admin@cloud.example.test", a.Users[0].Email,
-		"the admin email pre-fills the first member's mailbox")
+		"the admin mailbox fills the first member")
 	assert.Empty(t, a.Users[1].Email, "later members start blank")
 	assert.False(t, a.NeedsAdminGrant(), "with the first member already admin there is nothing to grant")
+	assert.NotEmpty(t, flow.rendered, "the confirmed review validated a real render")
+}
+
+// TestAdminGrantQuestionRidesTheReviewPhase pins the phase move: a roster
+// with no admin is caught after Resolve settled the logins it names.
+func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
+		Accessible: true,
+		Input: strings.NewReader(strings.Join([]string{
+			"",               // hosting
+			"Grant Test", "", // name, slug suggestion
+			"grant.example.test", "", "", "", "", // domain, realm/admin/acme/timezone suggestions
+			"",                 // standard hostnames
+			"n",                // defer SMTP
+			"1",                // one member (select: option "1")
+			"Kid", "", "", "n", // name; login and email suggestions; NO admin
+			"", "", // restic, local mount
+			"10.0.0.9", "", "", "", // remote host; user/port/dir defaults
+			"y", // review: grant admin to the first login
+			"",  // write
+		}, "\n") + "\n"),
+		Output: io.Discard,
+	})}
+	existing := &config.Project{Shared: project.DefaultBase()}
+	a := project.NewAnswers(existing)
+	flow := newProjectFlow(w, a, existing)
+	require.NoError(t, flow.run())
+
+	require.Equal(t, "kid", a.Users[0].ID, "the grant prompt named a settled login")
+	assert.True(t, a.GrantAdmin, "the review asked, the answer stuck")
+	users := a.UsersList()
+	require.Len(t, users, 1)
+	assert.Contains(t, users[0].Groups, "admin", "the grant reaches the built roster")
+}
+
+// TestEOFLeavesThePhaseGuardsToRefuse pins the dead-terminal path: line
+// prompts answer EOF with the current value, so the phase guards refuse —
+// never a silently blank project.yaml.
+func TestEOFLeavesThePhaseGuardsToRefuse(t *testing.T) {
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
+		Accessible: true,
+		Input:      strings.NewReader(""),
+		Output:     io.Discard,
+	})}
+	existing := &config.Project{Shared: project.DefaultBase()}
+	flow := newProjectFlow(w, project.NewAnswers(existing), existing)
+
+	err := flow.run()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "input closed while answering")
 }
 
 // stubLoader serves a fixed project through the ConfigLoader seam so Run
@@ -152,9 +212,13 @@ func TestMailSectionNeverCollectsThePassword(t *testing.T) {
 			Output:     &out,
 		}),
 	}
-	a := &project.Answers{SMTPEnabled: true, SMTPPort: project.DefaultSMTPPort,
-		Source: "homelab", Domain: "cloud.test"}
-	require.NoError(t, w.mail(a))
+	existing := &config.Project{Shared: project.DefaultBase()}
+	a := project.NewAnswers(existing)
+	a.SMTPEnabled = true
+	a.SMTPPort = project.DefaultSMTPPort
+	a.Domain = "cloud.test"
+	f := newProjectFlow(w, a, existing)
+	require.NoError(t, w.Wizard(f.mail()...))
 	assert.Equal(t, "smtp.test", a.SMTPHost)
 	assert.Contains(t, out.String(), "Keep the app password at hand",
 		"the settings screen itself carries the later-stage handoff note")
