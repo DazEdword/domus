@@ -17,10 +17,7 @@ type wizardResult struct {
 	Path string
 }
 
-// runProjectWizard drives the init wizard and writes project.yaml under
-// paths. An existing project.yaml seeds the answers; without one the
-// wizard starts from project.DefaultBase. A cancelled ctx aborts
-// mid-form with nothing written.
+// runProjectWizard drives the init wizard and writes project.yaml.
 func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts forms.Options) (*wizardResult, error) {
 	w := &projectWizard{Session: forms.New(ctx, opts)}
 
@@ -31,30 +28,14 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 
 	answers := project.NewAnswers(existing)
 	seedTimezone(answers, existing)
-	if err := w.collectAnswers(answers, existing); err != nil {
+	flow := newProjectFlow(w, answers, existing)
+	if err := flow.run(); err != nil {
 		return nil, err
 	}
-	answers.Normalize()
-	spec := answers.ToSpec(existing.Shared)
-	data, err := spec.YAML()
-	if err != nil {
-		// Render before the review: confirming can only approve what the
-		// writer can produce.
-		return nil, err
-	}
-
-	write := true
-	if err := w.Group("Ready to write",
-		huh.NewNote().Title("Review project configuration").Description(answers.Summary()),
-		huh.NewConfirm().Title("Write project.yaml?").Affirmative("Write").Negative("Cancel").Value(&write),
-	); err != nil {
-		return nil, err
-	}
-	if !write {
+	if !flow.write {
 		return nil, forms.ErrAborted
 	}
-
-	if _, err := project.WriteSpec(cfg, paths, data); err != nil {
+	if _, err := project.WriteSpec(cfg, paths, flow.rendered); err != nil {
 		return nil, err
 	}
 	return &wizardResult{Path: paths.ProjectFile}, nil
@@ -96,8 +77,26 @@ func (w *projectWizard) guardedInput(title string, value *string, check func(str
 	})
 }
 
-// slugInput guards the project slug: compose project name, /opt/<slug>,
-// volume prefix.
-func (w *projectWizard) slugInput(title string, value *string) *huh.Input {
-	return w.guardedInput(title, value, project.ValidateSlug)
+// suggestionInput prompts a derive-from-blank answer: the placeholder shows
+// live what project.Answers.Resolve will take when the field is left empty;
+// a typed value must satisfy check (when given). Plain prompts print the
+// suggestion in the title, since they render no placeholder.
+func (w *projectWizard) suggestionInput(title string, value *string, suggest func() string, bindings any, check func(string) error) *huh.Input {
+	shown := strings.TrimSpace(*value)
+	if shown == "" {
+		shown = strings.TrimSpace(suggest())
+	}
+	in := huh.NewInput().
+		Title(w.PlainHint(title, shown)).
+		Value(value).
+		Placeholder(suggest()).PlaceholderFunc(suggest, bindings)
+	if check == nil {
+		return in
+	}
+	return in.Validate(func(v string) error {
+		if strings.TrimSpace(v) == "" {
+			return nil
+		}
+		return check(v)
+	})
 }

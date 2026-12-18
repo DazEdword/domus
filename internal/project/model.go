@@ -105,8 +105,8 @@ func NewAnswers(existing *config.Project) *Answers {
 		// one instead of suggesting the product's own branding.
 		ProjectName: existing.Shared.Branding.ProjectName,
 		// The realm is branding, not an environment knob: every environment
-		// carries the same one, derived from the project name (a rename
-		// re-derives it in yourProject, like the slug).
+		// carries the same one, derived from the project name when the file
+		// left it blank (Resolve; an existing realm survives a rename).
 		Realm:      existing.Shared.Branding.ProjectName,
 		Timezone:   orDefault(existing.Shared.AppTimezone, config.DefaultTimezone),
 		Subdomains: subdomainRows(existing.Shared.Subdomains),
@@ -223,6 +223,9 @@ func (a *Answers) DefaultAdminEmail() string {
 	return orDefault(a.AdminEmail, "admin@"+a.Domain)
 }
 
+// DefaultAcmeEmail suggests the admin mailbox for TLS registration.
+func (a *Answers) DefaultAcmeEmail() string { return orDefault(a.AcmeEmail, a.DefaultAdminEmail()) }
+
 // DefaultSMTPUser falls back to a hello@ mailbox on the project domain.
 func (a *Answers) DefaultSMTPUser() string {
 	return orDefault(a.SMTPUser, "hello@"+a.Domain)
@@ -268,48 +271,43 @@ func (a *Answers) VisibleUserCount() int {
 	return min(a.UserCount, MaxUsers)
 }
 
-// SetUserCountFromInput records the wizard's raw family-size answer: junk or
-// sub-1 input floors at a single member. Kept on the model so the clamp is
-// testable without a terminal.
-func (a *Answers) SetUserCountFromInput(raw string) {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n < 1 {
-		n = 1
+// DefaultSlug suggests the machine slug: the stored one, or the name slugged.
+func (a *Answers) DefaultSlug() string { return orDefault(a.ProjectSlug, SlugFrom(a.ProjectName)) }
+
+// SuggestedID is a member's stored login, or their display name slugged.
+// Pointer receiver so a field's live func sees edits as they happen.
+func (u *UserAnswer) SuggestedID() string { return orDefault(u.ID, SlugFrom(u.Name)) }
+
+// SuggestedUserEmail is the mailbox slot i receives when left blank: the
+// admin's own for the first member, login@domain for the rest.
+func (a *Answers) SuggestedUserEmail(i int) string {
+	u := a.Users[i]
+	if u.Email != "" {
+		return u.Email
 	}
-	a.UserCount = n
+	if i == 0 {
+		return a.DefaultAdminEmail()
+	}
+	return u.SuggestedID() + "@" + a.Domain
 }
 
-// GenerateSlug refreshes the machine slug from the human name. Derivation
-// is the default, not the mandate: the wizard presents the generated value
-// prefilled and the user may override it. A stored slug is re-derived only
-// while it still matches what generation produced for the previous name
-// (or is empty) — so a hand-tuned slug in project.yaml survives a rename
-// of the display name, while a generated one follows it.
-func (a *Answers) GenerateSlug(prevName string) {
-	if a.ProjectSlug == "" || a.ProjectSlug == projectSlugFrom(prevName) {
-		a.ProjectSlug = projectSlugFrom(a.ProjectName)
+// Resolve settles the wizard's derive-from-blank answers — slug, realm,
+// mailboxes, login ids — then normalizes. Non-empty answers are never
+// rewritten: a deployment's logins survive renames made inside the form.
+// Prompts show these suggestions live through huh's PlaceholderFunc.
+func (a *Answers) Resolve() {
+	a.Normalize()
+	if a.KeepUsers && a.ShowKeepUsers() {
+		return
 	}
-}
-
-// GenerateRealm refreshes the auth realm from the human name. The realm is
-// shared branding — the same string in every environment — and starts equal
-// to the project name. Like the slug, derivation is the default, not the
-// mandate: a hand-tuned realm survives a rename of the project name, while
-// a derived one follows it.
-func (a *Answers) GenerateRealm(prevName string) {
-	if a.Realm == "" || a.Realm == prevName {
-		a.Realm = a.ProjectName
-	}
-}
-
-// GenerateID derives a member's login id from their display name the way
-// GenerateSlug derives the machine slug from the project name: the login
-// follows name edits until it is hand-typed, and a cleared name empties
-// the suggestion so the prompt insists on an answer. "Jane Doe" suggests
-// jane-doe; "Jane" suggests jane.
-func (u *UserAnswer) GenerateID(prevName string) {
-	if u.ID == "" || u.ID == projectSlugFrom(prevName) {
-		u.ID = projectSlugFrom(u.Name)
+	for i := 0; i < min(a.VisibleUserCount(), len(a.Users)); i++ {
+		u := &a.Users[i]
+		if u.ID == "" {
+			u.ID = SlugFrom(u.Name)
+		}
+		if i == 0 && u.Email == "" {
+			u.Email = a.AdminEmail
+		}
 	}
 }
 
@@ -318,7 +316,7 @@ func (u *UserAnswer) GenerateID(prevName string) {
 // defaulted. Idempotent; safe to call repeatedly.
 func (a *Answers) Normalize() {
 	if a.ProjectSlug == "" {
-		a.ProjectSlug = projectSlugFrom(a.ProjectName)
+		a.ProjectSlug = SlugFrom(a.ProjectName)
 	}
 	a.Realm = a.DefaultRealm()
 	a.Domain = strings.ToLower(strings.TrimSpace(a.Domain))

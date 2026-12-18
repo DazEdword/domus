@@ -45,35 +45,9 @@ func TestAnswersNeverOfferDevBackups(t *testing.T) {
 }
 
 // The tests below cover the Answers behavior surface the huh engine (now
-// the terminal path of init) delegates to: normalization, roster building,
-// and the admin-grant question.
-
-// TestGenerateRealmTracksTheNameUntilOverridden pins the branding rule:
-// the realm starts equal to the project name, follows renames while it
-// still matches the old name, and a hand-tuned realm survives renames —
-// the same contract as the slug.
-func TestGenerateRealmTracksTheNameUntilOverridden(t *testing.T) {
-	t.Run("fresh project derives the realm", func(t *testing.T) {
-		a := &Answers{ProjectName: "Family Cloud"}
-		a.GenerateRealm("")
-		assert.Equal(t, "Family Cloud", a.Realm)
-	})
-	t.Run("a derived realm follows a rename", func(t *testing.T) {
-		a := &Answers{ProjectName: "New Cloud", Realm: "Old Cloud"}
-		a.GenerateRealm("Old Cloud")
-		assert.Equal(t, "New Cloud", a.Realm)
-	})
-	t.Run("a hand-tuned realm survives a rename", func(t *testing.T) {
-		a := &Answers{ProjectName: "Renamed", Realm: "Homelab"}
-		a.GenerateRealm("Old Name")
-		assert.Equal(t, "Homelab", a.Realm)
-	})
-	t.Run("an unchanged name keeps the realm", func(t *testing.T) {
-		a := &Answers{ProjectName: "Family Cloud", Realm: "Family Cloud"}
-		a.GenerateRealm("Family Cloud")
-		assert.Equal(t, "Family Cloud", a.Realm)
-	})
-}
+// the terminal path of init) delegates to: normalization, the
+// derive-only-empties commit rule, roster building, and the admin-grant
+// question.
 
 func TestNormalizeFillsDerivedValues(t *testing.T) {
 	a := &Answers{
@@ -108,57 +82,62 @@ func TestNormalizeHomelabKeepsLocalBackupMount(t *testing.T) {
 	assert.Equal(t, "/srv/backups", a.LocalBackupMount)
 }
 
-// TestGenerateSlugTracksTheNameUntilOverridden pins the derivation rule:
-// generating is the default, overriding is permanent.
-func TestGenerateSlugTracksTheNameUntilOverridden(t *testing.T) {
-	t.Run("fresh project derives the slug", func(t *testing.T) {
-		a := &Answers{ProjectName: "Family Cloud"}
-		a.GenerateSlug("")
-		assert.Equal(t, "family-cloud", a.ProjectSlug)
-	})
-	t.Run("a generated slug follows a rename", func(t *testing.T) {
-		a := &Answers{ProjectName: "New Cloud", ProjectSlug: "old-cloud"}
-		a.GenerateSlug("Old Cloud")
-		assert.Equal(t, "new-cloud", a.ProjectSlug)
-	})
-	t.Run("a hand-tuned slug survives a rename", func(t *testing.T) {
-		a := &Answers{ProjectName: "Renamed", ProjectSlug: "familycloud"}
-		a.GenerateSlug("Old Name")
-		assert.Equal(t, "familycloud", a.ProjectSlug)
-	})
-	t.Run("an unchanged name keeps the slug", func(t *testing.T) {
-		a := &Answers{ProjectName: "Family Cloud", ProjectSlug: "family-cloud"}
-		a.GenerateSlug("Family Cloud")
-		assert.Equal(t, "family-cloud", a.ProjectSlug)
-	})
+// TestResolveDerivesBlankAnswers pins the commit boundary: every field left
+// blank takes the suggestion its prompt displayed.
+func TestResolveDerivesBlankAnswers(t *testing.T) {
+	a := &Answers{
+		Hosting:     HostingVPS,
+		ProjectName: "Family Cloud",
+		Domain:      "cloud.test",
+		UserCount:   2,
+		Users:       []UserAnswer{{Name: "Jane Doe"}, {Name: "Kid"}},
+	}
+	a.Resolve()
+
+	assert.Equal(t, "family-cloud", a.ProjectSlug, "the blank slug takes the generated suggestion")
+	assert.Equal(t, "Family Cloud", a.Realm, "the blank realm takes the project name")
+	assert.Equal(t, "admin@cloud.test", a.AdminEmail)
+	assert.Equal(t, "admin@cloud.test", a.AcmeEmail, "the admin answer IS the TLS registration suggestion")
+	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is built from the display name")
+	assert.Equal(t, "admin@cloud.test", a.Users[0].Email, "the admin mailbox fills the first member")
+	assert.Equal(t, "kid", a.Users[1].ID)
+	assert.Empty(t, a.Users[1].Email, "later members keep UsersList's login@domain fallback")
 }
 
-func TestGenerateIDTracksTheNameUntilOverridden(t *testing.T) {
-	t.Run("Jane Doe infers jane-doe", func(t *testing.T) {
-		u := &UserAnswer{Name: "Jane Doe"}
-		u.GenerateID("")
-		assert.Equal(t, "jane-doe", u.ID)
-	})
-	t.Run("Jane alone infers jane", func(t *testing.T) {
-		u := &UserAnswer{Name: "Jane"}
-		u.GenerateID("")
-		assert.Equal(t, "jane", u.ID)
-	})
-	t.Run("a generated login follows a rename", func(t *testing.T) {
-		u := &UserAnswer{Name: "Jane Appleseed", ID: "jane-doe"}
-		u.GenerateID("Jane Doe")
-		assert.Equal(t, "jane-appleseed", u.ID)
-	})
-	t.Run("a hand-typed login survives a rename", func(t *testing.T) {
-		u := &UserAnswer{Name: "Renamed", ID: "jd"}
-		u.GenerateID("Jane Doe")
-		assert.Equal(t, "jd", u.ID)
-	})
-	t.Run("a cleared name empties the suggestion", func(t *testing.T) {
-		u := &UserAnswer{Name: "", ID: "jane-doe"}
-		u.GenerateID("Jane Doe")
-		assert.Equal(t, "", u.ID, "the prompt then insists on an answer")
-	})
+// TestResolveNeverRewritesAnsweredFields pins the safety rule: derivation
+// only fills empties, so existing logins and slugs survive wizard renames.
+func TestResolveNeverRewritesAnsweredFields(t *testing.T) {
+	a := &Answers{
+		Hosting: HostingVPS, ProjectName: "Renamed", ProjectSlug: "hand-picked", Realm: "Homelab",
+		AdminEmail: "admin@cloud.test", UserCount: 1,
+		Users: []UserAnswer{{Name: "Jane Appleseed", ID: "jd", Email: "jane@elsewhere.test"}},
+	}
+	a.Resolve()
+
+	assert.Equal(t, "hand-picked", a.ProjectSlug)
+	assert.Equal(t, "Homelab", a.Realm)
+	assert.Equal(t, "admin@cloud.test", a.AcmeEmail, "blank answers still derive, from the settled admin mailbox")
+	assert.Equal(t, "jd", a.Users[0].ID, "a login id that exists survives a display-name rename")
+	assert.Equal(t, "jane@elsewhere.test", a.Users[0].Email)
+}
+
+// TestSuggestionsAreWhatResolveTakes pins that live placeholders and the
+// commit-time settling never disagree.
+func TestSuggestionsAreWhatResolveTakes(t *testing.T) {
+	a := &Answers{
+		ProjectName: "Old Cloud", Domain: "cloud.test", UserCount: 2,
+		Users: []UserAnswer{{Name: "Jane Doe"}, {Name: "Kid", ID: "k1"}},
+	}
+	assert.Equal(t, "old-cloud", a.DefaultSlug())
+	assert.Equal(t, "jane-doe", a.Users[0].SuggestedID())
+	assert.Equal(t, "admin@cloud.test", a.SuggestedUserEmail(0))
+	assert.Equal(t, "k1@cloud.test", a.SuggestedUserEmail(1), "a typed login leads the mailbox suggestion")
+
+	a.ProjectSlug = "pick"
+	a.Users[0].ID = "jd"
+	assert.Equal(t, "pick", a.DefaultSlug(), "a real answer outranks the suggestion")
+	assert.Equal(t, "jd", a.Users[0].SuggestedID())
+	assert.Equal(t, "admin@cloud.test", a.SuggestedUserEmail(0), "the first member's mailbox stays the admin suggestion")
 }
 
 func TestNormalizeDerivesMissingSlug(t *testing.T) {
@@ -372,18 +351,6 @@ func TestSubdomainRowsFollowCanonicalCatalog(t *testing.T) {
 	}
 	// The derived map agrees with the catalog it was built from.
 	assert.Len(t, DefaultSubdomains(), len(canonicalServices))
-}
-
-func TestSetUserCountFromInputFloorsJunk(t *testing.T) {
-	a := &Answers{}
-	a.SetUserCountFromInput(" 3 ")
-	assert.Equal(t, 3, a.UserCount)
-	a.SetUserCountFromInput("junk")
-	assert.Equal(t, 1, a.UserCount, "non-numeric input floors at one member")
-	a.SetUserCountFromInput("0")
-	assert.Equal(t, 1, a.UserCount, "sub-1 floors at one member")
-	a.SetUserCountFromInput("")
-	assert.Equal(t, 1, a.UserCount)
 }
 
 func TestAdminGrantPromptSafeWithEmptyRoster(t *testing.T) {
