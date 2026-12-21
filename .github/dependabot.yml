@@ -28,8 +28,3 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
-    ignore:
-      # typescript-eslint does not support TS 7 yet (peer range <6.1.0),
-      # so a major bump breaks npm install in CI
-      - dependency-name: typescript
-        versions: ["7.x"]
