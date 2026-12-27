@@ -30,6 +30,7 @@ type projectFlow struct {
 	// count mirrors Answers.UserCount across huh's string fields.
 	count string
 
+	advanced bool
 	write    bool
 	rendered []byte
 }
@@ -53,7 +54,7 @@ func (f *projectFlow) run() error {
 	if err := f.w.Wizard(f.head()...); err != nil {
 		return err
 	}
-	if err := f.services(); err != nil {
+	if err := f.serviceConfig(); err != nil {
 		return err
 	}
 	if err := f.w.Wizard(f.tail()...); err != nil {
@@ -113,22 +114,48 @@ func (f *projectFlow) head() []forms.Step {
 	return []forms.Step{f.yourProject(), f.identity()}
 }
 
-// tail collects hostnames and settings after the services picker.
+// tail collects settings after service configuration.
 func (f *projectFlow) tail() []forms.Step {
-	steps := f.hostnames()
-	steps = append(steps, f.mail()...)
+	steps := f.mail()
 	steps = append(steps, f.family()...)
 	steps = append(steps, f.backups()...)
 	steps = append(steps, f.remote())
 	return steps
 }
 
-// services runs the Bubble Tea page or the accessible line confirms.
-func (f *projectFlow) services() error {
+// serviceConfig gates the merged services and hostnames configuration.
+func (f *projectFlow) serviceConfig() error {
+	if err := f.w.Wizard(f.serviceConfigGate()...); err != nil {
+		return err
+	}
+	if !f.advanced {
+		return nil
+	}
 	if f.w.Accessible() {
 		return f.w.Wizard(f.servicesSteps()...)
 	}
 	return runServicesPage(f.w.Context(), f.a, f.w.FieldTheme())
+}
+
+func (f *projectFlow) serviceConfigGate() []forms.Step {
+	w := f.w
+	desc := "Choose to enable or disable apps, or customise hostnames.\n"
+	title := "Run advanced app configuration?"
+	if w.Accessible() {
+		title = "Service configuration\n" + title
+	}
+	return []forms.Step{{
+		Title: "Service configuration",
+		Fields: func() []huh.Field {
+			return []huh.Field{
+				huh.NewConfirm().
+					Title(w.PlainDescribe(title, desc)).
+					Description(desc).
+					Affirmative("Yes").Negative("No").
+					Value(&f.advanced),
+			}
+		},
+	}}
 }
 
 func (f *projectFlow) yourProject() forms.Step {
@@ -170,35 +197,75 @@ func (f *projectFlow) identity() forms.Step {
 	}
 }
 
-// servicesSteps is the accessible one-confirm-per-service fallback.
+// servicesSteps is the accessible fallback for advanced service configuration.
 func (f *projectFlow) servicesSteps() []forms.Step {
 	w, a := f.w, f.a
-	estimate := func() string { return a.RAM().String() }
-	return []forms.Step{{
-		Title: "Services",
+	estimate := func() string {
+		est := a.RAM()
+		return est.String() + " (" + est.TierName() + " tier)"
+	}
+	steps := []forms.Step{{
+		Title: "Service configuration",
 		Fields: func() []huh.Field {
-			fields := []huh.Field{
+			return []huh.Field{
 				huh.NewNote().
-					Title("Services").
+					Title("Service configuration").
 					Description(servicesNote),
 			}
-			for i := range a.Services {
-				c := &a.Services[i]
-				e, ok := project.EntryByID(c.ID)
-				if !ok {
-					continue
+		},
+	}}
+	for i := range a.Services {
+		choice := &a.Services[i]
+		e, ok := project.EntryByID(choice.ID)
+		if !ok {
+			continue
+		}
+		entry := e
+		steps = append(steps, forms.Step{
+			Title: "Service configuration",
+			Fields: func() []huh.Field {
+				title := w.PlainHint("Enable "+entry.Name+"?", yn(choice.On))
+				return []huh.Field{
+					huh.NewConfirm().
+						Title(w.PlainDescribe(title, entry.Description)).
+						Description(entry.Description).
+						Affirmative("Yes").Negative("No").
+						Value(&choice.On),
 				}
-				title := w.PlainHint("Enable "+e.Name+"?", yn(c.On))
-				fields = append(fields, huh.NewConfirm().
-					Title(w.PlainDescribe(title, e.Description)).
-					Description(e.Description).
-					Affirmative("Yes").Negative("No").
-					Value(&c.On))
+			},
+		})
+		if len(entry.Subdomains) == 0 {
+			continue
+		}
+		keys := append([]string(nil), entry.Subdomains...)
+		steps = append(steps, forms.Step{
+			Title: "Service configuration",
+			Hide:  func() bool { return a.SubdomainPromptHidden(keys[0]) },
+			Fields: func() []huh.Field {
+				fields := make([]huh.Field, 0, len(keys))
+				for _, key := range keys {
+					row := subdomainRow(a, key)
+					if row == nil {
+						continue
+					}
+					fields = append(fields, w.Input("Hostname for "+key, &row.Label))
+				}
+				return fields
+			},
+		})
+	}
+	steps = append(steps, forms.Step{
+		Title: "Service configuration",
+		Fields: func() []huh.Field {
+			fields := make([]huh.Field, 0, 2)
+			if row := subdomainRow(a, "auth"); row != nil {
+				fields = append(fields, w.Input("Hostname for auth", &row.Label))
 			}
 			fields = append(fields, forms.LiveNote("Estimated memory at these caps", estimate(), estimate, a))
 			return fields
 		},
-	}}
+	})
+	return steps
 }
 
 func yn(v bool) string {
@@ -206,35 +273,6 @@ func yn(v bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-func (f *projectFlow) hostnames() []forms.Step {
-	w, a := f.w, f.a
-	return []forms.Step{
-		{
-			Title: "Service hostnames",
-			Fields: func() []huh.Field {
-				return []huh.Field{
-					huh.NewConfirm().Title("Use the standard service hostnames?").Value(&a.StandardHostnames),
-				}
-			},
-		},
-		{
-			Title: "Custom service hostnames",
-			Hide:  func() bool { return a.StandardHostnames },
-			Fields: func() []huh.Field {
-				fields := make([]huh.Field, 0, len(a.Subdomains))
-				for i := range a.Subdomains {
-					row := &a.Subdomains[i]
-					if a.SubdomainPromptHidden(row.Service) {
-						continue
-					}
-					fields = append(fields, w.Input("Hostname for "+row.Service, &row.Label))
-				}
-				return fields
-			},
-		},
-	}
 }
 
 func (f *projectFlow) mail() []forms.Step {

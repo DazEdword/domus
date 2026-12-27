@@ -39,6 +39,13 @@ func press(p *servicesPage, keys ...string) {
 	}
 }
 
+func typeText(p *servicesPage, text string) {
+	for _, r := range text {
+		m, _ := p.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		*p = *m.(*servicesPage)
+	}
+}
+
 func keyMsg(k string) tea.KeyPressMsg {
 	switch k {
 	case "down":
@@ -63,24 +70,26 @@ func keyMsg(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnd}
 	case "home":
 		return tea.KeyPressMsg{Code: tea.KeyHome}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	default:
 		return tea.KeyPressMsg{Code: []rune(k)[0]}
 	}
 }
 
-func TestServicesPageListsOnlyOptionalApps(t *testing.T) {
+func TestServicesPageListsOptionalAppsAndAuthHostname(t *testing.T) {
 	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
 	p := testServicesPage(t, a)
 
-	require.Len(t, p.rows, 6, "mandatory and automatic services are not table rows")
-	for _, e := range p.rows {
-		assert.True(t, e.Selectable(), "%s must be toggleable", e.ID)
-	}
+	require.Len(t, p.rows, 7, "optional apps plus the auth hostname row")
 	assert.Equal(t, []string{
-		"Calendar & Contacts", "Photos", "Drive", "Wiki", "Accounting", "Shopping", "▶ Continue",
+		"Calendar & Contacts", "Photos", "Drive", "Wiki", "Accounting", "Shopping", "Auth portal", "▶ Continue",
 	}, cellColumn(p.table.Rows(), 0))
-	assert.Equal(t, []string{"Yes", "Yes", "Yes", "Yes", "Yes", "Yes", ""},
-		cellColumn(p.table.Rows(), 2))
+	assert.Equal(t, []string{
+		"calendar, contacts", "photos", "drive", "wiki", "accounting", "shopping", "auth", "",
+	}, cellColumn(p.table.Rows(), 1))
+	assert.Equal(t, []string{"Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "always", ""},
+		cellColumn(p.table.Rows(), 3))
 }
 
 func TestServicesPageNavigationRebindsSelector(t *testing.T) {
@@ -111,11 +120,11 @@ func TestServicesPageToggleWritesThroughTheBoundAnswer(t *testing.T) {
 
 	press(p, "left")
 	assert.False(t, a.ServiceOn(config.ServiceDrive), "the confirm writes through its bound pointer")
-	assert.Equal(t, "No", cellColumn(p.table.Rows(), 2)[2])
+	assert.Equal(t, "No", cellColumn(p.table.Rows(), 3)[2])
 
 	press(p, "right")
 	assert.True(t, a.ServiceOn(config.ServiceDrive))
-	assert.Equal(t, "Yes", cellColumn(p.table.Rows(), 2)[2])
+	assert.Equal(t, "Yes", cellColumn(p.table.Rows(), 3)[2])
 }
 
 func TestServicesPageEnterWalksAndContinues(t *testing.T) {
@@ -145,6 +154,90 @@ func TestServicesPageCancelPaths(t *testing.T) {
 	}
 }
 
+func TestServicesPageEditHostname(t *testing.T) {
+	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
+	a.Domain = "cloud.test"
+	p := testServicesPage(t, a)
+
+	calendar := subdomainRow(a, "calendar")
+	require.NotNil(t, calendar)
+	calendar.Label = ""
+	press(p, "e")
+	require.NotNil(t, p.input)
+	assert.Equal(t, "calendar", p.editKey)
+	assert.Contains(t, ansi.Strip(p.input.View()), "blank uses calendar.cloud.test")
+	assert.NotContains(t, ansi.Strip(p.input.View()), "Recommended")
+
+	typeText(p, "cal")
+	press(p, "enter")
+	require.NotNil(t, p.input, "enter moves to the second hostname of the app")
+	assert.Equal(t, "contacts", p.editKey)
+	press(p, "enter")
+	assert.Nil(t, p.input)
+	assert.Equal(t, "cal", calendar.Label)
+	assert.Equal(t, "cal, contacts", cellColumn(p.table.Rows(), 1)[0])
+
+	a.Normalize()
+	assert.False(t, a.StandardHostnames)
+	assert.Equal(t, "cal", subdomainRow(a, "calendar").Label)
+}
+
+func TestServicesPageHostnameEditSurvivesRenders(t *testing.T) {
+	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
+	p := testServicesPage(t, a)
+
+	press(p, "e")
+	require.NotNil(t, p.input)
+	for range "calendar" {
+		press(p, "backspace")
+		_ = p.View()
+	}
+	typeText(p, "cal")
+	_ = p.View()
+	press(p, "enter") // commits calendar, advances to contacts
+	_ = p.View()
+	press(p, "enter")
+	_ = p.View()
+	require.Nil(t, p.input)
+	assert.Equal(t, "cal", subdomainRow(a, "calendar").Label,
+		"rendering the live estimate must not detach the bound hostname row")
+	assert.Equal(t, "cal, contacts", cellColumn(p.table.Rows(), 1)[0])
+}
+
+func TestServicesPageHostnameEditDisabledForDisabledApp(t *testing.T) {
+	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
+	p := testServicesPage(t, a)
+
+	press(p, "left") // calendar off
+	require.False(t, a.ServiceOn(config.ServiceCalendar))
+	press(p, "e")
+	assert.Nil(t, p.input)
+	assert.Contains(t, ansi.Strip(p.selectorLine()), "enable to edit hostname")
+
+	press(p, "right")
+	press(p, "e")
+	assert.NotNil(t, p.input)
+}
+
+func TestServicesPageEditAuthHostname(t *testing.T) {
+	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
+	p := testServicesPage(t, a)
+
+	press(p, "down", "down", "down", "down", "down", "down")
+	require.Equal(t, 6, p.table.Cursor())
+	assert.Nil(t, p.confirm, "the auth hostname row has no toggle")
+	auth := subdomainRow(a, "auth")
+	require.NotNil(t, auth)
+	auth.Label = ""
+	press(p, "e")
+	require.NotNil(t, p.input)
+	assert.Equal(t, "auth", p.editKey)
+	typeText(p, "login")
+	press(p, "enter")
+	assert.Nil(t, p.input)
+	assert.Equal(t, "login", auth.Label)
+}
+
 func TestServicesPageEstimateLineIsCapsAndTierOnly(t *testing.T) {
 	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
 	line := testServicesPage(t, a).estimateLine()
@@ -161,9 +254,11 @@ func TestServicesPageViewRenders(t *testing.T) {
 	p = m.(*servicesPage)
 
 	view := ansi.Strip(string(p.View().Content))
-	assert.Contains(t, view, "Services")
+	assert.Contains(t, view, "Service configuration")
 	assert.Contains(t, view, "Calendar & Contacts")
 	assert.Contains(t, view, "Shopping")
+	assert.Contains(t, view, "Auth portal")
+	assert.Contains(t, view, "Hostname")
 	assert.Contains(t, view, "▶ Continue")
 	assert.Contains(t, view, "stack caps")
 	assert.Contains(t, view, "created automatically")

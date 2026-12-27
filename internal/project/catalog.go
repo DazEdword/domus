@@ -20,16 +20,6 @@ const (
 	EntryInfra
 )
 
-func (k EntryKind) String() string {
-	switch k {
-	case EntryRequired:
-		return "required"
-	case EntryInfra:
-		return "infra"
-	}
-	return "app"
-}
-
 // Entry is one catalog row.
 type Entry struct {
 	ID          string // shared.services key or compose name

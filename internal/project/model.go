@@ -344,7 +344,9 @@ func (a *Answers) Normalize() {
 	a.RemotePort = orDefault(normalizeSSHPort(strings.TrimSpace(a.RemotePort)), DefaultSSHPort)
 	a.RemoteDir = a.DefaultRemoteDir()
 
-	a.Subdomains = subdomainRows(a.currentSubdomainMap())
+	subdomains := a.currentSubdomainMap()
+	a.Subdomains = syncSubdomainRows(a.Subdomains, subdomains)
+	a.StandardHostnames = subdomainsAreDefault(subdomains)
 }
 
 // HasAdmin reports whether the roster includes an admin.
@@ -545,6 +547,27 @@ func (a *Answers) smtpSummary() string {
 		return "deferred — required for password resets"
 	}
 	return a.SMTPHost
+}
+
+// syncSubdomainRows keeps canonical rows in place so bound field pointers stay valid.
+func syncSubdomainRows(rows []SubdomainRow, cur map[string]string) []SubdomainRow {
+	if len(rows) != len(canonicalServices) {
+		return subdomainRows(cur)
+	}
+	for i, key := range canonicalServices {
+		if rows[i].Service != key {
+			return subdomainRows(cur)
+		}
+	}
+	for i := range rows {
+		key := rows[i].Service
+		label := key
+		if v, ok := cur[key]; ok && v != "" {
+			label = v
+		}
+		rows[i].Label = label
+	}
+	return rows
 }
 
 // subdomainRows orders hostname labels by the canonical catalog.

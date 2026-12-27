@@ -76,13 +76,20 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 			"",         // admin email
 			"",         // TLS email
 			"",         // timezone
-			"",         // calendar
-			"",         // photos
-			"",         // drive
-			"",         // wiki
-			"",         // accounting
+			"y",        // advanced service configuration
+			"",         // calendar on
+			"cal",      // calendar hostname
+			"",         // contacts hostname
+			"",         // photos on
+			"",         // photos hostname
+			"",         // drive on
+			"",         // drive hostname
+			"",         // wiki on
+			"",         // wiki hostname
+			"",         // accounting on
+			"",         // accounting hostname
 			"n",        // shopping off
-			"",         // standard hostnames
+			"",         // auth hostname
 			"n",        // defer SMTP
 			"",         // member count
 			"Jane Doe", // display name
@@ -116,6 +123,9 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is built from the display name")
 	assert.False(t, a.ServiceOn("shopping"), "the explicit 'n' on the services page sticks")
 	assert.True(t, a.ServiceOn("photos"), "blank answers keep every other service on")
+	assert.Equal(t, "cal", subdomainRow(a, "calendar").Label, "the merged hostname edit sticks")
+	assert.False(t, a.StandardHostnames)
+	assert.Contains(t, string(flow.rendered), "calendar: cal")
 	assert.Equal(t, "jane", a.Users[1].ID, "Jane alone builds jane")
 	assert.True(t, a.Users[0].Admin, "the first member pre-sets Administrator: Yes")
 	assert.False(t, a.Users[1].Admin, "and only the first")
@@ -134,8 +144,7 @@ func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
 			"",               // hosting
 			"Grant Test", "", // name, slug
 			"grant.example.test", "", "", "", "", // domain, realm, admin, TLS, timezone
-			"", "", "", "", "", "", // six services yes
-			"",                 // standard hostnames
+			"",                 // advanced service configuration defaults to No
 			"n",                // defer SMTP
 			"1",                // one member
 			"Kid", "", "", "n", // name, login, email, no admin
@@ -156,6 +165,81 @@ func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
 	users := a.UsersList()
 	require.Len(t, users, 1)
 	assert.Contains(t, users[0].Groups, "admin", "the grant reaches the built roster")
+}
+
+func TestServiceConfigurationGateDefaultsToNo(t *testing.T) {
+	var out bytes.Buffer
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
+		Accessible: true,
+		Input:      strings.NewReader("\n"),
+		Output:     &out,
+	})}
+	existing := &config.Project{Shared: project.DefaultBase()}
+	a := project.NewAnswers(existing)
+	flow := newProjectFlow(w, a, existing)
+
+	require.NoError(t, flow.serviceConfig())
+	assert.False(t, flow.advanced, "blank Enter keeps the default No")
+	assert.Contains(t, out.String(), "Service configuration")
+	assert.Contains(t, out.String(), "Run advanced app configuration?")
+	assert.Contains(t, out.String(), "[y/N]")
+	assert.True(t, a.ServiceOn("photos"), "the simple path leaves every optional app on")
+	assert.True(t, a.StandardHostnames, "the simple path keeps recommended hostnames")
+}
+
+func TestServiceConfigurationAccessibleMergesHostnames(t *testing.T) {
+	var out bytes.Buffer
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
+		Accessible: true,
+		Input: strings.NewReader(strings.Join([]string{
+			"y",     // advanced
+			"",      // calendar on
+			"cal",   // calendar hostname
+			"",      // contacts hostname
+			"n",     // photos off (hostname prompt skipped)
+			"n",     // drive off
+			"n",     // wiki off
+			"n",     // accounting off
+			"n",     // shopping off
+			"login", // auth hostname
+		}, "\n") + "\n"),
+		Output: &out,
+	})}
+	existing := &config.Project{Shared: project.DefaultBase()}
+	a := project.NewAnswers(existing)
+	flow := newProjectFlow(w, a, existing)
+
+	require.NoError(t, flow.serviceConfig())
+	assert.Equal(t, "cal", subdomainRow(a, "calendar").Label)
+	assert.Equal(t, "login", subdomainRow(a, "auth").Label)
+	assert.False(t, a.ServiceOn("photos"))
+	assert.NotContains(t, out.String(), "Hostname for photos",
+		"disabled apps skip their hostname prompts")
+}
+
+func TestServiceConfigurationAdvancedPrefillsExisting(t *testing.T) {
+	existing := &config.Project{Shared: config.Shared{
+		Subdomains: map[string]string{"drive": "files"},
+		Services:   map[string]bool{"photos": false},
+	}}
+	var out bytes.Buffer
+	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
+		Accessible: true,
+		Input:      strings.NewReader("y\n" + strings.Repeat("\n", 13)),
+		Output:     &out,
+	})}
+	a := project.NewAnswers(existing)
+	flow := newProjectFlow(w, a, existing)
+
+	require.NoError(t, flow.serviceConfig())
+	assert.False(t, a.ServiceOn("photos"), "a blank confirm keeps a disabled app off")
+	assert.Equal(t, "files", subdomainRow(a, "drive").Label, "a blank hostname keeps the custom label")
+	assert.False(t, a.StandardHostnames)
+	assert.Contains(t, out.String(), "Enable Photos? [no]")
+	assert.Contains(t, out.String(), "Hostname for drive [files]")
+	assert.Contains(t, out.String(), "small tier")
+	assert.NotContains(t, out.String(), "Hostname for photos",
+		"disabled apps skip their hostname prompts")
 }
 
 // EOF leaves phase guards to refuse instead of writing a blank project.

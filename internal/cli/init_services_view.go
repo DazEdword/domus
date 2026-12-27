@@ -14,26 +14,37 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// init_services_view is the wizard's Bubble Tea table for optional apps;
-// accessible runs use line confirms instead.
+// init_services_view is the wizard's advanced Bubble Tea screen for optional
+// apps and their hostnames; accessible runs use line prompts instead.
 
-const servicesHelp = "↑/↓ move · ←/→ or y/n toggle · enter next · shift+tab back · esc cancel"
+const servicesHelp = "↑/↓ move · ←/→ or y/n toggle · e hostname · enter next · shift+tab back · esc cancel"
 
-const servicesNote = "Only optional apps are listed. Caddy, Authelia, LLDAP and the shared\n" +
+const servicesNote = "Toggle optional apps and customize their subdomains. Caddy, Authelia, LLDAP and the shared\n" +
 	"data stores (PostgreSQL, Valkey, MariaDB) are created automatically as needed.\n" +
 	"Architecture: " + app.DocsArchitecture
 
 // defaultWidth sizes the page before WindowSizeMsg arrives.
 const defaultWidth = 72
 
+type serviceRow struct {
+	id          string
+	name        string
+	description string
+	hostnames   []string
+	toggle      bool
+}
+
 type servicesPage struct {
 	a     *project.Answers
 	theme huh.ThemeFunc
 
 	table   table.Model
-	confirm *huh.Confirm // nil on the Continue row
+	confirm *huh.Confirm
+	input   *huh.Input
+	editKey string
+	queue   []string
 
-	rows   []project.Entry // optional apps; final cursor slot is Continue
+	rows   []serviceRow
 	width  int
 	height int
 	styles *huh.Styles
@@ -44,13 +55,21 @@ type servicesPage struct {
 }
 
 func newServicesPage(a *project.Answers, theme huh.ThemeFunc) *servicesPage {
-	a.Normalize() // stable pointers for the confirm
-	var rows []project.Entry
+	a.Normalize()
+	rows := make([]serviceRow, 0, len(project.Catalog)+1)
 	for _, e := range project.Catalog {
 		if e.Selectable() {
-			rows = append(rows, e)
+			rows = append(rows, serviceRow{
+				id: e.ID, name: e.Name, description: e.Description,
+				hostnames: e.Subdomains, toggle: true,
+			})
 		}
 	}
+	rows = append(rows, serviceRow{
+		id: "auth", name: "Auth portal",
+		description: "Single sign-on login hostname; always enabled.",
+		hostnames:   []string{"auth"},
+	})
 	p := &servicesPage{a: a, theme: theme, rows: rows}
 	p.styles = theme(false)
 	tbl := table.New(
@@ -87,6 +106,10 @@ func (p *servicesPage) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.confirm = p.confirm.WithTheme(p.theme).(*huh.Confirm)
 			_ = p.confirm.Focus()
 		}
+		if p.input != nil {
+			p.input = p.input.WithTheme(p.theme).(*huh.Input)
+			_ = p.input.Focus()
+		}
 		return p, nil
 	case tea.KeyPressMsg:
 		return p.key(msg)
@@ -95,6 +118,21 @@ func (p *servicesPage) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (p *servicesPage) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if p.input != nil {
+		switch msg.String() {
+		case "esc", "ctrl+c":
+			p.cancelled = true
+			return p, tea.Quit
+		case "enter":
+			p.commitHostname()
+			return p, nil
+		default:
+			m, _ := p.input.Update(msg)
+			p.input = m.(*huh.Input)
+			p.refreshCells()
+			return p, nil
+		}
+	}
 	switch msg.String() {
 	case "esc", "ctrl+c":
 		p.cancelled = true
@@ -108,6 +146,9 @@ func (p *servicesPage) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return p, nil
 	case "shift+tab":
 		p.move(-1)
+		return p, nil
+	case "e":
+		p.startCurrentEdit()
 		return p, nil
 	}
 	if p.confirm != nil {
@@ -129,7 +170,6 @@ func (p *servicesPage) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return p, nil
 }
 
-// move advances or rewinds the cursor, clamped at Continue.
 func (p *servicesPage) move(delta int) {
 	cursor := p.table.Cursor() + delta
 	cursor = max(0, min(cursor, len(p.rows)))
@@ -139,19 +179,21 @@ func (p *servicesPage) move(delta int) {
 
 func (p *servicesPage) atContinue() bool { return p.table.Cursor() >= len(p.rows) }
 
-// rebind points the confirm at the row under the cursor.
 func (p *servicesPage) rebind() {
 	p.confirm = nil
 	if p.atContinue() {
 		return
 	}
-	entry := p.rows[p.table.Cursor()]
-	i := appChoiceIndex(p.a.Services, entry.ID)
+	row := p.rows[p.table.Cursor()]
+	if !row.toggle {
+		return
+	}
+	i := appChoiceIndex(p.a.Services, row.id)
 	if i < 0 {
 		return
 	}
 	c := huh.NewConfirm().
-		Title("Enable " + entry.Name + "?").
+		Title("Enable " + row.name + "?").
 		Affirmative("Yes").Negative("No").
 		Inline(true).
 		Value(&p.a.Services[i].On).
@@ -160,6 +202,78 @@ func (p *servicesPage) rebind() {
 	p.confirm = c.(*huh.Confirm)
 	_ = p.confirm.Focus()
 	p.refreshCells()
+}
+
+func (p *servicesPage) startCurrentEdit() bool {
+	if p.atContinue() {
+		return false
+	}
+	row := p.rows[p.table.Cursor()]
+	if !p.canEditRow(row) {
+		return false
+	}
+	return p.startEdit(row.hostnames)
+}
+
+func (p *servicesPage) canEditRow(row serviceRow) bool {
+	return !row.toggle || p.a.ServiceOn(row.id)
+}
+
+func (p *servicesPage) startEdit(keys []string) bool {
+	if len(keys) == 0 {
+		return false
+	}
+	key := keys[0]
+	row := subdomainRow(p.a, key)
+	if row == nil {
+		return false
+	}
+	desc := " · blank uses " + key
+	if p.a.Domain != "" {
+		desc += "." + p.a.Domain
+	}
+	desc += " "
+	in := huh.NewInput().
+		Title("Hostname for " + key).
+		Description(desc).
+		Inline(true).
+		Value(&row.Label).
+		WithKeyMap(huh.NewDefaultKeyMap()).
+		WithTheme(p.theme)
+	p.input = in.(*huh.Input)
+	p.editKey = key
+	p.queue = append([]string(nil), keys[1:]...)
+	_ = p.input.Focus()
+	p.refreshCells()
+	return true
+}
+
+func (p *servicesPage) commitHostname() {
+	if row := subdomainRow(p.a, p.editKey); row != nil {
+		row.Label = strings.TrimSpace(row.Label)
+	}
+	if p.input != nil {
+		_ = p.input.Blur()
+		p.input = nil
+	}
+	p.editKey = ""
+	if len(p.queue) > 0 {
+		next := p.queue
+		p.queue = nil
+		if p.startEdit(next) {
+			return
+		}
+	}
+	p.refreshCells()
+}
+
+func subdomainRow(a *project.Answers, key string) *project.SubdomainRow {
+	for i := range a.Subdomains {
+		if a.Subdomains[i].Service == key {
+			return &a.Subdomains[i]
+		}
+	}
+	return nil
 }
 
 func appChoiceIndex(choices []project.ServiceChoice, id string) int {
@@ -172,14 +286,16 @@ func appChoiceIndex(choices []project.ServiceChoice, id string) int {
 }
 
 func (p *servicesPage) columns(width int) []table.Column {
-	desc := width - 20 - 8
-	if desc < 20 {
-		desc = 20
+	const serviceWidth, hostWidth, toggleWidth = 21, 19, 7
+	desc := width - serviceWidth - hostWidth - toggleWidth - 4
+	if desc < 16 {
+		desc = 16
 	}
 	return []table.Column{
-		{Title: "Service", Width: 20},
+		{Title: "Service", Width: serviceWidth},
+		{Title: "Hostname", Width: hostWidth},
 		{Title: "What it is", Width: desc},
-		{Title: "Enable?", Width: 8},
+		{Title: "Enable?", Width: toggleWidth},
 	}
 }
 
@@ -187,34 +303,58 @@ func (p *servicesPage) rowsHeight() int { return len(p.rows) + 2 } // rows, Cont
 
 func (p *servicesPage) cellRows() []table.Row {
 	rows := make([]table.Row, 0, len(p.rows)+1)
-	for _, e := range p.rows {
-		state := "No"
-		if p.a.ServiceOn(e.ID) {
-			state = "Yes"
+	for _, r := range p.rows {
+		state := "always"
+		if r.toggle {
+			state = "No"
+			if p.a.ServiceOn(r.id) {
+				state = "Yes"
+			}
 		}
-		rows = append(rows, table.Row{e.Name, shortDesc(e), state})
+		hostnames := make([]string, 0, len(r.hostnames))
+		for _, key := range r.hostnames {
+			hostnames = append(hostnames, p.hostnameLabel(key))
+		}
+		rows = append(rows, table.Row{r.name, strings.Join(hostnames, ", "), shortDesc(r.description), state})
 	}
-	rows = append(rows, table.Row{"▶ Continue", p.dimStyle().Render("keep these picks and move on"), ""})
+	rows = append(rows, table.Row{"▶ Continue", "", p.dimStyle().Render("keep these picks and move on"), ""})
 	return rows
+}
+
+func (p *servicesPage) hostnameLabel(key string) string {
+	if row := subdomainRow(p.a, key); row != nil && row.Label != "" {
+		return row.Label
+	}
+	return key
 }
 
 func (p *servicesPage) refreshCells() { p.table.SetRows(p.cellRows()) }
 
-func shortDesc(e project.Entry) string {
-	if len(e.Description) > 60 {
-		return e.Description[:57] + "..."
+func shortDesc(desc string) string {
+	if len(desc) > 60 {
+		return desc[:57] + "..."
 	}
-	return e.Description
+	return desc
 }
 
 func (p *servicesPage) selectorLine() string {
+	if p.input != nil {
+		return p.input.View()
+	}
 	if p.atContinue() {
 		return p.dimStyle().Render("press enter to keep these picks")
 	}
 	if p.confirm != nil {
-		return p.confirm.View()
+		hint := "  e edit hostname"
+		if !p.canEditRow(p.rows[p.table.Cursor()]) {
+			hint = "  enable to edit hostname"
+		}
+		return p.confirm.View() + p.dimStyle().Render(hint)
 	}
-	return ""
+	if p.canEditRow(p.rows[p.table.Cursor()]) {
+		return p.dimStyle().Render("press e to edit hostname")
+	}
+	return p.dimStyle().Render("enable this app to customize its hostname")
 }
 
 func (p *servicesPage) estimateLine() string {
@@ -223,7 +363,7 @@ func (p *servicesPage) estimateLine() string {
 }
 
 func (p *servicesPage) View() tea.View {
-	title := p.styles.Group.Title.Render("Services")
+	title := p.styles.Group.Title.Render("Service configuration")
 	sub := p.styles.Group.Description.Render(servicesNote)
 	header := p.table.View()
 	body := strings.Join([]string{title, sub, header, p.selectorLine(), p.estimateLine(), servicesHelp}, "\n")
