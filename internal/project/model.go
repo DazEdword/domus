@@ -64,6 +64,8 @@ type Answers struct {
 
 	// ExternalServices preserves hand-maintained edge-hosted stacks per environment.
 	ExternalServices map[string]map[string]config.ExternalService
+	// PostgresUser preserves an existing environment's superuser override.
+	PostgresUser string
 
 	// Services has one choice per selectable app in catalog order; On is addressable.
 	Services []ServiceChoice
@@ -175,6 +177,7 @@ func (a *Answers) ApplySource(existing *config.Project) {
 	a.Domain = env.Domain
 	a.AdminEmail = env.AdminEmail
 	a.AcmeEmail = env.ACMEEmail
+	a.PostgresUser = env.Compose.PostgresUser
 
 	// A usable relay pre-answers configuring SMTP.
 	if smtpUsable(env.SMTP) {
@@ -441,6 +444,7 @@ func (a *Answers) ToSpec(base config.Shared) Spec {
 		RemoteUser:       a.RemoteUser,
 		RemotePort:       a.RemotePort,
 		RemoteDir:        a.RemoteDir,
+		PostgresUser:     a.PostgresUser,
 	}
 	if !a.StandardHostnames {
 		s.Subdomains = a.currentSubdomainMap()

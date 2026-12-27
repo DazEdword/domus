@@ -93,6 +93,7 @@ func TestProjectHomelab(t *testing.T) {
 	assert.Equal(t, "sha256", home.Authelia.TotpAlgorithm)
 	assert.Equal(t, "tcp://0.0.0.0:9959", home.Authelia.MetricsAddress)
 	assert.Equal(t, "http://lldap:17170", home.Compose.LLDAPURL)
+	assert.Equal(t, "mycloud_admin", home.Compose.PostgresUser)
 	assert.Equal(t, "128MB", home.Compose.SharedBuffers)
 }
 

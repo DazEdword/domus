@@ -116,7 +116,7 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 		},
 		LLDAP: config.LLDAPConfig{Groups: groups, Users: s.Users},
 		Compose: config.ComposeConfig{
-			PostgresUser: s.ProjectSlug + "_admin",
+			PostgresUser: orDefault(s.PostgresUser, s.ProjectSlug+"_admin"),
 			LLDAPURL:     "http://lldap:17170",
 			Resources:    resources(s.tier(), s.Services),
 		},

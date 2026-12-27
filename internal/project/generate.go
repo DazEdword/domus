@@ -101,6 +101,9 @@ type Spec struct {
 	RemotePort string
 	RemoteDir  string
 
+	// PostgresUser preserves a per-environment superuser override; empty uses <slug>_admin.
+	PostgresUser string
+
 	Timezone   string            // app timezone
 	Subdomains map[string]string // nil => DefaultSubdomains()
 	// Services disables optional apps; only explicit false entries are written.

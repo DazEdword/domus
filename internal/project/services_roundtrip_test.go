@@ -78,6 +78,27 @@ func TestSummaryCarriesServicesLine(t *testing.T) {
 	assert.NotContains(t, line, "drive")
 }
 
+func TestRegenerationPreservesPostgresUser(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.yaml")
+	base, err := testSpec(HostingHomelab).YAML()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(basePath, base, 0o600))
+
+	existing, err := (&config.Manager{}).Load(basePath)
+	require.NoError(t, err)
+	home := existing.Environments[EnvHomelab]
+	home.Compose.PostgresUser = "fc_admin"
+	existing.Environments[EnvHomelab] = home
+
+	answers := NewAnswers(existing)
+	answers.ApplySource(existing)
+	regenerated, err := answers.ToSpec(existing.Shared).YAML()
+	require.NoError(t, err)
+
+	assert.Contains(t, string(regenerated), "postgres_user: fc_admin")
+}
+
 // Regeneration preserves hand-maintained external_services per environment.
 func TestRegenerationPreservesExternalServices(t *testing.T) {
 	cases := []struct {
