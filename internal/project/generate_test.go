@@ -13,7 +13,7 @@ import (
 	"github.com/dazedword/domus/internal/config"
 )
 
-// base mimics the shipped sample's environment-agnostic shared block.
+// testBase mimics the shipped sample shared block.
 func testBase() config.Shared {
 	return config.Shared{
 		Images: config.Images{
@@ -51,8 +51,7 @@ func testSpec(hosting Hosting) Spec {
 	}
 }
 
-// loadGenerated runs the generated YAML through the real loader (temp file)
-// so tests assert what the CLI would actually see.
+// loadGenerated runs generated YAML through the real loader.
 func loadGenerated(t *testing.T, s Spec) (*config.Project, []byte) {
 	t.Helper()
 	data, err := s.YAML()
@@ -74,37 +73,33 @@ func TestProjectHomelab(t *testing.T) {
 	home := proj.Environments["homelab"]
 	assert.Equal(t, "desec", home.TLS)
 	assert.Equal(t, "cloud.example.org", home.Domain)
-	assert.Equal(t, "22", home.RemotePort)          // defaulted at generation
-	assert.Equal(t, "/opt/mycloud", home.RemoteDir) // ditto
+	assert.Equal(t, "22", home.RemotePort)
+	assert.Equal(t, "/opt/mycloud", home.RemoteDir)
 	assert.True(t, home.CaddyAdminEnabled)
 	assert.True(t, home.Compose.CaddyDesec)
 	assert.True(t, home.Compose.Avatars)
 	assert.Equal(t, "one_factor", home.Authelia.AppPolicy)
-	// The notifier probes the notification mailbox (the SMTP identity),
-	// not the human admin.
+	// Notifier probes the SMTP sender mailbox, not the admin.
 	assert.Equal(t, "hello@cloud.example.org", home.Authelia.Notifier.StartupCheckAddress)
 	assert.Equal(t, "mycloud", home.Provision.HostAlias, "bare slug until the provisionAliases TODO lands")
 
-	// dev carries the synthetic test identities, hosting env the real ones.
 	assert.Len(t, proj.Environments["dev"].LLDAP.Users, 4)
 	assert.Len(t, home.LLDAP.Users, 2)
 
-	// Secrets are placeholders, never values.
 	assert.Equal(t, `{{ env "SMTP_PASSWORD" }}`, home.Authelia.Notifier.Password)
 	assert.Equal(t, "__SMTP_PASSWORD__", home.Affine.SMTPPassword)
 	assert.NotContains(t, string(data), "SMTP_PASSWORD: \"")
 
-	// Everything the loader refuses to default is written out.
 	assert.Equal(t, "sha256", home.Authelia.TotpAlgorithm)
 	assert.Equal(t, "tcp://0.0.0.0:9959", home.Authelia.MetricsAddress)
 	assert.Equal(t, "http://lldap:17170", home.Compose.LLDAPURL)
-	assert.Equal(t, "128MB", home.Compose.SharedBuffers) // 2 users -> small tier
+	assert.Equal(t, "128MB", home.Compose.SharedBuffers)
 }
 
 func TestProjectVPS(t *testing.T) {
 	proj, _ := loadGenerated(t, testSpec(HostingVPS))
 
-	require.Contains(t, proj.Environments, "prod") // env name gates the manifests
+	require.Contains(t, proj.Environments, "prod")
 	assert.NotContains(t, proj.Environments, "homelab")
 
 	prod := proj.Environments["prod"]
@@ -119,9 +114,7 @@ func TestProjectVPS(t *testing.T) {
 	assert.Equal(t, "vps_servers", prod.Provision.GroupAlias)
 }
 
-// TestRealmSharedAcrossEnvironments pins the branding rule: the realm is
-// one string written to every environment, seeded from the project name by
-// the wizard model and carried through untouched by the generator.
+// TestRealmSharedAcrossEnvironments checks realm propagation to all envs.
 func TestRealmSharedAcrossEnvironments(t *testing.T) {
 	s := testSpec(HostingHomelab)
 	s.Realm = "My Cloud"
@@ -129,15 +122,13 @@ func TestRealmSharedAcrossEnvironments(t *testing.T) {
 	assert.Equal(t, "My Cloud", proj.Environments["dev"].Realm)
 	assert.Equal(t, proj.Environments["dev"].Realm, proj.Environments["homelab"].Realm)
 
-	// A spec without a realm still yields one realm everywhere (fallback).
+	// Empty realm falls back to the project name.
 	s.Realm = ""
 	proj, _ = loadGenerated(t, s)
 	assert.Equal(t, proj.Environments["dev"].Realm, proj.Environments["homelab"].Realm)
 }
 
-// TestGeneratedYAMLKeepsZeroValuesOut pins the omitempty contract: dev's
-// blank knobs must not be written as explicit empty keys, so regenerated
-// files stay as terse as hand-edited ones.
+// TestGeneratedYAMLKeepsZeroValuesOut checks omitempty leaves blank keys out.
 func TestGeneratedYAMLKeepsZeroValuesOut(t *testing.T) {
 	_, data := loadGenerated(t, testSpec(HostingHomelab))
 	for _, noise := range []string{
@@ -150,15 +141,12 @@ func TestGeneratedYAMLKeepsZeroValuesOut(t *testing.T) {
 	} {
 		assert.NotContainsf(t, string(data), noise, "generated yaml must omit %q", noise)
 	}
-	// dev never provisions: the block is skipped, not written empty, so the
-	// key appears exactly once (the hosting env).
+	// dev skips provision, so the key appears once.
 	assert.Equal(t, 1, strings.Count(string(data), "provision:"))
 	assert.Equal(t, 1, strings.Count(string(data), "host_alias: mycloud"))
 }
 
-// TestResourcesPerTier pins the full per-tier limit map. The tier table is
-// repo-owned preset data; this test is its regression net when the catalog
-// is restructured (one service entry per tier, same values).
+// TestResourcesPerTier pins the full per-tier limit map.
 func TestResourcesPerTier(t *testing.T) {
 	small := map[string]config.ServiceResource{
 		"caddy":                   {Memory: "128M", CPUs: "0.5"},
@@ -224,7 +212,7 @@ func TestResourcesPerTier(t *testing.T) {
 	}
 	for _, tc := range tiers {
 		t.Run(tc.name, func(t *testing.T) {
-			got := resources(tc.tier)
+			got := resources(tc.tier, nil)
 			require.Len(t, got, len(tc.want))
 			for name, want := range tc.want {
 				g, ok := got[name]
@@ -233,9 +221,8 @@ func TestResourcesPerTier(t *testing.T) {
 			}
 		})
 	}
-	// Every tier must carry the same service set: the compose templates
-	// guard with {{ with }} and an absent key silently drops the limits.
-	smallSet, mediumSet, largeSet := keySet(resources(0)), keySet(resources(1)), keySet(resources(2))
+	// Every tier carries the same service set.
+	smallSet, mediumSet, largeSet := keySet(resources(0, nil)), keySet(resources(1, nil)), keySet(resources(2, nil))
 	assert.Equal(t, smallSet, mediumSet)
 	assert.Equal(t, smallSet, largeSet)
 }
@@ -253,12 +240,12 @@ func TestResourceTiersFollowUserCount(t *testing.T) {
 		users  int
 		memory string
 	}{
-		{1, "1536M"}, // small
-		{2, "1536M"}, // small boundary
-		{3, "2G"},    // medium boundary
-		{6, "2G"},    // medium
-		{7, "3G"},    // large boundary
-		{12, "3G"},   // large
+		{1, "1536M"},
+		{2, "1536M"},
+		{3, "2G"},
+		{6, "2G"},
+		{7, "3G"},
+		{12, "3G"},
 	}
 	for _, tc := range cases {
 		s := testSpec(HostingHomelab)
@@ -270,8 +257,7 @@ func TestResourceTiersFollowUserCount(t *testing.T) {
 		home := proj.Environments["homelab"]
 		require.Contains(t, home.Compose.Resources, "postgres")
 		assert.Equalf(t, tc.memory, home.Compose.Resources["postgres"].Memory, "users=%d", tc.users)
-		// Every templated service must exist so the {{ with }} guards never
-		// fire by accident.
+		// Every templated service exists so {{ with }} guards fire.
 		for _, svc := range []string{"caddy", "authelia", "immich-server", "restic-scheduler"} {
 			require.Contains(t, home.Compose.Resources, svc)
 		}
@@ -285,12 +271,11 @@ func TestSharedBlockPassthroughAndOverrides(t *testing.T) {
 
 	assert.Equal(t, "mycloud", proj.Shared.Branding.ProjectSlug)
 	assert.Equal(t, "My Cloud", proj.Shared.Branding.ProjectName)
-	assert.Equal(t, "caddy:2.11.3", proj.Shared.Images.Caddy) // from Base, verbatim
-	assert.Equal(t, "login", proj.Shared.Subdomains["auth"])  // custom
+	assert.Equal(t, "caddy:2.11.3", proj.Shared.Images.Caddy)
+	assert.Equal(t, "login", proj.Shared.Subdomains["auth"])
 	assert.Equal(t, "Etc/UTC", proj.Shared.Timezone)
 	assert.Equal(t, "Europe/Berlin", proj.Shared.AppTimezone)
 
-	// Host() composes custom labels with the env domain post-injection.
 	assert.Equal(t, "login.cloud.example.org", proj.Environments["homelab"].Host("auth"))
 	assert.Equal(t, "https://files.cloud.example.org", proj.Environments["homelab"].URL("drive"))
 }
@@ -329,7 +314,7 @@ func TestValidateRejectsIncompleteSpecs(t *testing.T) {
 		{"no users", func(s *Spec) { s.Users = nil }, "at least one user"},
 		{"smtp host without port", func(s *Spec) { s.SMTPPort = 0 }, "host set without port"},
 		{"roster exceeds MaxUsers", func(s *Spec) {
-			for i := 0; i < MaxUsers; i++ { // testSpec already carries 2
+			for i := 0; i < MaxUsers; i++ {
 				s.Users = append(s.Users, config.LLDAPUser{ID: "u" + string(rune('a'+i)), Groups: []string{"family"}})
 			}
 		}, "at most"},
@@ -345,11 +330,7 @@ func TestValidateRejectsIncompleteSpecs(t *testing.T) {
 	}
 }
 
-// TestProjectSlugMatchesComposeRules pins the slug contract to its two
-// consumers: compose-go's NormalizeProjectName (the docker compose project
-// name validator) and plain Linux folder rules. Whatever the wizard accepts
-// must survive normalization untouched, so generated compose files always
-// carry a valid `name:`.
+// TestProjectSlugMatchesComposeRules checks slugs survive compose normalization.
 func TestProjectSlugMatchesComposeRules(t *testing.T) {
 	t.Run("accepted slugs stay valid downstream", func(t *testing.T) {
 		for _, slug := range []string{"a", "0", "familycloud", "my-cloud", "my_cloud", "cloud2", "a" + strings.Repeat("b", 62)} {
@@ -362,16 +343,14 @@ func TestProjectSlugMatchesComposeRules(t *testing.T) {
 	t.Run("rejected slugs", func(t *testing.T) {
 		for _, slug := range []string{
 			"", " ", "MyCloud", "MY_PROJECT", "www.my.project", "-cloud", "_cloud", "my cloud", "my/cloud", "..",
-			"a" + strings.Repeat("b", 63), // 64 characters
+			"a" + strings.Repeat("b", 63),
 		} {
 			assert.Errorf(t, ValidateSlug(slug), "slug %q must be rejected", slug)
 		}
 	})
 }
 
-// TestProjectSlugFromName pins the generator: every non-empty result must
-// itself pass ValidateSlug (and compose normalization), so a derived
-// slug can never poison the rendered compose `name:`.
+// TestProjectSlugFromName checks derived slugs pass ValidateSlug.
 func TestProjectSlugFromName(t *testing.T) {
 	cases := []struct {
 		name string
@@ -385,7 +364,7 @@ func TestProjectSlugFromName(t *testing.T) {
 		{"", ""},
 		{"www.my.project", "www-my-project"},
 		{"203.0.113.10", "203-0-113-10"},
-		{"Ünïcödé Cloud", "n-c-d-cloud"}, // non-ASCII folds away, not through
+		{"Ünïcödé Cloud", "n-c-d-cloud"},
 		{"  ", ""},
 	}
 	for _, tc := range cases {
@@ -414,4 +393,46 @@ func TestHeaderWritten(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(data), "# Domus — project source of truth."))
 	assert.Contains(t, string(data), "Generated by `domus init`")
+}
+
+func TestResourcesFollowServiceSelection(t *testing.T) {
+	s := testSpec(HostingHomelab)
+	s.Users = s.Users[:1]
+	s.Services = map[string]bool{
+		config.ServicePhotos:     false,
+		config.ServiceDrive:      false,
+		config.ServiceWiki:       false,
+		config.ServiceAccounting: false,
+		config.ServiceShopping:   false,
+		config.ServiceCalendar:   false,
+	}
+	proj, _ := loadGenerated(t, s)
+	res := proj.Environments[EnvHomelab].Compose.Resources
+
+	// Identity-only stack keeps foundation and postgres limits.
+	for _, want := range []string{"caddy", "authelia", "lldap", "postgres", "restic-scheduler"} {
+		assert.Containsf(t, res, want, "foundation limit %q must remain", want)
+	}
+	for _, gone := range []string{
+		"radicale", "immich-server", "immich-machine-learning", "seafile",
+		"seafile-db", "affine", "affine-migration", "firefly-app",
+		"firefly-cron", "valkey",
+	} {
+		assert.NotContainsf(t, res, gone, "disabled app's limit %q must not be written", gone)
+	}
+
+	// Drive on keeps seafile, MariaDB, and valkey.
+	s.Services = map[string]bool{
+		config.ServicePhotos:     false,
+		config.ServiceWiki:       false,
+		config.ServiceAccounting: false,
+		config.ServiceShopping:   false,
+		config.ServiceCalendar:   false,
+	}
+	proj, _ = loadGenerated(t, s)
+	res = proj.Environments[EnvHomelab].Compose.Resources
+	assert.Contains(t, res, "seafile")
+	assert.Contains(t, res, "seafile-db")
+	assert.Contains(t, res, "valkey")
+	assert.NotContains(t, res, "immich-server")
 }

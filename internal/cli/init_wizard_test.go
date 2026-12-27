@@ -16,13 +16,7 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// The shared form machinery (themes, line prompts, the await race, the
-// invisible-default input) lives in internal/forms and is pinned by its
-// own tests. These cover what this package adds on top of it.
-
-// TestRunCancelledContextAbortsEveryForm pins: a cancelled context (SIGINT
-// from main's signal.NotifyContext) aborts at the very next form boundary —
-// no terminal IO, no writes.
+// A cancelled context aborts at the next form boundary without writing.
 func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -36,9 +30,7 @@ func TestRunCancelledContextAbortsEveryForm(t *testing.T) {
 	assert.NoFileExists(t, paths.ProjectFile, "a cancelled wizard never writes project.yaml")
 }
 
-// TestSuggestionInputKeepsAndDerives pins the prompt half of the
-// derive-from-blank contract: blank keeps a pre-filled answer or takes
-// nothing yet, typed wins, junk survives to be refused by Spec.Validate.
+// Blank keeps or defers the suggestion; typed wins; junk reaches Validate.
 func TestSuggestionInputKeepsAndDerives(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{Accessible: true})}
 	slug := func(a *project.Answers) *huh.Input {
@@ -75,26 +67,32 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,
 		Input: strings.NewReader(strings.Join([]string{
-			"",           // hosting: the select keeps the pre-set model
+			"",           // hosting
 			"Test Cloud", // name
-			"",           // slug accepts the generated suggestion
-			"cloud",      // domain: single label — refused, re-prompted
+			"",           // slug
+			"cloud",      // invalid domain
 			"cloud.example.test",
-			"",         // realm keeps the project name
-			"",         // admin email — Enter accepts admin@cloud.example.test
-			"",         // TLS email — Enter accepts the admin answer
-			"",         // timezone — Enter keeps the detected zone
+			"",         // realm
+			"",         // admin email
+			"",         // TLS email
+			"",         // timezone
+			"",         // calendar
+			"",         // photos
+			"",         // drive
+			"",         // wiki
+			"",         // accounting
+			"n",        // shopping off
 			"",         // standard hostnames
-			"n",        // SMTP: defer — the mandatory relay, postponed with a warning
-			"",         // member count: the select keeps 2
-			"Jane Doe", // display name leads, login is suggested from it
-			"", "", "", // login accepts jane-doe; email accepts the admin pre-fill; admin pre-set Yes
+			"n",        // defer SMTP
+			"",         // member count
+			"Jane Doe", // display name
+			"", "", "", // login, email, admin
 			"Jane",
-			"", "", "n", // login accepts jane; email blank; admin off
-			"",                        // restic empty: backups disabled
-			"",                        // local backup mount (homelab asks; blank is fine)
-			"192.168.1.2", "", "", "", // remote host, user/port/dir defaults
-			"", // review: write (no admin grant needed)
+			"", "", "n", // login, email, admin off
+			"",                        // restic
+			"",                        // local backup
+			"192.168.1.2", "", "", "", // remote host
+			"", // write
 		}, "\n") + "\n"),
 		Output: io.Discard,
 	})}
@@ -116,6 +114,8 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 		"the review never reads the relay as optional")
 
 	assert.Equal(t, "jane-doe", a.Users[0].ID, "the login id is built from the display name")
+	assert.False(t, a.ServiceOn("shopping"), "the explicit 'n' on the services page sticks")
+	assert.True(t, a.ServiceOn("photos"), "blank answers keep every other service on")
 	assert.Equal(t, "jane", a.Users[1].ID, "Jane alone builds jane")
 	assert.True(t, a.Users[0].Admin, "the first member pre-sets Administrator: Yes")
 	assert.False(t, a.Users[1].Admin, "and only the first")
@@ -126,22 +126,22 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 	assert.NotEmpty(t, flow.rendered, "the confirmed review validated a real render")
 }
 
-// TestAdminGrantQuestionRidesTheReviewPhase pins the phase move: a roster
-// with no admin is caught after Resolve settled the logins it names.
+// A roster with no admin is caught after Resolve settles logins.
 func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,
 		Input: strings.NewReader(strings.Join([]string{
 			"",               // hosting
-			"Grant Test", "", // name, slug suggestion
-			"grant.example.test", "", "", "", "", // domain, realm/admin/acme/timezone suggestions
+			"Grant Test", "", // name, slug
+			"grant.example.test", "", "", "", "", // domain, realm, admin, TLS, timezone
+			"", "", "", "", "", "", // six services yes
 			"",                 // standard hostnames
 			"n",                // defer SMTP
-			"1",                // one member (select: option "1")
-			"Kid", "", "", "n", // name; login and email suggestions; NO admin
-			"", "", // restic, local mount
-			"10.0.0.9", "", "", "", // remote host; user/port/dir defaults
-			"y", // review: grant admin to the first login
+			"1",                // one member
+			"Kid", "", "", "n", // name, login, email, no admin
+			"", "", // restic, local backup
+			"10.0.0.9", "", "", "", // remote host
+			"y", // grant admin
 			"",  // write
 		}, "\n") + "\n"),
 		Output: io.Discard,
@@ -158,9 +158,7 @@ func TestAdminGrantQuestionRidesTheReviewPhase(t *testing.T) {
 	assert.Contains(t, users[0].Groups, "admin", "the grant reaches the built roster")
 }
 
-// TestEOFLeavesThePhaseGuardsToRefuse pins the dead-terminal path: line
-// prompts answer EOF with the current value, so the phase guards refuse —
-// never a silently blank project.yaml.
+// EOF leaves phase guards to refuse instead of writing a blank project.
 func TestEOFLeavesThePhaseGuardsToRefuse(t *testing.T) {
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,
@@ -175,8 +173,7 @@ func TestEOFLeavesThePhaseGuardsToRefuse(t *testing.T) {
 	assert.Contains(t, err.Error(), "input closed while answering")
 }
 
-// stubLoader serves a fixed project through the ConfigLoader seam so Run
-// can be exercised without a checkout.
+// stubLoader serves a fixed project through ConfigLoader.
 type stubLoader struct {
 	proj *config.Project
 	err  error
@@ -234,8 +231,7 @@ func TestGuardedInputRejectsUntilValid(t *testing.T) {
 		RunAccessible(io.Discard, strings.NewReader("bad slug.example\n192.168.1.5\ncloud.example.com\n")))
 	assert.Equal(t, "cloud.example.com", domain)
 
-	// A blank answer keeps the pre-filled value — that is how an
-	// auto-detected zone survives a plain Enter.
+	// A blank answer keeps the pre-filled value.
 	require.NoError(t, w.guardedInput("Primary domain", &domain, project.ValidateDomain).
 		RunAccessible(io.Discard, strings.NewReader("\n")))
 	assert.Equal(t, "cloud.example.com", domain)

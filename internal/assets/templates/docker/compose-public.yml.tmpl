@@ -1,7 +1,7 @@
 {{- $r := .Cfg.Compose.Resources -}}
 {{- $edge := .Shared.EdgeNetwork -}}
 # {{ title .Cfg.DisplayName }} override
-# - Only Caddy exposed (ports 80/443), plus MariaDB on 127.0.0.1:3306 for SSH tunnels
+# - Only Caddy exposed (ports 80/443){{ if .Cfg.Enabled "drive" }}, plus MariaDB on 127.0.0.1:3306 for SSH tunnels{{ end }}
 # - Let's Encrypt SSL (no self-signed certs)
 # - Strict resource limits (~2GB total)
 # - All services auto-restart
@@ -9,13 +9,25 @@
 #
 # Access via reverse proxy (.{{ .Cfg.Domain }} with auth):
 #   https://{{ .Cfg.Host "auth" }}        — Authelia login portal
+{{- if .Cfg.Enabled "calendar" }}
 #   https://{{ .Cfg.Host "calendar" }}    — Radicale (CalDAV / CardDAV)
 #   https://{{ .Cfg.Host "contacts" }}    — Radicale (CardDAV)
+{{- end }}
+{{- if .Cfg.Enabled "photos" }}
 #   https://{{ .Cfg.Host "photos" }}      — Immich (Photos)
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
 #   https://{{ .Cfg.Host "drive" }}       — Seafile (Files)
+{{- end }}
+{{- if .Cfg.Enabled "wiki" }}
 #   https://{{ .Cfg.Host "wiki" }}        — AFFiNE (Wiki/Docs)
+{{- end }}
+{{- if .Cfg.Enabled "accounting" }}
 #   https://{{ .Cfg.Host "accounting" }}  — Firefly III (Personal Finances)
+{{- end }}
+{{- if .Cfg.Enabled "shopping" }}
 #   https://{{ .Cfg.Host "shopping" }}    — KitchenOwl (Shopping Lists)
+{{- end }}
 #
 # DNS: Point {{ .Cfg.Domain }} and all subdomains to your server IP.
 
@@ -30,7 +42,7 @@ services:
     networks:
       default:
       {{ $edge }}:
-{{ end }}    volumes:
+{{- end }}    volumes:
       - ../configs/caddy/Caddyfile.{{ .Env }}:/etc/caddy/Caddyfile:ro
 {{- with index $r "caddy" }}
     deploy:
@@ -94,6 +106,7 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- if .Cfg.Enabled "calendar" }}
 
   radicale:
     restart: unless-stopped
@@ -104,6 +117,7 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
 
   postgres:
     restart: unless-stopped
@@ -113,7 +127,9 @@ services:
       - POSTGRES_DB=postgres
       - POSTGRES_HOST_PORT=${POSTGRES_PORT:-5432}
       - AUTHELIA_DB_PASSWORD=${AUTHELIA_DB_PASSWORD}
+{{- if .Cfg.Enabled "photos" }}
       - IMMICH_DB_PASSWORD=${IMMICH_DB_PASSWORD}
+{{- end }}
       - LLDAP_DB_PASSWORD=${LLDAP_DB_PASSWORD}
     command: postgres -p ${POSTGRES_PORT:-5432} -c shared_buffers={{ .Cfg.Compose.SharedBuffers }} -c max_connections=50 -c shared_preload_libraries=vchord,vector
     healthcheck:
@@ -125,6 +141,7 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- if or (.Cfg.Enabled "photos") (.Cfg.Enabled "drive") (.Cfg.Enabled "wiki") (.Cfg.Enabled "accounting") }}
 
   valkey:
     restart: unless-stopped
@@ -138,6 +155,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "photos" }}
 
   immich-server:
     restart: unless-stopped
@@ -177,12 +197,14 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
 
   postgres-init:
     restart: "no"
     environment:
       - POSTGRES_USER={{ or .Cfg.Compose.PostgresUser .Shared.Postgres.User }}
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
+{{- if .Cfg.Enabled "photos" }}
 
   immich-machine-learning:
     restart: unless-stopped
@@ -195,6 +217,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "drive" }}
 
   seafile:
     restart: unless-stopped
@@ -223,6 +248,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "drive" }}
 
   seafile-db:
     restart: unless-stopped
@@ -237,6 +265,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "wiki" }}
 
   affine-migration:
     restart: no
@@ -261,6 +292,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "wiki" }}
 
   affine:
     restart: unless-stopped
@@ -285,6 +319,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "accounting" }}
 
   firefly-app:
     restart: unless-stopped
@@ -298,6 +335,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "accounting" }}
 
   firefly-cron:
     restart: unless-stopped
@@ -308,6 +348,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "shopping" }}
 
   kitchenowl-back:
     restart: unless-stopped
@@ -318,6 +361,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "shopping" }}
 
   kitchenowl-web:
     restart: unless-stopped
@@ -328,26 +374,43 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
 
   restic-scheduler:
     hostname: {{ .Shared.Branding.ProjectSlug }}-{{ .Env }}
     restart: unless-stopped
     volumes:
+{{- if .Cfg.Enabled "photos" }}
       - immich_data:/data/immich:ro
+{{- end }}
+{{- if .Cfg.Enabled "calendar" }}
       - radicale_data:/data/radicale:ro
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
       - seafile_data:/data/seafile:ro
+{{- end }}
+{{- if .Cfg.Enabled "wiki" }}
       - affine_storage:/data/affine:ro
       - affine_config:/data/affine_config:ro
+{{- end }}
       - postgres_data:/data/postgres:ro
+{{- if .Cfg.Enabled "drive" }}
       - seafile_db_data:/data/seafile_db:ro
+{{- end }}
+{{- if .Cfg.Enabled "accounting" }}
       - firefly_upload:/data/firefly_upload:ro
+{{- end }}
+{{- if .Cfg.Enabled "shopping" }}
       - kitchenowl_data:/data/kitchenowl:ro
+{{- end }}
       - db_dumps:/data/db_dumps
       - ../configs/backup/crontab.{{ .Env }}:/etc/crontab:ro
     environment:
       - PGPASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_USER=${POSTGRES_USER:-{{ .Shared.Postgres.User }}}
+{{- if .Cfg.Enabled "drive" }}
       - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
+{{- end }}
       - RESTIC_REPOSITORY=${RESTIC_REPOSITORY}
       - RESTIC_PASSWORD=${RESTIC_PASSWORD}
       - B2_ACCOUNT_ID=${B2_ACCOUNT_ID}

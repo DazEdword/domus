@@ -13,8 +13,7 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// requireAnswered guards a required field against a dead terminal: huh
-// closes a line read on EOF leaving the stored value untouched.
+// requireAnswered rejects fields a dead terminal left blank.
 func requireAnswered(field, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("input closed while answering %q", field)
@@ -22,21 +21,15 @@ func requireAnswered(field, value string) error {
 	return nil
 }
 
-// projectFlow is one init wizard run: three form phases — hosting,
-// project, review — with plain Go settling consequences at the boundaries.
-// Reactivity is pull-based: hides and suggestions ride on huh's live funcs,
-// derive-from-blank answers land in project.Answers.Resolve.
+// projectFlow carries one init wizard run across its form phases.
 type projectFlow struct {
 	w        *projectWizard
 	a        *project.Answers
 	existing *config.Project
 
-	// count mirrors Answers.UserCount because huh binds text fields to
-	// strings; the member-stage hides and resolve() read it back through
-	// visibleCount, so nothing but Answers holds the settled number.
+	// count mirrors Answers.UserCount across huh's string fields.
 	count string
 
-	// the review's confirmation, and the YAML that confirmation validated
 	write    bool
 	rendered []byte
 }
@@ -51,14 +44,19 @@ func newProjectFlow(w *projectWizard, a *project.Answers, existing *config.Proje
 	}
 }
 
-// run walks the phases. A nil error means the review committed and
-// flow.rendered holds the confirmed bytes; the caller owns the write.
+// run walks the phases; on success rendered holds the confirmed project bytes.
 func (f *projectFlow) run() error {
 	if err := f.w.Wizard(f.start()...); err != nil {
 		return err
 	}
 	f.reseed()
-	if err := f.w.Wizard(f.project()...); err != nil {
+	if err := f.w.Wizard(f.head()...); err != nil {
+		return err
+	}
+	if err := f.services(); err != nil {
+		return err
+	}
+	if err := f.w.Wizard(f.tail()...); err != nil {
 		return err
 	}
 	if err := f.resolve(); err != nil {
@@ -68,28 +66,23 @@ func (f *projectFlow) run() error {
 		return err
 	}
 	if f.write {
-		// Styled already rendered through the confirm's Validate; line
-		// confirms cannot run validators, so this pass settles both modes.
+		// Line confirms cannot run validators; render now.
 		return f.render()
 	}
 	return nil
 }
 
-// reseed lets the chosen hosting model decide which environment seeds the
-// answers. It runs the moment phase one closes: no later answer exists yet
-// for it to stomp, and the phase can never be revisited mid-form.
+// reseed applies the hosting choice to every later prompt.
 func (f *projectFlow) reseed() {
 	f.a.Source = f.a.DefaultSource()
 	f.a.ApplySource(f.existing)
 	f.count = fmt.Sprint(f.a.VisibleUserCount())
 	if len(f.a.SeedUsers) == 0 {
-		f.a.Users[0].Admin = true // the fresh roster's first member is the admin
+		f.a.Users[0].Admin = true
 	}
 }
 
-// start is phase one. The hosting choice is a phase, not a group: its
-// answer reseeds everything the later prompts bind, so a form must not
-// offer back-navigation into it.
+// start is phase one: hosting reseeds everything after it.
 func (f *projectFlow) start() []forms.Step {
 	w, a := f.w, f.a
 	desc := "The choice decides DNS, TLS, and backups — the comparison is here:\n→ " + app.DocsHosting
@@ -103,8 +96,7 @@ func (f *projectFlow) start() []forms.Step {
 	return []forms.Step{{
 		Title: "Hosting",
 		Fields: func() []huh.Field {
-			// dev is intentionally automatic: a complete local environment,
-			// not a second deployment target to configure.
+			// dev rides along automatically.
 			return []huh.Field{
 				huh.NewSelect[project.Hosting]().
 					Title(w.PlainDescribe(title, desc)).
@@ -116,14 +108,27 @@ func (f *projectFlow) start() []forms.Step {
 	}}
 }
 
-func (f *projectFlow) project() []forms.Step {
-	steps := []forms.Step{f.yourProject(), f.identity()}
-	steps = append(steps, f.hostnames()...)
+// head collects project identity before the services picker.
+func (f *projectFlow) head() []forms.Step {
+	return []forms.Step{f.yourProject(), f.identity()}
+}
+
+// tail collects hostnames and settings after the services picker.
+func (f *projectFlow) tail() []forms.Step {
+	steps := f.hostnames()
 	steps = append(steps, f.mail()...)
 	steps = append(steps, f.family()...)
 	steps = append(steps, f.backups()...)
 	steps = append(steps, f.remote())
 	return steps
+}
+
+// services runs the Bubble Tea page or the accessible line confirms.
+func (f *projectFlow) services() error {
+	if f.w.Accessible() {
+		return f.w.Wizard(f.servicesSteps()...)
+	}
+	return runServicesPage(f.w.Context(), f.a, f.w.FieldTheme())
 }
 
 func (f *projectFlow) yourProject() forms.Step {
@@ -165,6 +170,44 @@ func (f *projectFlow) identity() forms.Step {
 	}
 }
 
+// servicesSteps is the accessible one-confirm-per-service fallback.
+func (f *projectFlow) servicesSteps() []forms.Step {
+	w, a := f.w, f.a
+	estimate := func() string { return a.RAM().String() }
+	return []forms.Step{{
+		Title: "Services",
+		Fields: func() []huh.Field {
+			fields := []huh.Field{
+				huh.NewNote().
+					Title("Services").
+					Description(servicesNote),
+			}
+			for i := range a.Services {
+				c := &a.Services[i]
+				e, ok := project.EntryByID(c.ID)
+				if !ok {
+					continue
+				}
+				title := w.PlainHint("Enable "+e.Name+"?", yn(c.On))
+				fields = append(fields, huh.NewConfirm().
+					Title(w.PlainDescribe(title, e.Description)).
+					Description(e.Description).
+					Affirmative("Yes").Negative("No").
+					Value(&c.On))
+			}
+			fields = append(fields, forms.LiveNote("Estimated memory at these caps", estimate(), estimate, a))
+			return fields
+		},
+	}}
+}
+
+func yn(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
+}
+
 func (f *projectFlow) hostnames() []forms.Step {
 	w, a := f.w, f.a
 	return []forms.Step{
@@ -183,6 +226,9 @@ func (f *projectFlow) hostnames() []forms.Step {
 				fields := make([]huh.Field, 0, len(a.Subdomains))
 				for i := range a.Subdomains {
 					row := &a.Subdomains[i]
+					if a.SubdomainPromptHidden(row.Service) {
+						continue
+					}
 					fields = append(fields, w.Input("Hostname for "+row.Service, &row.Label))
 				}
 				return fields
@@ -250,10 +296,7 @@ func (f *projectFlow) family() []forms.Step {
 		{
 			Title: "Family accounts",
 			Fields: func() []huh.Field {
-				// One field, both modes: the line runner re-prompts on
-				// invalid input and keeps the pre-filled count on blank or
-				// EOF; the styled field writes the mirror per keystroke, so
-				// the member stages below appear and vanish as it changes.
+				// One field drives both modes; f.count stays in sync per keystroke.
 				title := w.PlainDescribe(w.PlainHint("How many family members will use domus?", f.count), countDesc)
 				return []huh.Field{
 					huh.NewInput().Title(title).Value(&f.count).
@@ -280,9 +323,7 @@ func (f *projectFlow) family() []forms.Step {
 		},
 	}
 
-	// One stage per member slot; a stage past the answered count never
-	// renders. The count field writes f.count per keystroke, so in styled
-	// mode the member stages appear and vanish as it is edited.
+	// One stage per member slot, shown up to the count mirror.
 	for i := 0; i < project.MaxUsers; i++ {
 		u := &a.Users[i]
 		steps = append(steps, forms.Step{
@@ -305,8 +346,7 @@ func (f *projectFlow) family() []forms.Step {
 	return steps
 }
 
-// validateCount guards the family-size answer; blanks pass through, since
-// the line runner restores the pre-filled value after validation.
+// validateCount accepts blanks for the line runner to restore.
 func (f *projectFlow) validateCount(v string) error {
 	if strings.TrimSpace(v) == "" {
 		return nil
@@ -318,8 +358,7 @@ func (f *projectFlow) validateCount(v string) error {
 	return nil
 }
 
-// visibleCount reads the family-size answer back from its string mirror,
-// flooring junk and clamping to the slot pool the Answers model holds.
+// visibleCount floors and clamps the count mirror.
 func (f *projectFlow) visibleCount() int {
 	n, err := strconv.Atoi(strings.TrimSpace(f.count))
 	if err != nil || n < 1 {
@@ -368,8 +407,7 @@ func (f *projectFlow) remote() forms.Step {
 	}
 }
 
-// resolve settles phase two before the review shows anything: EOF guards,
-// the model's derive-from-blank Resolve, then checks on settled values.
+// resolve settles and validates answers before review.
 func (f *projectFlow) resolve() error {
 	a := f.a
 	if err := requireAnswered("Project name", a.ProjectName); err != nil {
@@ -408,10 +446,7 @@ func (f *projectFlow) resolve() error {
 	return nil
 }
 
-// review is phase three and the write gate: the summary of the RESOLVED
-// answers, then one confirmation whose validation is the real render —
-// a failure keeps the user in the form instead of aborting the wizard.
-// The admin-grant question lives here: it needs settled logins to name.
+// review shows the summary, admin-grant check, and write confirmation.
 func (f *projectFlow) review() []forms.Step {
 	a := f.a
 	return []forms.Step{
@@ -436,7 +471,7 @@ func (f *projectFlow) review() []forms.Step {
 						Value(&f.write).
 						Validate(func(v bool) error {
 							if !v {
-								return nil // declining writes nothing, renderable or not
+								return nil
 							}
 							return f.render()
 						}),
@@ -446,8 +481,7 @@ func (f *projectFlow) review() []forms.Step {
 	}
 }
 
-// render produces the exact bytes the command writes, so the confirmed
-// review and the written file can never differ.
+// render produces the exact bytes the confirmation writes.
 func (f *projectFlow) render() error {
 	f.a.Normalize()
 	data, err := f.a.ToSpec(f.existing.Shared).YAML()

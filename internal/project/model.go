@@ -8,15 +8,13 @@ import (
 	"github.com/dazedword/domus/internal/config"
 )
 
-// MaxUsers caps the per-user prompts. Families beyond this edit
-// project.yaml by hand; the cap keeps the huh form's slot groups finite.
+// MaxUsers caps per-user prompts and roster slots.
 const MaxUsers = 12
 
-// canonicalServices is the hostname catalog every project ships; users
-// may rename the labels, never the keys.
+// canonicalServices is the fixed hostname catalog.
 var canonicalServices = []string{"auth", "calendar", "contacts", "drive", "photos", "wiki", "accounting", "shopping"}
 
-// HostingOptions are the selectable hosting models with their labels.
+// HostingOptions are selectable hosting models and labels.
 var HostingOptions = []struct {
 	Hosting Hosting
 	Label   string
@@ -25,7 +23,13 @@ var HostingOptions = []struct {
 	{HostingVPS, "vps: remote cloud server"},
 }
 
-// UserAnswer is one family member collected by the wizard.
+// ServiceChoice is one toggleable app answer.
+type ServiceChoice struct {
+	ID string
+	On bool
+}
+
+// UserAnswer is one family member answer.
 type UserAnswer struct {
 	ID    string
 	Name  string
@@ -33,28 +37,20 @@ type UserAnswer struct {
 	Admin bool
 }
 
-// SubdomainRow is one service hostname collected by the wizard.
+// SubdomainRow is one service hostname answer.
 type SubdomainRow struct {
-	Service string // catalog key, e.g. "drive" — never renamed by the wizard
-	Label   string // hostname label, e.g. "files"
+	Service string // catalog key
+	Label   string // hostname label
 }
 
-// Answers is the complete, presentation-agnostic wizard state. The wizard
-// binds huh form fields directly to its fields; the model owns
-// prefill from an existing project.yaml, conditionals, normalization,
-// and the mapping onto a Spec — everything a test needs to assert
-// without touching a terminal.
+// Answers is the presentation-agnostic wizard state.
 //
-// TODO(engineering): this struct + its rule methods keep growing; if the
-// wizard gains another section, split normalization/validation rules out of
-// model.go into answers_rules.go to keep the state bag navigable.
+// TODO(engineering): split rule methods out if this struct keeps growing.
 type Answers struct {
-	// Starting point
 	Hosting Hosting
 	Sources []string // existing environment names answers can base on
 	Source  string   // chosen Sources entry
 
-	// Project identity
 	ProjectSlug string
 	ProjectName string
 	Realm       string
@@ -63,53 +59,47 @@ type Answers struct {
 	AcmeEmail   string
 	Timezone    string
 
-	// Service hostnames
 	StandardHostnames bool
-	Subdomains        []SubdomainRow // canonical order, rows always complete
+	Subdomains        []SubdomainRow // canonical order
 
-	// Outbound mail
+	// ExternalServices preserves hand-maintained edge-hosted stacks per environment.
+	ExternalServices map[string]map[string]config.ExternalService
+
+	// Services has one choice per selectable app in catalog order; On is addressable.
+	Services []ServiceChoice
+
 	SMTPEnabled bool
 	SMTPHost    string
-	SMTPPort    string // raw input; ToSpec parses with fallback
+	SMTPPort    string // raw input
 	SMTPUser    string
 
-	// Family accounts
 	UserCount  int
 	KeepUsers  bool
-	SeedUsers  []config.LLDAPUser // copied from the source env, password-free
+	SeedUsers  []config.LLDAPUser // password-free snapshot
 	Users      []UserAnswer       // exactly MaxUsers slots
-	Groups     []string           // LLDAP groups; empty => Spec defaults
-	GrantAdmin bool               // review confirmed granting admin to the first user
+	Groups     []string           // empty => Spec defaults
+	GrantAdmin bool
 
-	// Backups
 	ResticRepository string
 	LocalBackupMount string
 
-	// Remote host
 	RemoteHost string
 	RemoteUser string
 	RemotePort string
 	RemoteDir  string
 }
 
-// NewAnswers seeds the wizard from the existing project.yaml (the shipped
-// sample on a fresh clone, or DefaultBase when there is no file yet): shared
-// values are set immediately, the source environment highlights the current
-// hosting profile, and per-environment fields land via ApplySource.
+// NewAnswers seeds the wizard state from an existing project.
 func NewAnswers(existing *config.Project) *Answers {
 	a := &Answers{
-		Hosting:     HostingFromChoice(defaultHostingChoice(existing)),
-		ProjectSlug: existing.Shared.Branding.ProjectSlug,
-		// The human name stays exactly what the file says — including empty.
-		// A fresh directory has no name to edit yet, so the prompt asks for
-		// one instead of suggesting the product's own branding.
-		ProjectName: existing.Shared.Branding.ProjectName,
-		// The realm is branding, not an environment knob: every environment
-		// carries the same one, derived from the project name when the file
-		// left it blank (Resolve; an existing realm survives a rename).
-		Realm:      existing.Shared.Branding.ProjectName,
-		Timezone:   orDefault(existing.Shared.AppTimezone, config.DefaultTimezone),
-		Subdomains: subdomainRows(existing.Shared.Subdomains),
+		Hosting:          HostingFromChoice(defaultHostingChoice(existing)),
+		ProjectSlug:      existing.Shared.Branding.ProjectSlug,
+		ProjectName:      existing.Shared.Branding.ProjectName,
+		Realm:            existing.Shared.Branding.ProjectName,
+		Timezone:         orDefault(existing.Shared.AppTimezone, config.DefaultTimezone),
+		Subdomains:       subdomainRows(existing.Shared.Subdomains),
+		Services:         seedChoices(existing.Shared.Services),
+		ExternalServices: snapshotExternalServices(existing.Environments),
 
 		UserCount:   2,
 		SMTPEnabled: true,
@@ -124,7 +114,26 @@ func NewAnswers(existing *config.Project) *Answers {
 	return a
 }
 
-// HostingFromChoice maps a HostingOptions index back onto the model.
+// snapshotExternalServices deep-copies external service maps.
+func snapshotExternalServices(envs map[string]config.Deployment) map[string]map[string]config.ExternalService {
+	var out map[string]map[string]config.ExternalService
+	for name, env := range envs {
+		if len(env.ExternalServices) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]map[string]config.ExternalService)
+		}
+		copied := make(map[string]config.ExternalService, len(env.ExternalServices))
+		for svcName, svc := range env.ExternalServices {
+			copied[svcName] = svc
+		}
+		out[name] = copied
+	}
+	return out
+}
+
+// HostingFromChoice maps a menu index to a Hosting profile.
 func HostingFromChoice(idx int) Hosting {
 	if idx < 0 || idx >= len(HostingOptions) {
 		return HostingHomelab
@@ -132,7 +141,7 @@ func HostingFromChoice(idx int) Hosting {
 	return HostingOptions[idx].Hosting
 }
 
-// hostingChoiceIndex is the inverse: the menu index for a hosting profile.
+// hostingChoiceIndex maps a Hosting profile to its menu index.
 func hostingChoiceIndex(h Hosting) int {
 	for i, o := range HostingOptions {
 		if o.Hosting == h {
@@ -142,8 +151,7 @@ func hostingChoiceIndex(h Hosting) int {
 	return 0
 }
 
-// defaultSource points the base-values menu at the environment matching
-// the chosen hosting profile, falling back to the first known one.
+// DefaultSource picks the source environment for the hosting profile.
 func (a *Answers) DefaultSource() string {
 	name := a.Hosting.EnvName()
 	for _, s := range a.Sources {
@@ -157,26 +165,18 @@ func (a *Answers) DefaultSource() string {
 	return ""
 }
 
-// ApplySource pre-fills every environment-derived field from the chosen
-// source environment: this is the "existing project.yaml values are
-// suggested, not ignored" behaviour. Values are deliberately overwritten
-// — the source only changes between explicit Start runs, so a user's
-// edits inside the answer sections below are never stomped.
+// ApplySource pre-fills environment-derived fields from the source env.
 func (a *Answers) ApplySource(existing *config.Project) {
 	env, ok := existing.Environments[a.Source]
 	if !ok {
 		return
 	}
-	// Realm is deliberately NOT sourced from the environment: it is project
-	// branding, identical across environments, owned by yourProject.
+	// Realm is project branding, not environment-derived.
 	a.Domain = env.Domain
 	a.AdminEmail = env.AdminEmail
 	a.AcmeEmail = env.ACMEEmail
 
-	// A usable relay pre-answers "configure it"; an absent one does NOT
-	// answer "defer" — the wizard's mandatory framing defaults to setting
-	// it up, and the checklist keeps nagging until it is configured and
-	// verified regardless.
+	// A usable relay pre-answers configuring SMTP.
 	if smtpUsable(env.SMTP) {
 		a.SMTPEnabled = true
 	}
@@ -218,33 +218,31 @@ func (a *Answers) ApplySource(existing *config.Project) {
 	a.GrantAdmin = false
 }
 
-// DefaultAdminEmail derives admin@<domain> when no source env carried one.
+// DefaultAdminEmail defaults to admin@<domain>.
 func (a *Answers) DefaultAdminEmail() string {
 	return orDefault(a.AdminEmail, "admin@"+a.Domain)
 }
 
-// DefaultAcmeEmail suggests the admin mailbox for TLS registration.
+// DefaultAcmeEmail defaults to the admin mailbox.
 func (a *Answers) DefaultAcmeEmail() string { return orDefault(a.AcmeEmail, a.DefaultAdminEmail()) }
 
-// DefaultSMTPUser falls back to a hello@ mailbox on the project domain.
+// DefaultSMTPUser defaults to hello@<domain>.
 func (a *Answers) DefaultSMTPUser() string {
 	return orDefault(a.SMTPUser, "hello@"+a.Domain)
 }
 
-// DefaultRemoteUser suggests root (the deploy guides seed a key for it).
+// DefaultRemoteUser defaults to root.
 func (a *Answers) DefaultRemoteUser() string { return orDefault(a.RemoteUser, "root") }
 
-// DefaultRemoteDir suggests /opt/<project slug>.
+// DefaultRemoteDir defaults to /opt/<slug>.
 func (a *Answers) DefaultRemoteDir() string {
 	return orDefault(a.RemoteDir, remoteDirPrefix+a.ProjectSlug)
 }
 
-// DefaultRealm falls back to the project name.
+// DefaultRealm defaults to the project name.
 func (a *Answers) DefaultRealm() string { return orDefault(a.Realm, a.ProjectName) }
 
-// MailEnv names the environment the collected relay settings belong to:
-// the source environment the wizard personalizes, falling back to the
-// hosting profile's own name.
+// MailEnv returns the environment owning the collected relay settings.
 func (a *Answers) MailEnv() string {
 	if a.Source != "" {
 		return a.Source
@@ -252,18 +250,16 @@ func (a *Answers) MailEnv() string {
 	return a.Hosting.EnvName()
 }
 
-// ShowSMTPFields gates the relay detail prompts: deferring the mandatory
-// section skips the fields, never the consequence (the checklist's mail
-// row stays Missing until a relay is configured and verified).
+// ShowSMTPFields reports whether relay detail prompts are shown.
 func (a *Answers) ShowSMTPFields() bool { return a.SMTPEnabled }
 
-// ShowLocalBackup applies to homelab only — a VPS has no on-site disk.
+// ShowLocalBackup reports whether local backups apply (homelab only).
 func (a *Answers) ShowLocalBackup() bool { return a.Hosting == HostingHomelab }
 
-// ShowKeepUsers offers to preserve the source environment's roster.
+// ShowKeepUsers reports whether a source roster can be preserved.
 func (a *Answers) ShowKeepUsers() bool { return len(a.SeedUsers) > 0 }
 
-// VisibleUserCount clamps the requested family size to the slot cap.
+// VisibleUserCount clamps the family size to available slots.
 func (a *Answers) VisibleUserCount() int {
 	if a.UserCount < 1 {
 		return 1
@@ -271,15 +267,13 @@ func (a *Answers) VisibleUserCount() int {
 	return min(a.UserCount, MaxUsers)
 }
 
-// DefaultSlug suggests the machine slug: the stored one, or the name slugged.
+// DefaultSlug returns the stored or derived slug.
 func (a *Answers) DefaultSlug() string { return orDefault(a.ProjectSlug, SlugFrom(a.ProjectName)) }
 
-// SuggestedID is a member's stored login, or their display name slugged.
-// Pointer receiver so a field's live func sees edits as they happen.
+// SuggestedID returns the login or its slugged display name.
 func (u *UserAnswer) SuggestedID() string { return orDefault(u.ID, SlugFrom(u.Name)) }
 
-// SuggestedUserEmail is the mailbox slot i receives when left blank: the
-// admin's own for the first member, login@domain for the rest.
+// SuggestedUserEmail returns the default email for roster slot i.
 func (a *Answers) SuggestedUserEmail(i int) string {
 	u := a.Users[i]
 	if u.Email != "" {
@@ -291,10 +285,7 @@ func (a *Answers) SuggestedUserEmail(i int) string {
 	return u.SuggestedID() + "@" + a.Domain
 }
 
-// Resolve settles the wizard's derive-from-blank answers — slug, realm,
-// mailboxes, login ids — then normalizes. Non-empty answers are never
-// rewritten: a deployment's logins survive renames made inside the form.
-// Prompts show these suggestions live through huh's PlaceholderFunc.
+// Resolve fills blank derived answers and normalizes without overwriting input.
 func (a *Answers) Resolve() {
 	a.Normalize()
 	if a.KeepUsers && a.ShowKeepUsers() {
@@ -311,9 +302,7 @@ func (a *Answers) Resolve() {
 	}
 }
 
-// Normalize resolves the collected answers into a stable shape: derived
-// emails, junk ports sanitized, "none" repository disabled, mount points
-// defaulted. Idempotent; safe to call repeatedly.
+// Normalize resolves derived answers into a stable, idempotent shape.
 func (a *Answers) Normalize() {
 	if a.ProjectSlug == "" {
 		a.ProjectSlug = SlugFrom(a.ProjectName)
@@ -324,6 +313,7 @@ func (a *Answers) Normalize() {
 	a.AcmeEmail = orDefault(a.AcmeEmail, a.AdminEmail)
 	a.Timezone = orDefault(strings.TrimSpace(a.Timezone), config.DefaultTimezone)
 	a.UserCount = a.VisibleUserCount()
+	a.Services = completeChoices(a.Services)
 
 	if a.SMTPEnabled {
 		a.SMTPHost = strings.ToLower(strings.TrimSpace(a.SMTPHost))
@@ -357,7 +347,7 @@ func (a *Answers) Normalize() {
 	a.Subdomains = subdomainRows(a.currentSubdomainMap())
 }
 
-// HasAdmin reports whether the resulting roster carries an admin.
+// HasAdmin reports whether the roster includes an admin.
 func (a *Answers) HasAdmin() bool {
 	if a.KeepUsers && a.ShowKeepUsers() {
 		for _, u := range a.SeedUsers {
@@ -375,15 +365,12 @@ func (a *Answers) HasAdmin() bool {
 	return false
 }
 
-// NeedsAdminGrant is what the review asks when the roster would end up
-// without an administrator (every slot declined explicitly).
+// NeedsAdminGrant reports whether the review must offer an admin grant.
 func (a *Answers) NeedsAdminGrant() bool {
 	return !a.GrantAdmin && len(a.UsersList()) > 0 && !a.HasAdmin()
 }
 
-// AdminGrantPrompt renders the review question for the grant path. The
-// empty-roster answer is defensive: NeedsAdminGrant guards the only call
-// site today, and a future caller must not panic.
+// AdminGrantPrompt renders the review question for granting admin.
 func (a *Answers) AdminGrantPrompt() string {
 	if users := a.UsersList(); len(users) > 0 {
 		return fmt.Sprintf("No administrator selected — grant admin to %q?", users[0].ID)
@@ -391,10 +378,7 @@ func (a *Answers) AdminGrantPrompt() string {
 	return "No administrator selected — grant admin to the first user?"
 }
 
-// UsersList materializes the roster: the kept snapshot or the collected
-// slots, emails rebuilt from the login id when empty, passwords never
-// carried (hosting credentials are seeded via SOPS). The review's grant
-// confirmation applies only while nobody else is admin.
+// UsersList materializes the roster without passwords.
 func (a *Answers) UsersList() []config.LLDAPUser {
 	var users []config.LLDAPUser
 	if a.KeepUsers && a.ShowKeepUsers() {
@@ -422,8 +406,7 @@ func (a *Answers) UsersList() []config.LLDAPUser {
 	return users
 }
 
-// currentSubdomainMap returns the collected hostname labels keyed by
-// service, filling missing entries with the canonical catalog.
+// currentSubdomainMap returns hostname labels with canonical fallbacks.
 func (a *Answers) currentSubdomainMap() map[string]string {
 	out := DefaultSubdomains()
 	for _, r := range a.Subdomains {
@@ -434,8 +417,7 @@ func (a *Answers) currentSubdomainMap() map[string]string {
 	return out
 }
 
-// ToSpec maps the normalized answers onto the generator's Spec. base is
-// the existing project's shared block — image pins stay repo-owned.
+// ToSpec maps normalized answers onto Spec, preserving base shared settings.
 func (a *Answers) ToSpec(base config.Shared) Spec {
 	a.Normalize()
 	s := Spec{
@@ -461,11 +443,12 @@ func (a *Answers) ToSpec(base config.Shared) Spec {
 	if !a.StandardHostnames {
 		s.Subdomains = a.currentSubdomainMap()
 	}
+	s.Services = a.servicesForSpec()
+	s.ExternalServices = a.ExternalServices
 	if a.SMTPEnabled {
 		s.SMTPHost = a.SMTPHost
 		port, err := strconv.Atoi(a.SMTPPort)
 		if err != nil || port < 1 || port > 65535 {
-			// Normalize already sanitized; this is the belt for direct callers.
 			port, _ = strconv.Atoi(DefaultSMTPPort)
 		}
 		s.SMTPPort = port
@@ -474,7 +457,59 @@ func (a *Answers) ToSpec(base config.Shared) Spec {
 	return s
 }
 
-// Summary renders the review block shown before writing.
+// ServiceOn reports whether an app is enabled; non-selectable ids read as on.
+func (a *Answers) ServiceOn(id string) bool {
+	for _, c := range a.Services {
+		if c.ID == id {
+			return c.On
+		}
+	}
+	return true
+}
+
+// SetService flips one selectable app; unknown ids are ignored.
+func (a *Answers) SetService(id string, on bool) {
+	for i := range a.Services {
+		if a.Services[i].ID == id {
+			a.Services[i].On = on
+			return
+		}
+	}
+}
+
+// Selection projects app choices onto the selection map.
+func (a *Answers) Selection() map[string]bool { return toSelection(a.Services) }
+
+// servicesForSpec returns explicitly disabled app ids only.
+func (a *Answers) servicesForSpec() map[string]bool {
+	a.Normalize()
+	var off map[string]bool
+	for _, c := range a.Services {
+		if !c.On {
+			if off == nil {
+				off = make(map[string]bool)
+			}
+			off[c.ID] = false
+		}
+	}
+	return off
+}
+
+// servicesSummary renders enabled/disabled apps for the review line.
+func (a *Answers) servicesSummary() string {
+	var off []string
+	for _, e := range Catalog {
+		if e.Selectable() && !a.ServiceOn(e.ID) {
+			off = append(off, e.ID)
+		}
+	}
+	if len(off) == 0 {
+		return "all enabled"
+	}
+	return "off: " + strings.Join(off, ", ")
+}
+
+// Summary renders the review block.
 func (a *Answers) Summary() string {
 	users := a.UsersList()
 	base := a.Source + " (project.yaml)"
@@ -488,15 +523,15 @@ func (a *Answers) Summary() string {
 	fmt.Fprintf(&b, "  domain:     %s (admin %s)\n", a.Domain, a.AdminEmail)
 	fmt.Fprintf(&b, "  timezone:   %s\n", a.Timezone)
 	fmt.Fprintf(&b, "  users:      %d (groups %v)\n", len(users), a.Groups)
+	fmt.Fprintf(&b, "  services:   %s\n", a.servicesSummary())
+	fmt.Fprintf(&b, "  memory:     %s\n", a.memorySummary())
 	fmt.Fprintf(&b, "  smtp:       %s\n", a.smtpSummary())
 	fmt.Fprintf(&b, "  backups:    %s\n", orDefault(a.ResticRepository, "disabled"))
 	fmt.Fprintf(&b, "  remote:     %s@%s:%s %s", a.RemoteUser, a.RemoteHost, a.RemotePort, a.RemoteDir)
 	return b.String()
 }
 
-// projectSummary renders the review line for "Your project": the slug (it
-// names /opt/<slug> and the compose project) with the human name beside it
-// when one was given.
+// projectSummary renders slug and optional project name.
 func (a *Answers) projectSummary() string {
 	if a.ProjectName == "" || a.ProjectName == a.ProjectSlug {
 		return a.ProjectSlug
@@ -504,9 +539,7 @@ func (a *Answers) projectSummary() string {
 	return a.ProjectSlug + " — " + a.ProjectName
 }
 
-// smtpSummary renders the review's relay line. A deferred relay never
-// reads "none": the requirement does not disappear, the human postponed
-// it — and the mail row stays open until it is configured AND verified.
+// smtpSummary renders the relay line.
 func (a *Answers) smtpSummary() string {
 	if !a.SMTPEnabled || a.SMTPHost == "" {
 		return "deferred — required for password resets"
@@ -514,9 +547,7 @@ func (a *Answers) smtpSummary() string {
 	return a.SMTPHost
 }
 
-// subdomainRows orders the (possibly partial) hostname map by the
-// canonical service catalog so prompts and form groups stay stable.
-// Missing labels fall back to the service key (the derived default).
+// subdomainRows orders hostname labels by the canonical catalog.
 func subdomainRows(cur map[string]string) []SubdomainRow {
 	rows := make([]SubdomainRow, 0, len(canonicalServices))
 	for _, key := range canonicalServices {
@@ -538,10 +569,7 @@ func userIsAdmin(u config.LLDAPUser) bool {
 	return false
 }
 
-// defaultHostingChoice keeps re-runs honest: a file carrying exactly one
-// hosting env was personalized (or generated by a previous init), so the
-// menu defaults to that profile. A fresh checkout — the sample ships both —
-// or a dev-only file keeps the historical homelab default.
+// defaultHostingChoice picks the profile matching an existing hosting env.
 func defaultHostingChoice(existing *config.Project) int {
 	_, hasHome := existing.Environments[HostingHomelab.EnvName()]
 	_, hasVps := existing.Environments[HostingVPS.EnvName()]
@@ -551,8 +579,7 @@ func defaultHostingChoice(existing *config.Project) int {
 	return hostingChoiceIndex(HostingHomelab)
 }
 
-// normalizeSSHPort keeps a hand-edited remote_port (e.g. "ssh") from
-// propagating into the generated inventory.
+// normalizeSSHPort keeps non-numeric remote ports out of inventory.
 func normalizeSSHPort(p string) string {
 	if p == "" {
 		return ""
@@ -563,22 +590,17 @@ func normalizeSSHPort(p string) string {
 	return p
 }
 
-// smtpUsable guards every SMTP suggestion: a hand-edited file with a
-// host but no (or junk) port must never pre-fill a spec that Validate()
-// would reject ("smtp host set without port").
+// smtpUsable reports whether a relay config can pre-fill SMTP prompts.
 func smtpUsable(s config.SMTPConfig) bool {
 	return s.Host != "" && s.Port >= 1 && s.Port <= 65535
 }
 
-// resticDisabled recognizes the "none" sentinel case-insensitively and with
-// surrounding spaces: the wizard and hand-editors must agree on when backups
-// are off, not just on one spelling of it.
+// resticDisabled recognizes the case-insensitive "none" sentinel.
 func resticDisabled(repo string) bool {
 	return strings.EqualFold(strings.TrimSpace(repo), "none")
 }
 
-// snapshotUsers copies users credential-free: hosting passwords are seeded
-// via SOPS, never carried through the wizard.
+// snapshotUsers copies users without credentials or avatars.
 func snapshotUsers(users []config.LLDAPUser) []config.LLDAPUser {
 	out := make([]config.LLDAPUser, 0, len(users))
 	for _, u := range users {
@@ -588,8 +610,7 @@ func snapshotUsers(users []config.LLDAPUser) []config.LLDAPUser {
 	return out
 }
 
-// subdomainsAreDefault reports whether an existing hostname map already is
-// the canonical catalog, so "standard hostnames?" can suggest accordingly.
+// subdomainsAreDefault reports whether labels match the canonical catalog.
 func subdomainsAreDefault(cur map[string]string) bool {
 	def := DefaultSubdomains()
 	if len(cur) != len(def) {

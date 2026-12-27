@@ -20,7 +20,7 @@ set -e
 # /data/seafile_db did not exist in the container at all. Missing is a
 # hard failure with the recreation order spelled out; empty is a warning
 # (a fresh install legitimately has unused data dirs).
-EXPECTED_PATHS="/data/immich /data/radicale /data/seafile /data/affine /data/affine_config /data/postgres /data/seafile_db /data/firefly_upload /data/kitchenowl /data/db_dumps"
+EXPECTED_PATHS="{{ if .Shared.Enabled "photos" }}/data/immich {{ end }}{{ if .Shared.Enabled "calendar" }}/data/radicale {{ end }}{{ if .Shared.Enabled "drive" }}/data/seafile {{ end }}{{ if .Shared.Enabled "wiki" }}/data/affine /data/affine_config {{ end }}/data/postgres{{ if .Shared.Enabled "drive" }} /data/seafile_db{{ end }}{{ if .Shared.Enabled "accounting" }} /data/firefly_upload{{ end }}{{ if .Shared.Enabled "shopping" }} /data/kitchenowl{{ end }} /data/db_dumps"
 
 check_mounts() {
   # $1 = "fatal" to exit on drift (backup runs), "quiet-info" otherwise.
@@ -69,15 +69,29 @@ fi
 
 echo "[$(date)] Step 2: Restic snapshot (encrypted)"
 restic backup \
+{{- if .Shared.Enabled "photos" }}
   /data/immich \
+{{- end }}
+{{- if .Shared.Enabled "calendar" }}
   /data/radicale \
+{{- end }}
+{{- if .Shared.Enabled "drive" }}
   /data/seafile \
+{{- end }}
+{{- if .Shared.Enabled "wiki" }}
   /data/affine \
   /data/affine_config \
+{{- end }}
   /data/postgres \
+{{- if .Shared.Enabled "drive" }}
   /data/seafile_db \
+{{- end }}
+{{- if .Shared.Enabled "accounting" }}
   /data/firefly_upload \
+{{- end }}
+{{- if .Shared.Enabled "shopping" }}
   /data/kitchenowl \
+{{- end }}
   /data/db_dumps
 
 if [ -n "$LOCAL_BACKUP_PATH" ]; then

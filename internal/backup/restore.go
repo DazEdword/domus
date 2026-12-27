@@ -29,8 +29,6 @@ type Snapshot struct {
 	Size     string   `json:"size"`
 }
 
-// ShortID returns the leading 8 characters of the snapshot ID — the shape
-// used in logs and human output, where full IDs are noise.
 func (s Snapshot) ShortID() string {
 	if len(s.ID) > 8 {
 		return s.ID[:8]
@@ -38,9 +36,7 @@ func (s Snapshot) ShortID() string {
 	return s.ID
 }
 
-// Timestamp parses the snapshot time. Restic serializes snapshot times as
-// RFC3339Nano; parsing (rather than string comparison) keeps ordering
-// correct across different UTC offsets.
+// Timestamp parses the snapshot time.
 func (s Snapshot) Timestamp() (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, s.Time)
 }
@@ -74,9 +70,6 @@ func (cfg RestoreConfig) Validate() error {
 		return fmt.Errorf("restore destination %q does not support volume %q suffixes: it is valid only for %s", cfg.Destination, cfg.VolumeSuffix, env.EnvDev)
 	}
 
-	// Each environment restores only its own backup into its primary
-	// volumes. The single exception is the dev-only _restored sandbox
-	// ('restore verify --from <env>'), which never touches live data.
 	if cfg.VolumeSuffix.IsPrimary() && cfg.From != cfg.Destination {
 		return fmt.Errorf("primary restores are restricted to each environment: %s's backup restores only into %s's primary volumes, not %s's; use 'restore verify --from %s' to exercise it in dev's disposable _restored volumes", cfg.From, cfg.From, cfg.Destination, cfg.From)
 	}
@@ -84,52 +77,57 @@ func (cfg RestoreConfig) Validate() error {
 	return nil
 }
 
-// restoreVolumes maps snapshot paths to the primary (base) volume names they
-// restore into. Suffixing is applied at destination time.
-var restoreVolumes = []struct {
-	src  string
-	base string
-}{
-	{"data/immich", "immich_data"},
-	{"data/seafile", "seafile_data"},
-	{"data/seafile_db", "seafile_db_data"},
-	{"data/radicale", "radicale_data"},
-	{"data/affine", "affine_storage"},
-	{"data/affine_config", "affine_config"},
-	{"data/postgres", "postgres_data"},
-	{"data/firefly_upload", "firefly_upload"},
-	{"data/kitchenowl", "kitchenowl_data"},
-	{"data/db_dumps", "db_dumps"},
+type restoreVolume struct {
+	src     string
+	base    string
+	service string
 }
 
-// VolumeState reports what a restore/destroy would hit on the docker daemon.
+// restoreVolumes maps snapshot paths to destination volumes; "" is always restored.
+var restoreVolumes = []restoreVolume{
+	{"data/immich", "immich_data", config.ServicePhotos},
+	{"data/seafile", "seafile_data", config.ServiceDrive},
+	{"data/seafile_db", "seafile_db_data", config.ServiceDrive},
+	{"data/radicale", "radicale_data", config.ServiceCalendar},
+	{"data/affine", "affine_storage", config.ServiceWiki},
+	{"data/affine_config", "affine_config", config.ServiceWiki},
+	{"data/postgres", "postgres_data", ""},
+	{"data/firefly_upload", "firefly_upload", config.ServiceAccounting},
+	{"data/kitchenowl", "kitchenowl_data", config.ServiceShopping},
+	{"data/db_dumps", "db_dumps", ""},
+}
+
+func restoreVolumesFor(cfg *config.Deployment) []restoreVolume {
+	out := make([]restoreVolume, 0, len(restoreVolumes))
+	for _, vol := range restoreVolumes {
+		if vol.service != "" && cfg != nil && !cfg.Enabled(vol.service) {
+			continue
+		}
+		out = append(out, vol)
+	}
+	return out
+}
+
+// VolumeState reports what a restore or destroy would hit.
 type VolumeState struct {
 	Name      string
 	Exists    bool
 	UsedBytes int64
 }
 
-// RestorePlan is everything the CLI needs to show and confirm before a
-// restore touches the daemon.
+// RestorePlan previews a restore before it touches the daemon.
 type RestorePlan struct {
-	Source       env.EnvName
-	Destination  env.EnvName
-	Snapshot     Snapshot
-	VolumeSuffix VolumeSuffix
-	// Project is the compose project name — the prefix on every docker
-	// volume name below.
-	Project string
-	// DockerHost names the daemon the whole operation runs against
-	// (local socket, ssh remote, desktop VM — whatever docker resolves).
-	DockerHost string
-	// DestinationVolumeNames are the resolved "<project>_<volume>" names the
-	// copy step will write into.
+	Source                 env.EnvName
+	Destination            env.EnvName
+	Snapshot               Snapshot
+	VolumeSuffix           VolumeSuffix
+	Project                string
+	DockerHost             string
 	DestinationVolumeNames []string
 	Volumes                []VolumeState
 }
 
-// DestroyTarget describes exactly which daemon and volume set a Destroy will
-// delete from, so the confirmation dialog can say WHERE it runs.
+// DestroyTarget describes what Destroy will remove.
 type DestroyTarget struct {
 	Suffix     VolumeSuffix
 	Project    string
@@ -144,16 +142,13 @@ type projectContext struct {
 }
 
 type RestoreService struct {
-	Runner  command.Runner
-	Compose ComposeManager
-	Env     EnvLoader
-	Files   file.FileManager
-	Logger  *slog.Logger
-	Config  *config.Manager
-	Paths   project.Paths
-	// TempRoot is the parent dir for per-run restore temp dirs. Empty
-	// (the default) means the OS temp dir — resolution is delegated to
-	// MkdirTemp's documented behavior. Overridable for tests.
+	Runner            command.Runner
+	Compose           ComposeManager
+	Env               EnvLoader
+	Files             file.FileManager
+	Logger            *slog.Logger
+	Config            *config.Manager
+	Paths             project.Paths
 	TempRoot          string
 	HealthyWait       time.Duration
 	HealthyMaxRetries int
@@ -161,23 +156,18 @@ type RestoreService struct {
 
 func NewRestoreService(runner command.Runner, envLoader EnvLoader, compose ComposeManager, files file.FileManager, root string) *RestoreService {
 	return &RestoreService{
-		Runner:  runner,
-		Compose: compose,
-		Env:     envLoader,
-		Files:   files,
-		Logger:  slog.Default(),
-		Config:  &config.Manager{},
-		Paths:   project.At(root),
-		// TempRoot left empty: MkdirTemp("") resolves to the OS temp dir
-		// at call time. Tests override it to isolate per-run restore dirs.
+		Runner:            runner,
+		Compose:           compose,
+		Env:               envLoader,
+		Files:             files,
+		Logger:            slog.Default(),
+		Config:            &config.Manager{},
+		Paths:             project.At(root),
 		HealthyWait:       5 * time.Second,
 		HealthyMaxRetries: 30,
 	}
 }
 
-// prepared is the resolved state shared by Plan and Restore: validating the
-// config, loading both environments, and resolving the snapshot is the same
-// read-only work whether the caller wants a preview or execution.
 type prepared struct {
 	pc       *projectContext
 	envVars  map[string]string
@@ -210,16 +200,14 @@ func (s *RestoreService) prepare(ctx context.Context, cfg RestoreConfig) (*prepa
 	return &prepared{pc: pc, envVars: envVars, files: files, snapshot: snapshot}, nil
 }
 
-// Plan validates the config, resolves the snapshot, and probes the size of
-// every destination volume. It performs no writes: docker runs are limited
-// to listing and read-only measurement.
+// Plan resolves the snapshot and probes destination volumes without writing.
 func (s *RestoreService) Plan(ctx context.Context, cfg RestoreConfig) (*RestorePlan, error) {
 	prep, err := s.prepare(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	names := s.destinationVolumeNames(prep.pc.VolumePrefix, cfg.VolumeSuffix)
+	names := s.destinationVolumeNames(prep.pc.VolumePrefix, cfg.VolumeSuffix, prep.pc.Deployment)
 	states, err := s.volumeStates(ctx, names)
 	if err != nil {
 		return nil, err
@@ -242,9 +230,7 @@ func (s *RestoreService) Plan(ctx context.Context, cfg RestoreConfig) (*RestoreP
 	}, nil
 }
 
-// Restore executes a previously planned restore: stops the destination
-// stack, restores the snapshot into a temp dir, copies it into the
-// (suffixed) destination volumes, and brings the stack back up.
+// Restore stops the destination stack, restores its volumes, and starts it again.
 func (s *RestoreService) Restore(ctx context.Context, cfg RestoreConfig) (*config.Deployment, error) {
 	prep, err := s.prepare(ctx, cfg)
 	if err != nil {
@@ -257,9 +243,6 @@ func (s *RestoreService) Restore(ctx context.Context, cfg RestoreConfig) (*confi
 		"destination", cfg.Destination,
 		"volume_suffix", cfg.VolumeSuffix)
 
-	// Per-run temp dir: unique (concurrent or stale restores can't collide)
-	// and cleaned on EVERY path — failure included — so restored private
-	// data never lingers in a predictable location.
 	tmpDir, err := s.Files.MkdirTemp(s.TempRoot, "domus-restore-*")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp restore dir: %w", err)
@@ -275,12 +258,12 @@ func (s *RestoreService) Restore(ctx context.Context, cfg RestoreConfig) (*confi
 		return nil, err
 	}
 
-	if err := s.copyToVolumes(ctx, prep.pc.VolumePrefix, cfg.VolumeSuffix, tmpDir); err != nil {
+	if err := s.copyToVolumes(ctx, prep.pc.VolumePrefix, cfg.VolumeSuffix, tmpDir, prep.pc.Deployment); err != nil {
 		return nil, err
 	}
 
 	s.Logger.Info("Starting services")
-	if err := s.startServices(ctx, cfg.Destination, prep.envVars, prep.files); err != nil {
+	if err := s.startServices(ctx, cfg.Destination, prep.envVars, prep.files, prep.pc.Deployment); err != nil {
 		return nil, fmt.Errorf("failed to start services: %w", err)
 	}
 
@@ -289,9 +272,7 @@ func (s *RestoreService) Restore(ctx context.Context, cfg RestoreConfig) (*confi
 	return prep.pc.Deployment, nil
 }
 
-// Destroy tears down the restore stack and removes ONLY volumes carrying the
-// given suffix. It refuses the primary (empty) suffix outright: under no
-// circumstances are the default volumes destroyed through this path.
+// Destroy removes only volumes carrying the given non-primary suffix.
 func (s *RestoreService) Destroy(ctx context.Context, suffix VolumeSuffix) ([]string, error) {
 	if err := suffix.Validate(); err != nil {
 		return nil, err
@@ -300,8 +281,6 @@ func (s *RestoreService) Destroy(ctx context.Context, suffix VolumeSuffix) ([]st
 		return nil, fmt.Errorf("refusing to destroy: the primary (unsuffixed) volumes are never destroyed")
 	}
 
-	// Suffixed restore volumes exist only in the dev stack (enforced by
-	// RestoreConfig.Validate), so destroy always targets dev.
 	pc, err := s.loadProjectContext(env.EnvDev)
 	if err != nil {
 		return nil, err
@@ -335,9 +314,7 @@ func (s *RestoreService) Destroy(ctx context.Context, suffix VolumeSuffix) ([]st
 	return names, nil
 }
 
-// PlanDestroy lists the existing suffixed volumes (with sizes) and the
-// daemon they live on, so the CLI can show and confirm exactly WHAT gets
-// deleted and WHERE, before a Destroy runs.
+// PlanDestroy previews which suffixed volumes Destroy would remove.
 func (s *RestoreService) PlanDestroy(ctx context.Context, suffix VolumeSuffix) (*DestroyTarget, error) {
 	if err := suffix.Validate(); err != nil {
 		return nil, err
@@ -346,7 +323,6 @@ func (s *RestoreService) PlanDestroy(ctx context.Context, suffix VolumeSuffix) (
 		return nil, fmt.Errorf("refusing to plan a destroy: the primary (unsuffixed) volumes are never destroyed")
 	}
 
-	// Same rationale as Destroy: only the dev stack has suffixed volumes.
 	pc, err := s.loadProjectContext(env.EnvDev)
 	if err != nil {
 		return nil, err
@@ -391,11 +367,7 @@ func (s *RestoreService) loadProjectContext(destination env.EnvName) (*projectCo
 	return &projectContext{VolumePrefix: prefix, Deployment: &deployment}, nil
 }
 
-// loadSourceConfig loads and validates the source environment's restic
-// config and returns the env vars used for every restic and compose call.
-// The destination stack runs with the SOURCE's vars on purpose: restored
-// data embeds source credentials (e.g. postgres roles), so the destination
-// must speak with the source's secrets to serve it.
+// loadSourceConfig uses source env vars: restored data embeds source credentials.
 func (s *RestoreService) loadSourceConfig(ctx context.Context, source env.EnvName) (map[string]string, error) {
 	envConfig, err := s.Env.Load(ctx, source)
 	if err != nil {
@@ -414,12 +386,22 @@ func (s *RestoreService) restoreFiles(suffix VolumeSuffix) []string {
 	return []string{s.Paths.ComposeRestore()}
 }
 
-func (s *RestoreService) destinationVolumeNames(prefix string, suffix VolumeSuffix) []string {
-	names := make([]string, 0, len(restoreVolumes))
-	for _, vol := range restoreVolumes {
+func (s *RestoreService) destinationVolumeNames(prefix string, suffix VolumeSuffix, cfg *config.Deployment) []string {
+	vols := restoreVolumesFor(cfg)
+	names := make([]string, 0, len(vols))
+	for _, vol := range vols {
 		names = append(names, volumeName(prefix, vol.base, suffix))
 	}
 	return names
+}
+
+func valkeyActive(cfg *config.Deployment) bool {
+	if cfg == nil {
+		return true
+	}
+
+	return cfg.Enabled(config.ServicePhotos) || cfg.Enabled(config.ServiceDrive) ||
+		cfg.Enabled(config.ServiceWiki) || cfg.Enabled(config.ServiceAccounting)
 }
 
 func volumeName(prefix, base string, suffix VolumeSuffix) string {
@@ -434,9 +416,13 @@ func (s *RestoreService) stopStack(ctx context.Context, destination env.EnvName,
 	return nil
 }
 
-func (s *RestoreService) startServices(ctx context.Context, destination env.EnvName, envVars map[string]string, files []string) error {
-	s.Logger.Info("Starting postgres and valkey")
-	if err := s.Compose.UpServices(ctx, string(destination), envVars, []string{"postgres", "valkey"}, files...); err != nil {
+func (s *RestoreService) startServices(ctx context.Context, destination env.EnvName, envVars map[string]string, files []string, cfg *config.Deployment) error {
+	infra := []string{"postgres"}
+	if valkeyActive(cfg) {
+		infra = append(infra, "valkey")
+	}
+	s.Logger.Info("Starting infrastructure", "services", infra)
+	if err := s.Compose.UpServices(ctx, string(destination), envVars, infra, files...); err != nil {
 		return fmt.Errorf("failed to start infrastructure: %w", err)
 	}
 
@@ -449,11 +435,6 @@ func (s *RestoreService) startServices(ctx context.Context, destination env.EnvN
 	return s.Compose.Up(ctx, string(destination), envVars, files...)
 }
 
-// waitForPostgresReady polls pg_isready inside the postgres service until it
-// accepts connections (or the retry budget/context gives up). Postgres-only:
-// the probe is pg_isready, so it is not a generic health waiter. pg_isready
-// reports whether the SERVER accepts connections — independent of any role —
-// so no user is needed.
 func (s *RestoreService) waitForPostgresReady(ctx context.Context, destination env.EnvName, envVars map[string]string, files []string) error {
 	for i := 0; i < s.HealthyMaxRetries; i++ {
 		_, err := s.Compose.Exec(ctx, string(destination), "postgres", []string{"pg_isready"}, envVars, files...)
@@ -485,15 +466,10 @@ func (s *RestoreService) restoreFromRepo(ctx context.Context, cfg RestoreConfig,
 	return nil
 }
 
-// copyToVolumes wipes each destination volume, copies the restored data
-// in, and — on success — empties the source copy in the same container.
-// Wiping first matters for primary volumes: without it, cp would MERGE
-// the snapshot over dev's existing data instead of replacing it. The src
-// mount is deliberately read-WRITE: the root-owned restored files can only
-// be deleted by the container that mirrors their ownership. Temp-dir
-// removal itself stays the caller's (Restore).
-func (s *RestoreService) copyToVolumes(ctx context.Context, prefix string, suffix VolumeSuffix, tmpDir string) error {
-	for _, vol := range restoreVolumes {
+// copyToVolumes wipes each target before copying; /src is mounted rw so
+// root-owned restored files can be deleted.
+func (s *RestoreService) copyToVolumes(ctx context.Context, prefix string, suffix VolumeSuffix, tmpDir string, cfg *config.Deployment) error {
+	for _, vol := range restoreVolumesFor(cfg) {
 		srcPath := filepath.Join(tmpDir, vol.src)
 
 		if _, err := s.Files.Stat(srcPath); err != nil {
@@ -519,12 +495,8 @@ func (s *RestoreService) copyToVolumes(ctx context.Context, prefix string, suffi
 	return nil
 }
 
-// cleanupTempDir empties the per-run restore dir, deferred by Restore.
-// Deletion happens ONLY inside alpine: the restored files are root-owned,
-// so the host could never remove them anyway. The dir itself is the bind
-// mount — no container can remove its own mount point — so only the (now
-// empty, user-owned) shell survives, at most a stray directory in the OS
-// temp location.
+// cleanupTempDir deletes restored files inside alpine; the host cannot
+// remove root-owned files.
 func (s *RestoreService) cleanupTempDir(ctx context.Context, dir string) {
 	if dir == "" {
 		return
@@ -537,8 +509,6 @@ func (s *RestoreService) cleanupTempDir(ctx context.Context, dir string) {
 	}
 }
 
-// volumeStates reports existence and size for the given volume names,
-// listing the daemon exactly once.
 func (s *RestoreService) volumeStates(ctx context.Context, names []string) ([]VolumeState, error) {
 	existing, err := s.existingVolumeNames(ctx)
 	if err != nil {
@@ -576,9 +546,6 @@ func (s *RestoreService) existingVolumeNames(ctx context.Context) (map[string]st
 	return existing, nil
 }
 
-// dockerHostName asks the docker CLI which daemon it actually resolves to
-// (local socket, ssh context, desktop VM…). Plans show it so the user knows
-// WHERE the operation will run before confirming.
 func (s *RestoreService) dockerHostName(ctx context.Context) (string, error) {
 	out, err := s.Runner.RunWithOutput(ctx, "docker", "info", "--format", "{{.Name}}")
 	if err != nil {
@@ -591,8 +558,6 @@ func (s *RestoreService) dockerHostName(ctx context.Context) (string, error) {
 	return name, nil
 }
 
-// volumeUsedBytes measures a volume with du over a read-only mount; the
-// measurement never writes to the volume being inspected.
 func (s *RestoreService) volumeUsedBytes(ctx context.Context, name string) (int64, error) {
 	out, err := s.Runner.RunWithOutput(ctx, "docker", "run", "--rm", "-v", name+":/v:ro", "alpine", "du", "-sb", "/v")
 	if err != nil {
@@ -609,8 +574,6 @@ func (s *RestoreService) volumeUsedBytes(ctx context.Context, name string) (int6
 	return size, nil
 }
 
-// listSuffixedVolumes returns daemon volumes named "<project>_*_<suffix>".
-// A primary volume can never match: their names do not end with the suffix.
 func (s *RestoreService) listSuffixedVolumes(ctx context.Context, prefix string, suffix VolumeSuffix) ([]string, error) {
 	existing, err := s.existingVolumeNames(ctx)
 	if err != nil {
@@ -632,16 +595,11 @@ func suffixedNames(existing map[string]struct{}, prefix string, suffix VolumeSuf
 	return names
 }
 
-// restic helpers (only used by restore workflow)
-
 func (s *RestoreService) envFile(name env.EnvName) string {
 	return s.Paths.EnvFile(string(name))
 }
 
-// resticRunArgs builds the docker compose run scaffold for a one-off restic
-// invocation against the restic-scheduler service. Compose files always come
-// from the destination env (that is where the run happens); the env file
-// comes from the SOURCE env, whose repo credentials the restic command uses.
+// resticRunArgs runs restic through destination compose files with the source env file.
 func (s *RestoreService) resticRunArgs(destination, source env.EnvName, runOptions, resticArgs []string, files []string) []string {
 	args := []string{"compose"}
 	for _, f := range s.Compose.BuildComposeFilesWith(string(destination), files...) {
@@ -674,9 +632,7 @@ func (s *RestoreService) getSnapshots(ctx context.Context, cfg RestoreConfig, en
 	return parseSnapshotsJSON(output)
 }
 
-// resolveSnapshot picks the snapshot to restore: the requested ID (exact or
-// unambiguous prefix) or the newest one. Restoring an unknown ID is refused
-// instead of being handed to restic — the user confirms this exact snapshot.
+// resolveSnapshot picks an exact/prefix snapshot ID or the newest snapshot.
 func (s *RestoreService) resolveSnapshot(ctx context.Context, cfg RestoreConfig, envVars map[string]string, files []string) (Snapshot, error) {
 	snaps, err := s.getSnapshots(ctx, cfg, envVars, files)
 	if err != nil {
@@ -711,9 +667,7 @@ func (s *RestoreService) resolveSnapshot(ctx context.Context, cfg RestoreConfig,
 	return latest, nil
 }
 
-// latestSnapshot returns the snapshot with the greatest timestamp. Times are
-// parsed (not compared as strings) so mixed UTC offsets order correctly —
-// a lexicographic compare would silently restore the wrong snapshot.
+// latestSnapshot compares parsed timestamps so mixed UTC offsets order correctly.
 func latestSnapshot(snaps []Snapshot) (Snapshot, error) {
 	latest := snaps[0]
 	latestTime, err := latest.Timestamp()

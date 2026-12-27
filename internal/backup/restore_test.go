@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dazedword/domus/internal/command"
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
 	"github.com/dazedword/domus/internal/file"
 	"github.com/stretchr/testify/assert"
@@ -22,8 +23,6 @@ func newTestRestoreService(t *testing.T, ctrl *gomock.Controller, mockRunner *co
 	t.Helper()
 	mockCompose := NewMockComposeManager(ctrl)
 	rs := NewRestoreService(mockRunner, env.NewLoader(mockRunner, root), mockCompose, file.NewFileManager(), root)
-	// Per-run restore dirs are created under TempRoot; point it at a
-	// test-owned dir so cleanup is verifiable and isolated.
 	rs.TempRoot = t.TempDir()
 	rs.HealthyWait = 1 * time.Millisecond
 	rs.HealthyMaxRetries = 3
@@ -34,10 +33,7 @@ func restoreFileFor(root string) string {
 	return filepath.Join(root, "deploy", "docker", "docker-compose.dev.restore.yml")
 }
 
-// expectTempDirCleanup stubs the alpine temp-dir cleanup that Restore defers
-// on EVERY path (success included). The per-run dir path is dynamic, so only
-// the mount arg is wildcarded; tests that assert cleanup behavior stub Run
-// themselves instead of calling this.
+// expectTempDirCleanup stubs the deferred temp-dir cleanup.
 func expectTempDirCleanup(mockRunner *command.MockRunner, ctx context.Context) {
 	mockRunner.EXPECT().Run(ctx, "docker", "run", "--rm", "-v", gomock.Any(),
 		"alpine", "sh", "-c", "find /to-delete -mindepth 1 -delete").Return(nil)
@@ -147,8 +143,6 @@ func TestRestoreReturnsDevDeployment(t *testing.T) {
 	destination, err := rs.Restore(ctx, cfg)
 	require.NoError(t, err)
 
-	// The service loads dev's project.yaml deployment and hands it back for
-	// the CLI to print — the backup package renders nothing itself.
 	assert.Equal(t, "dev.test", destination.Domain)
 	assert.Equal(t, "https://auth.dev.test", destination.AccessURLs["Auth"])
 }
@@ -156,9 +150,7 @@ func TestRestoreReturnsDevDeployment(t *testing.T) {
 func TestRestoreFailsFastWhenDestinationMissing(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockRunner := command.NewMockRunner(ctrl)
-	// Empty root: no project.yaml, so the destination load must fail before
-	// any environment config is decrypted or any volume is touched (strict
-	// gomock — no runner expectations — proves nothing else ran).
+	// Missing project.yaml fails before any decryption or volume access.
 	root := t.TempDir()
 
 	ctx := context.Background()
@@ -203,9 +195,7 @@ func TestRestoreRejectsInvalidConfigBeforeAnyWork(t *testing.T) {
 func TestRestoreFailsOnEnvLoad(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockRunner := command.NewMockRunner(ctrl)
-	// Destination (project.yaml) loads fine; the missing .env.prod is what
-	// must fail next. The restored suffix keeps the cross-env pairing legal:
-	// it is the one mode where source and destination may differ.
+	// Missing destination env file fails; restored mode allows cross-env pairing.
 	root := setupFixture(t)
 
 	ctx := context.Background()
@@ -225,7 +215,6 @@ func TestRestoreFailsOnEnvLoad(t *testing.T) {
 func TestRestoreFailsFastWhenResticUnconfigured(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockRunner := command.NewMockRunner(ctrl)
-	// No withRepo: the environment has no RESTIC_REPOSITORY configured.
 	root := setupFixture(t, withSecrets(), withSopsKey())
 
 	ctx := context.Background()
@@ -239,9 +228,7 @@ func TestRestoreFailsFastWhenResticUnconfigured(t *testing.T) {
 	_, err := rs.Restore(ctx, cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "RESTIC_REPOSITORY not set for dev")
-	// The mock compose manager has no expectations: any docker command here
-	// (which would create the *_restored volumes) fails the test via strict
-	// gomock — proving the workflow aborts before side effects.
+	// Strict gomock proves the workflow aborts before any docker side effect.
 }
 
 func TestRestoreFailsOnSnapshotLookup(t *testing.T) {
@@ -288,8 +275,7 @@ func TestRestoreRejectsUnknownSnapshotID(t *testing.T) {
 	_, err := rs.Restore(ctx, cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "snapshot zzz999 not found")
-	// Strict gomock: the failed lookup stopped the workflow before the stack
-	// was stopped or any volume was touched.
+	// Strict gomock proves the failed lookup stopped before touching the stack.
 }
 
 func TestRestoreFailsOnStopStack(t *testing.T) {
@@ -341,9 +327,7 @@ func TestRestoreFailsOnResticRestore(t *testing.T) {
 	_, err := rs.Restore(ctx, cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "restic restore failed")
-	// The per-run temp dir is emptied on FAILURE paths too — partial
-	// restored data must not linger. Only the empty dir shell survives
-	// (the mount point cannot delete itself), so assert content-free.
+	// Failure paths empty the temp dir too, leaving only the mount shell.
 	entries, readErr := os.ReadDir(rs.TempRoot)
 	require.NoError(t, readErr)
 	require.Len(t, entries, 1, "per-run restore dir shell is all that may remain")
@@ -391,9 +375,7 @@ func TestRestorePrimarySuffixOmitsOverlayAndUsesPrimaryVolumes(t *testing.T) {
 		"RESTIC_PASSWORD": "testpass"
 	}`, nil)
 
-	// Primary suffix: compose files are plain dev — every compose call is
-	// matched with NO extra overlay file. Strict gomock fails if the overlay
-	// leaks into primary mode.
+	// Primary mode uses no restore overlay.
 	mockCompose.EXPECT().BuildComposeFilesWith("dev").Return([]string{"base.yml", "dev.yml"}).AnyTimes()
 	mockRunner.EXPECT().RunWithEnvAndOutput(ctx, gomock.Any(), "docker", gomock.Any()).Return(snapshotJSON("abc123def", "2024-01-15T03:00:00Z"), nil)
 	mockCompose.EXPECT().Down(ctx, "dev", gomock.Any(), false).Return(nil)
@@ -427,7 +409,7 @@ func TestStartServicesFailsOnUpServices(t *testing.T) {
 
 	mockCompose.EXPECT().UpServices(ctx, "dev", envVars, []string{"postgres", "valkey"}, restoreFile).Return(errors.New("up services failed"))
 
-	err := rs.startServices(ctx, env.EnvDev, envVars, []string{restoreFile})
+	err := rs.startServices(ctx, env.EnvDev, envVars, []string{restoreFile}, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to start infrastructure")
 }
@@ -446,7 +428,7 @@ func TestStartServicesFailsOnWaitForHealthy(t *testing.T) {
 	mockCompose.EXPECT().UpServices(ctx, "dev", envVars, []string{"postgres", "valkey"}, restoreFile).Return(nil)
 	mockCompose.EXPECT().Exec(ctx, "dev", "postgres", []string{"pg_isready"}, envVars, restoreFile).Return("", errors.New("exec failed")).Times(3)
 
-	err := rs.startServices(ctx, env.EnvDev, envVars, []string{restoreFile})
+	err := rs.startServices(ctx, env.EnvDev, envVars, []string{restoreFile}, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "postgres failed to become healthy")
 }
@@ -466,7 +448,7 @@ func TestStartServicesFailsOnFinalUp(t *testing.T) {
 	mockCompose.EXPECT().Exec(ctx, "dev", "postgres", []string{"pg_isready"}, envVars, restoreFile).Return("", nil)
 	mockCompose.EXPECT().Up(ctx, "dev", envVars, restoreFile).Return(errors.New("final up failed"))
 
-	err := rs.startServices(ctx, env.EnvDev, envVars, []string{restoreFile})
+	err := rs.startServices(ctx, env.EnvDev, envVars, []string{restoreFile}, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "final up failed")
 }
@@ -485,8 +467,7 @@ func TestStartServicesSuccess(t *testing.T) {
 	mockCompose.EXPECT().Exec(ctx, "dev", "postgres", []string{"pg_isready"}, envVars).Return("", nil)
 	mockCompose.EXPECT().Up(ctx, "dev", envVars).Return(nil)
 
-	// Primary mode: empty files slice must produce no variadic expectations.
-	err := rs.startServices(ctx, env.EnvDev, envVars, nil)
+	err := rs.startServices(ctx, env.EnvDev, envVars, nil, nil)
 	assert.NoError(t, err)
 }
 
@@ -534,8 +515,7 @@ func TestCopyToVolumesSkipsMissingSources(t *testing.T) {
 	ctx := context.Background()
 	rs, _ := newTestRestoreService(t, ctrl, mockRunner, root)
 
-	// No RunWithOutput expectations: strict gomock fails if any copy runs.
-	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, t.TempDir())
+	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, t.TempDir(), nil)
 	assert.NoError(t, err)
 }
 
@@ -555,12 +535,11 @@ func TestCopyToVolumesWipesAndCopiesWithSuffix(t *testing.T) {
 		return "", nil
 	})
 
-	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir)
+	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir, nil)
 	require.NoError(t, err)
 	assert.Contains(t, copyArgs, "testproject_immich_data_restored:/dst")
 	assert.Contains(t, copyArgs, "find /dst -mindepth 1 -delete && cp -a /src/. /dst/ && find /src -mindepth 1 -delete")
-	// The src mount must be writable: the copy container deletes the
-	// root-owned restored files from it after copying.
+	// The source mount must be writable for post-copy cleanup.
 	assert.NotContains(t, copyArgs, filepath.Join(tmpDir, "data/immich")+":/src:ro")
 	assert.Contains(t, copyArgs, filepath.Join(tmpDir, "data/immich")+":/src")
 }
@@ -581,7 +560,7 @@ func TestCopyToVolumesPrimaryModeTargetsDefaultVolumes(t *testing.T) {
 		return "", nil
 	})
 
-	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixPrimary, tmpDir)
+	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixPrimary, tmpDir, nil)
 	require.NoError(t, err)
 	assert.Contains(t, copyArgs, "testproject_postgres_data:/dst")
 	assert.NotContains(t, copyArgs, "testproject_postgres_data_restored:/dst")
@@ -599,7 +578,7 @@ func TestCopyToVolumesFailsOnCopyError(t *testing.T) {
 
 	mockRunner.EXPECT().RunWithOutput(ctx, "docker", gomock.Any()).Return("", errors.New("copy failed"))
 
-	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir)
+	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to copy")
 }
@@ -613,11 +592,10 @@ func TestCopyToVolumesFailsOnStatError(t *testing.T) {
 	rs, _ := newTestRestoreService(t, ctrl, mockRunner, root)
 	tmpDir := t.TempDir()
 
-	// data is a regular file, so stat'ing data/immich returns ENOTDIR —
-	// an error distinct from "not found" that must abort the restore.
+	// A regular file at data/ yields ENOTDIR and must abort restore.
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "data"), []byte("not a dir"), 0644))
 
-	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir)
+	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to stat restore source")
 }
@@ -684,7 +662,7 @@ func TestListSuffixedVolumesOnlyMatchesSuffixedNames(t *testing.T) {
 
 	out := "testproject_caddy_data_restored\n" +
 		"testproject_postgres_data\n" +
-		"testproject_restored_immich_data\n" + // legacy prefix-style name
+		"testproject_restored_immich_data\n" + // legacy prefix name
 		"otherproject_x_restored\n" +
 		"testproject_db_dumps_restored\n"
 	mockRunner.EXPECT().RunWithOutput(ctx, "docker", "volume", "ls", "-q").Return(out, nil)
@@ -703,8 +681,7 @@ func TestDestroyRefusesPrimarySuffix(t *testing.T) {
 	rs, mockCompose := newTestRestoreService(t, ctrl, mockRunner, root)
 	_ = mockCompose
 
-	// Strict gomock: any compose/runner call here fails the test — the
-	// refusal must happen before a single docker command.
+	// Strict gomock proves refusal happens before any docker command.
 	_, err := rs.Destroy(ctx, VolumeSuffixPrimary)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "never destroyed")
@@ -731,8 +708,7 @@ func TestDestroyStopsStackAndRemovesOnlySuffixedVolumes(t *testing.T) {
 	}`, nil)
 
 	restoreFile := restoreFileFor(root)
-	// Down WITHOUT volumes: compose's down -v deletes every project-labelled
-	// volume (primary ones included) — destroy must never ask for that.
+	// Destroy must not use compose down -v, which removes primary volumes.
 	mockCompose.EXPECT().Down(ctx, "dev", gomock.Any(), false, restoreFile).Return(nil)
 
 	mockRunner.EXPECT().RunWithOutput(ctx, "docker", "volume", "ls", "-q").Return(
@@ -762,8 +738,7 @@ func TestDestroyWithNoVolumesRemovesNothing(t *testing.T) {
 	restoreFile := restoreFileFor(root)
 	mockCompose.EXPECT().Down(ctx, "dev", gomock.Any(), false, restoreFile).Return(nil)
 	mockRunner.EXPECT().RunWithOutput(ctx, "docker", "volume", "ls", "-q").Return("testproject_postgres_data\n", nil)
-	// No volume rm expectation: strict gomock fails the test if destroy tries
-	// to remove unsuffixed volumes.
+	// Strict gomock rejects removal of unsuffixed volumes.
 
 	removed, err := rs.Destroy(ctx, VolumeSuffixRestored)
 	require.NoError(t, err)
@@ -825,7 +800,6 @@ func TestPlanResolvesSnapshotAndMeasuresVolumes(t *testing.T) {
 	require.Len(t, plan.DestinationVolumeNames, len(restoreVolumes))
 	assert.Equal(t, testProjectSlug+"_immich_data_restored", plan.DestinationVolumeNames[0])
 	require.Len(t, plan.Volumes, len(restoreVolumes))
-	// Only postgres_data_restored existed; the rest are new.
 	var existing []VolumeState
 	for _, v := range plan.Volumes {
 		if v.Exists {
@@ -891,8 +865,6 @@ func TestRestoreServiceDefaults(t *testing.T) {
 	mockCompose := NewMockComposeManager(ctrl)
 	rs := NewRestoreService(mockRunner, env.NewLoader(mockRunner, root), mockCompose, file.NewFileManager(), root)
 
-	// Defaults are about tuning and the documented TempRoot contract:
-	// empty means "OS temp dir", resolved by MkdirTemp at call time.
 	assert.Empty(t, rs.TempRoot, "default TempRoot is empty = OS temp dir")
 	assert.Equal(t, 5*time.Second, rs.HealthyWait)
 	assert.Equal(t, 30, rs.HealthyMaxRetries)
@@ -980,8 +952,7 @@ func TestRestoreUsesSourceEnvFileForSnapshotLookup(t *testing.T) {
 		"RESTIC_PASSWORD": "testpass"
 	}`, nil)
 
-	// Compose files come from the destination (dev); the env file comes from
-	// the source (homelab), whose restic repo holds the snapshots.
+	// Compose comes from destination; env and repo come from source.
 	restoreFile := restoreFileFor(root)
 	mockCompose.EXPECT().BuildComposeFilesWith("dev", restoreFile).Return([]string{restoreFile}).AnyTimes()
 
@@ -1007,8 +978,7 @@ func TestRestoreUsesSourceEnvFileForSnapshotLookup(t *testing.T) {
 }
 
 func TestLatestSnapshotUsesParsedTimestamps(t *testing.T) {
-	// Lexicographic comparison picks the +02:00 entry (03:00 > 02:30 as
-	// strings); parsed comparison correctly picks the 02:30 UTC snapshot.
+	// Parsed timestamps order the two offsets correctly.
 	snaps := []Snapshot{
 		{ID: "offset1111", Time: "2024-01-20T03:00:00+02:00"},
 		{ID: "utc2222222", Time: "2024-01-20T02:30:00Z"},
@@ -1039,10 +1009,7 @@ func TestCleanupTempDirEmptiesViaAlpineAndNeverTouchesHost(t *testing.T) {
 	rs, _ := newTestRestoreService(t, ctrl, mockRunner, root)
 	dir := t.TempDir()
 
-	// All deletion happens inside alpine: root-owned files could never be
-	// removed from the host, so the host must not even try. The dir is the
-	// bind mount — the container cannot delete its own mount point — so an
-	// empty shell is expected to remain.
+	// Deletion runs in alpine; the bind-mount directory remains empty.
 	mockRunner.EXPECT().Run(ctx, "docker", "run", "--rm",
 		"-v", dir+":/to-delete", "alpine", "sh", "-c", "find /to-delete -mindepth 1 -delete").Return(nil)
 
@@ -1079,8 +1046,7 @@ func TestCleanupTempDirSkipsDeletionWhenAlpineFails(t *testing.T) {
 		},
 	}
 
-	// If the emptier cannot run, the host must NOT try to delete a dir it
-	// cannot empty — the leftovers could include root-owned private data.
+	// Failed cleanup does not fall back to host-side removal.
 	mockRunner.EXPECT().Run(ctx, "docker", gomock.Any()).Return(errors.New("no docker"))
 
 	rs.cleanupTempDir(ctx, dir)
@@ -1089,4 +1055,112 @@ func TestCleanupTempDirSkipsDeletionWhenAlpineFails(t *testing.T) {
 	assert.DirExists(t, dir)
 	assert.Contains(t, logs.String(), "left behind")
 	assert.Contains(t, logs.String(), dir)
+}
+
+func backupDeployment(services map[string]bool) *config.Deployment {
+	p := &config.Project{
+		Shared:       config.Shared{Services: services},
+		Environments: map[string]config.Deployment{"dev": {Name: "dev"}},
+	}
+	p.ApplySharedSelection()
+	d := p.Environments["dev"]
+	return &d
+}
+
+func TestRestoreVolumesFollowServiceSelection(t *testing.T) {
+	bases := func(cfg *config.Deployment) map[string]bool {
+		out := map[string]bool{}
+		for _, vol := range restoreVolumesFor(cfg) {
+			out[vol.base] = true
+		}
+		return out
+	}
+
+	cases := []struct {
+		name    string
+		service string
+		gone    []string
+	}{
+		{"photos", config.ServicePhotos, []string{"immich_data"}},
+		{"drive", config.ServiceDrive, []string{"seafile_data", "seafile_db_data"}},
+		{"calendar", config.ServiceCalendar, []string{"radicale_data"}},
+		{"wiki", config.ServiceWiki, []string{"affine_storage", "affine_config"}},
+		{"accounting", config.ServiceAccounting, []string{"firefly_upload"}},
+		{"shopping", config.ServiceShopping, []string{"kitchenowl_data"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" disabled drops only its volumes", func(t *testing.T) {
+			got := bases(backupDeployment(map[string]bool{tc.service: false}))
+			for _, gone := range tc.gone {
+				assert.NotContains(t, got, gone)
+			}
+			// Shared volumes and other apps' data remain in the plan.
+			assert.True(t, got["postgres_data"])
+			assert.True(t, got["db_dumps"])
+			for _, other := range []string{"immich_data", "seafile_data", "seafile_db_data", "radicale_data", "affine_storage", "affine_config", "firefly_upload", "kitchenowl_data"} {
+				want := true
+				for _, gone := range tc.gone {
+					if other == gone {
+						want = false
+					}
+				}
+				assert.Equalf(t, want, got[other], "volume %s", other)
+			}
+		})
+	}
+
+	t.Run("all apps off leaves only shared volumes", func(t *testing.T) {
+		cfg := backupDeployment(map[string]bool{
+			config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
+			config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+		})
+		got := bases(cfg)
+		assert.Equal(t, map[string]bool{"postgres_data": true, "db_dumps": true}, got)
+		names := (&RestoreService{}).destinationVolumeNames("proj", VolumeSuffixPrimary, cfg)
+		assert.Equal(t, []string{"proj_postgres_data", "proj_db_dumps"}, names)
+	})
+}
+
+func TestCopyToVolumesSkipsDisabledServiceData(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockRunner := command.NewMockRunner(ctrl)
+	root := t.TempDir()
+
+	ctx := context.Background()
+	rs, _ := newTestRestoreService(t, ctrl, mockRunner, root)
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "data/immich"), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "data/postgres"), 0755))
+
+	var copyArgs []string
+	mockRunner.EXPECT().RunWithOutput(ctx, "docker", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, args ...string) (string, error) {
+		copyArgs = args
+		return "", nil
+	})
+
+	err := rs.copyToVolumes(ctx, testProjectSlug, VolumeSuffixRestored, tmpDir,
+		backupDeployment(map[string]bool{config.ServicePhotos: false}))
+	require.NoError(t, err)
+	assert.Contains(t, copyArgs, "testproject_postgres_data_restored:/dst")
+	assert.NotContains(t, copyArgs, "testproject_immich_data_restored:/dst")
+}
+
+func TestStartServicesSkipsValkeyWhenNoAppNeedsIt(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockRunner := command.NewMockRunner(ctrl)
+	root := t.TempDir()
+
+	ctx := context.Background()
+	rs, mockCompose := newTestRestoreService(t, ctrl, mockRunner, root)
+	envVars := map[string]string{}
+	cfg := backupDeployment(map[string]bool{
+		config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
+		config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+	})
+
+	mockCompose.EXPECT().UpServices(ctx, "dev", envVars, []string{"postgres"}).Return(nil)
+	mockCompose.EXPECT().Exec(ctx, "dev", "postgres", []string{"pg_isready"}, envVars).Return("", nil)
+	mockCompose.EXPECT().Up(ctx, "dev", envVars).Return(nil)
+
+	require.NoError(t, rs.startServices(ctx, env.EnvDev, envVars, nil, cfg))
 }

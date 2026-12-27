@@ -59,10 +59,7 @@ func TestRequiredSecretsConditions(t *testing.T) {
 	}
 }
 
-// The rules derive from configuration, never from the environment's
-// name: an environment called "dev" without the Mailpit toggle still
-// requires SMTP_PASSWORD, and one called "staging" with it still does
-// not. This is the regression test for that decision.
+// Conditions key on config, never the environment name.
 func TestConditionsKeyOnConfigNotNames(t *testing.T) {
 	named := config.Deployment{Name: "dev", Compose: config.ComposeConfig{Mailpit: true},
 		SMTP: config.SMTPConfig{Host: "smtp.test"}}
@@ -87,8 +84,7 @@ func TestSchemaCoverageDriftGuards(t *testing.T) {
 		_, found := findReq(reqs, key)
 		assert.True(t, found, "schema key %q missing from the requirements list", key)
 	}
-	// The reverse direction too: an override naming a renamed/vanished
-	// field would otherwise rot silently.
+	// Overrides must also name real schema keys.
 	for _, req := range overrides {
 		_, inSchema := findReq(reqs, req.Key)
 		assert.True(t, inSchema, "override %q is not a schema key — stale table row", req.Key)
@@ -102,17 +98,31 @@ func TestSeedsMatchHistoricalKnowledge(t *testing.T) {
 		seed    SeedKind
 		def     string
 		purpose bool
+		when    bool
 	}{
-		"AUTHELIA_OIDC_KEY":      {SeedRSAKey, "", false},
-		"GRAFANA_ADMIN_USER":     {SeedDefault, "admin", false},
-		"IMMICH_OIDC_SECRET":     {SeedLongSecret, "", false},
-		"SEAFILE_OIDC_SECRET":    {SeedLongSecret, "", false},
-		"AFFINE_OIDC_SECRET":     {SeedLongSecret, "", false},
-		"KITCHENOWL_OIDC_SECRET": {SeedLongSecret, "", false},
-		"DESEC_TOKEN":            {SeedUserSupplied, "", true},
-		"SMTP_PASSWORD":          {SeedUserSupplied, "", true},
-		"B2_ACCOUNT_ID":          {SeedUserSupplied, "", true},
-		"B2_ACCOUNT_KEY":         {SeedUserSupplied, "", true},
+		"AUTHELIA_OIDC_KEY":        {SeedRSAKey, "", false, false},
+		"GRAFANA_ADMIN_USER":       {SeedDefault, "admin", false, false},
+		"IMMICH_OIDC_SECRET":       {SeedLongSecret, "", false, true},
+		"SEAFILE_OIDC_SECRET":      {SeedLongSecret, "", false, true},
+		"AFFINE_OIDC_SECRET":       {SeedLongSecret, "", false, true},
+		"KITCHENOWL_OIDC_SECRET":   {SeedLongSecret, "", false, true},
+		"IMMICH_DB_PASSWORD":       {SeedGenerated, "", false, true},
+		"IMMICH_JWT_SECRET":        {SeedGenerated, "", false, true},
+		"SEAFILE_DB_ROOT_PASSWORD": {SeedGenerated, "", false, true},
+		"SEAFILE_DB_PASSWORD":      {SeedGenerated, "", false, true},
+		"SEAFILE_ADMIN_PASSWORD":   {SeedGenerated, "", false, true},
+		"SEAFILE_JWT_KEY":          {SeedGenerated, "", false, true},
+		"AFFINE_DB_PASSWORD":       {SeedGenerated, "", false, true},
+		"REDIS_PASSWORD":           {SeedGenerated, "", false, true},
+		"FIREFLY_DB_PASSWORD":      {SeedGenerated, "", false, true},
+		"FIREFLY_APP_KEY":          {SeedGenerated, "", false, true},
+		"FIREFLY_CRON_TOKEN":       {SeedGenerated, "", false, true},
+		"KITCHENOWL_DB_PASSWORD":   {SeedGenerated, "", false, true},
+		"KITCHENOWL_JWT_SECRET":    {SeedGenerated, "", false, true},
+		"DESEC_TOKEN":              {SeedUserSupplied, "", true, true},
+		"SMTP_PASSWORD":            {SeedUserSupplied, "", true, true},
+		"B2_ACCOUNT_ID":            {SeedUserSupplied, "", true, true},
+		"B2_ACCOUNT_KEY":           {SeedUserSupplied, "", true, true},
 	}
 
 	for key, want := range pins {
@@ -123,6 +133,11 @@ func TestSeedsMatchHistoricalKnowledge(t *testing.T) {
 		if want.purpose {
 			assert.NotEmpty(t, req.Purpose, "%q is user-supplied: it must carry guidance", key)
 		}
+		if want.when {
+			assert.NotNil(t, req.When, "%q must be conditionally required", key)
+		} else {
+			assert.Nil(t, req.When, "%q must always be required", key)
+		}
 	}
 
 	// Everything else is the plain baseline.
@@ -132,4 +147,51 @@ func TestSeedsMatchHistoricalKnowledge(t *testing.T) {
 			assert.Nil(t, req.When, req.Key)
 		}
 	}
+}
+
+func TestServiceGatedSecrets(t *testing.T) {
+	allOn := &config.Deployment{}
+	p := &config.Project{Shared: config.Shared{Services: map[string]bool{
+		config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
+		config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+	}}, Environments: map[string]config.Deployment{"dev": {}}}
+	p.ApplySharedSelection()
+	allOffDeployment := p.Environments["dev"]
+	allOff := &allOffDeployment
+
+	requiredKeys := func(cfg *config.Deployment) map[string]bool {
+		out := map[string]bool{}
+		for _, req := range RequiredSecrets(cfg) {
+			out[req.Key] = true
+		}
+		return out
+	}
+	on := requiredKeys(allOn)
+	off := requiredKeys(allOff)
+	for _, key := range []string{
+		"IMMICH_DB_PASSWORD", "IMMICH_JWT_SECRET", "IMMICH_OIDC_SECRET",
+		"SEAFILE_DB_ROOT_PASSWORD", "SEAFILE_DB_PASSWORD", "SEAFILE_ADMIN_PASSWORD",
+		"SEAFILE_OIDC_SECRET", "SEAFILE_JWT_KEY",
+		"AFFINE_DB_PASSWORD", "AFFINE_OIDC_SECRET",
+		"FIREFLY_DB_PASSWORD", "FIREFLY_APP_KEY", "FIREFLY_CRON_TOKEN",
+		"KITCHENOWL_DB_PASSWORD", "KITCHENOWL_JWT_SECRET", "KITCHENOWL_OIDC_SECRET",
+		"REDIS_PASSWORD",
+	} {
+		assert.Truef(t, on[key], "%s is required when all apps run", key)
+		assert.Falsef(t, off[key], "%s is not required with every app disabled", key)
+	}
+	// Foundation secrets stay required regardless of app selection.
+	for _, key := range []string{"POSTGRES_PASSWORD", "AUTHELIA_DB_PASSWORD", "AUTHELIA_JWT_SECRET", "LLDAP_ADMIN_PASSWORD"} {
+		assert.True(t, off[key], key)
+	}
+
+	// One app off suppresses only its keys; valkey stays for other apps.
+	p = &config.Project{Shared: config.Shared{Services: map[string]bool{config.ServicePhotos: false}},
+		Environments: map[string]config.Deployment{"dev": {}}}
+	p.ApplySharedSelection()
+	d := p.Environments["dev"]
+	one := requiredKeys(&d)
+	assert.False(t, one["IMMICH_OIDC_SECRET"])
+	assert.True(t, one["SEAFILE_OIDC_SECRET"])
+	assert.True(t, one["REDIS_PASSWORD"])
 }

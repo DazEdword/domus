@@ -1,18 +1,4 @@
-// Package config owns both configuration surfaces of the CLI:
-//
-//   - manager.go — the project.yaml source of truth the CLI
-//     (deploy/backup/render commands) and `env generate` consume.
-//   - userconfig.go — the per-user file (~/.config/domus/config.yaml on
-//     Linux, ~/Library/Application Support/domus/config.yaml on macOS, per
-//     os.UserConfigDir):
-//     schema, location and the store that reads and writes it through the
-//     injectable internal/file.FileManager seam. The struct is the single
-//     source of truth — schema.go renders and documents from its tags.
-//   - workspaces.go — workspaces.yaml beside that file: the CLI's per-
-//     checkout memory (the activated environment), maintained by
-//     `env activate` through the same Store.
-//   - wizard.go — `domus config set`: the interactive full-file wizard and
-//     the single-key edit, collected by the CLI config wizard.
+// Package config owns the project, user, and workspace configuration surfaces.
 package config
 
 import (
@@ -37,54 +23,34 @@ type Project struct {
 	Environments map[string]Deployment `yaml:"environments"`
 }
 
-// ErrEnvNotInProject is the single wording for "this name resolves to no
-// environment in the loaded project" — the project-scoped rule owned by the
-// Environments map above, distinct from env.EnvName.Validate's closed
-// vocabulary. Every layer that rejects a -e value says it through here so
-// the hint can never drift from the schema it points at.
+// ErrEnvNotInProject reports a name missing from the project's environments.
 func ErrEnvNotInProject(name string) error {
 	return fmt.Errorf("invalid environment: %s (run 'domus env list' to see options)", name)
 }
 
-// DefaultTimezone is the fallback when timezone/app_timezone are unset in
-// project.yaml. UTC everywhere is the house standard: databases and infra
-// containers never run on local time so stored data and logs stay
-// unambiguous across DST shifts.
+// DefaultTimezone is the fallback when timezone and app_timezone are unset.
 const DefaultTimezone = "Etc/UTC"
 
 // Shared holds values identical across all environments.
 type Shared struct {
 	Branding Branding `yaml:"branding"`
 	Images   Images   `yaml:"images"`
-	// Subdomains maps a service key (auth, calendar, contacts, drive,
-	// photos, wiki, accounting, shopping) to its hostname label. It lives here
-	// because every environment exposes the same services; the CLI
-	// injects it into each Deployment at load so .Cfg.Host lookups keep
-	// working per environment. External services (see ExternalService)
-	// deliberately do NOT join this catalog — their hostnames are
-	// per-environment facts, not repo-wide ones.
+	// Subdomains maps a service key to its hostname label across all environments.
 	Subdomains map[string]string `yaml:"subdomains"`
-	// Timezone is the TZ= set on infrastructure containers (caddy, authelia,
-	// radicale, lldap, immich-ml, affine, seafile) — log timestamps only —
-	// and the fallback for AppTimezone. Databases get no TZ at all. Keep
-	// Etc/UTC; it only affects what the log lines read like.
+	// Services enables optional apps project-wide; absent or true means enabled.
+	Services map[string]bool `yaml:"services,omitempty"`
+	// Timezone is TZ for infrastructure containers and fallback for AppTimezone.
 	Timezone string        `yaml:"timezone"`
 	Postgres PostgresBlock `yaml:"postgres"`
 	Authelia AutheliaBlock `yaml:"authelia"`
 	Redis    RedisBlock    `yaml:"redis"`
 	Seafile  SeafileBlock  `yaml:"seafile"`
 	Backup   BackupShared  `yaml:"backup"`
-	// AppTimezone is the TZ= set on user-facing application containers and
-	// their schedulers (immich, firefly, firefly-cron, restic-scheduler) plus
-	// app-level timezone variables (seafile TIME_ZONE). This is the only
-	// place a local timezone belongs: it shapes what users see (photo
-	// timelines, cron windows), never what the databases store.
-	// Defaults to Timezone (UTC).
+	// AppTimezone is TZ for user-facing apps and their schedulers.
 	AppTimezone string `yaml:"app_timezone"`
 }
 
-// resolveDefaults fills timezone fields with safe fallbacks so templates
-// never render an empty TZ=. Precedence: explicit value > Timezone > UTC.
+// resolveDefaults fills timezone fallbacks (explicit > Timezone > UTC).
 func (s *Shared) resolveDefaults() {
 	if s.Timezone == "" {
 		s.Timezone = DefaultTimezone
@@ -94,12 +60,7 @@ func (s *Shared) resolveDefaults() {
 	}
 }
 
-// EdgeNetwork is the shared Docker network that edge-hosted external
-// services join from their own compose projects: <project-slug>-edge.
-// Single source of truth for the naming contract — the Caddyfile and
-// compose overlays render it, the external stacks attach to it, and it
-// is created once per host by hand. Called via reflection from the
-// templates (allowlisted in magefiles/lint.go).
+// EdgeNetwork returns the shared external-service network name.
 func (s Shared) EdgeNetwork() string {
 	return s.Branding.ProjectSlug + "-edge"
 }
@@ -113,13 +74,9 @@ type BackupShared struct {
 
 // Branding groups the project's two names.
 type Branding struct {
-	// ProjectName is the human-readable name shown to users (it seeds the
-	// auth realm default).
+	// ProjectName is the human-readable project name.
 	ProjectName string `yaml:"project_name"`
-	// ProjectSlug is the machine name: it renders into the compose `name:`
-	// key, prefixes volumes and containers, and names the /opt/<slug>
-	// deploy directory. It must stay a valid docker compose project name
-	// and Linux folder name (see the onboard slug contract).
+	// ProjectSlug renders into compose names, volumes, and the deploy directory.
 	ProjectSlug string `yaml:"project_slug"`
 }
 
@@ -146,11 +103,7 @@ type Images struct {
 	Mailpit        string `yaml:"mailpit"`
 }
 
-// PostgresBlock holds shared PostgreSQL settings. User is the canonical
-// superuser: the project.yaml generator (domus init) writes it explicitly,
-// so the loader never defaults it. Per-environment renames live in
-// compose.postgres_user; templates fall back to this value with a visible
-// `or` at the render site, not hidden Go defaulting.
+// PostgresBlock holds shared PostgreSQL settings.
 type PostgresBlock struct {
 	Port   int    `yaml:"port"`
 	User   string `yaml:"user"`
@@ -198,23 +151,13 @@ type FireflyConfig struct {
 	MailEncryption string `yaml:"mail_encryption"`
 }
 
-// ExternalService is one edge-hosted service that lives OUTSIDE this compose
-// project: its stack is deployed and operated from its own repository and
-// attaches to the shared edge network (see Shared.EdgeNetwork). The cloud's only
-// obligation is the Caddy site block — TLS termination and a reverse_proxy to
-// Upstream — and, by definition, nothing else: these services are deliberately
-// excluded from Authelia/LLDAP (their clients are native/mobile and they own
-// their own auth). Presence of the entry is the enable switch; removing it is
-// the off switch. There is no per-service authentication knob on purpose.
+// ExternalService is an edge-hosted service outside this compose project.
 type ExternalService struct {
-	// Subdomain is the public hostname label (e.g. "sample"), rendered as
-	// <subdomain>.<domain>. It must not collide with a managed service label.
+	// Subdomain is the public hostname label.
 	Subdomain string `yaml:"subdomain"`
-	// Upstream is the raw Caddy reverse_proxy target, e.g. "sample-nginx:5999"
-	// (a name resolvable on the shared edge network).
+	// Upstream is the Caddy reverse_proxy target.
 	Upstream string `yaml:"upstream"`
-	// Description optionally documents the service in the generated Caddyfile
-	// comment (owner, auth model, why it is external).
+	// Description documents the service in the generated Caddyfile.
 	Description string `yaml:"description,omitempty"`
 }
 
@@ -230,17 +173,14 @@ type AffineConfig struct {
 	OIDCAllowPrivateNetwork bool   `yaml:"oidc_allow_private_network"`
 }
 
-// BackupConfig holds per-environment backup schedule (empty daily_schedule
-// disables all jobs, e.g. dev).
+// BackupConfig holds per-environment backup schedules.
 type BackupConfig struct {
 	DailySchedule  string `yaml:"daily_schedule"`
 	WeeklySchedule string `yaml:"weekly_schedule"`
 	LocalCopy      bool   `yaml:"local_copy,omitempty"`
 }
 
-// LLDAPUser is one bootstrap user. Password is dev-only (plaintext test
-// creds); real environments seed passwords via SOPS. Avatar names a file
-// under deploy/configs/lldap/bootstrap/<env>/avatars/ (passthrough asset).
+// LLDAPUser is one bootstrap user.
 type LLDAPUser struct {
 	ID          string   `yaml:"id"`
 	Email       string   `yaml:"email"`
@@ -262,11 +202,7 @@ type ServiceResource struct {
 	CPUs   string `yaml:"cpus"`
 }
 
-// ComposeConfig holds the docker-compose override knobs that vary per env.
-// Scalar fields drive the override template; Resources maps a service name to
-// its memory/CPU limits. Pointer values so a missing key is nil, which the
-// compose templates guard with {{ with }}: absent entry = no deploy block =
-// no limits.
+// ComposeConfig holds per-environment compose override knobs.
 type ComposeConfig struct {
 	PostgresUser        string                      `yaml:"postgres_user"`
 	CaddyDesec          bool                        `yaml:"caddy_desec"`
@@ -313,9 +249,10 @@ type Deployment struct {
 	Domain           string `yaml:"domain"`
 	TLS              string `yaml:"tls"`
 	ACMEEmail        string `yaml:"acme_email"`
-	// subdomains is injected from Shared at load time (see Manager);
-	// environments never declare it themselves.
-	subdomains                          map[string]string
+	// subdomains is injected from Shared at load time.
+	subdomains map[string]string
+	// services is injected from Shared at load time; read it through Enabled.
+	services                            map[string]bool
 	LogLevel                            string         `yaml:"log_level"`
 	CaddyAdminEnabled                   bool           `yaml:"caddy_admin_enabled"`
 	Realm                               string         `yaml:"realm"`
@@ -333,10 +270,7 @@ type Deployment struct {
 	Authelia                            AutheliaConfig `yaml:"authelia"`
 	Affine                              AffineConfig   `yaml:"affine"`
 	LLDAP                               LLDAPConfig    `yaml:"lldap"`
-	// ExternalServices is the per-environment registry of edge-hosted stacks
-	// living outside this project (see ExternalService). It lives per
-	// environment — unlike shared.subdomains — because external stacks are
-	// host-local: whose jellyfin runs where is not a repo-wide constant.
+	// ExternalServices is the per-environment registry of edge-hosted stacks.
 	ExternalServices map[string]ExternalService `yaml:"external_services,omitempty"`
 	Compose          ComposeConfig              `yaml:"compose"`
 	Provision        ProvisionConfig            `yaml:"provision,omitempty"`
@@ -371,8 +305,7 @@ type AutheliaConfig struct {
 	MetricsAddress      string                 `yaml:"metrics_address"`
 }
 
-// accessLabel returns the display label for a subdomain key: the
-// title-cased key (drive -> Drive, accounting -> Accounting).
+// accessLabel returns the title-cased key (drive -> Drive).
 func accessLabel(key string) string {
 	if key == "" {
 		return key
@@ -380,10 +313,7 @@ func accessLabel(key string) string {
 	return strings.ToUpper(key[:1]) + key[1:]
 }
 
-// Subdomain returns the bare subdomain label for a service key (e.g.
-// "auth"), without the domain suffix. Host composes both; templates that
-// want the domain spelled out — like the Caddyfile, where routing clarity
-// beats terseness — use Subdomain + $dom explicitly.
+// Subdomain returns the bare label for a service key.
 func (d Deployment) Subdomain(service string) string {
 	return d.subdomains[service]
 }
@@ -420,21 +350,29 @@ func (d *Deployment) InternalAccessURLs() map[string]string {
 	return out
 }
 
-// resolve fills derived defaults (access URLs) on a loaded environment.
-// Subdomains come from Shared (injected by Manager.loadConfigs); access
-// URLs derive from them unless the environment declares access_urls.
-// External services join the access list per environment — their labels
-// live in ExternalServices, not the shared catalog.
+// ApplySharedSelection propagates shared subdomains and services to all environments.
+func (p *Project) ApplySharedSelection() {
+	for name, d := range p.Environments {
+		d.subdomains = p.Shared.Subdomains
+		d.services = p.Shared.Services
+		p.Environments[name] = d
+	}
+}
+
+// resolve fills derived access URLs on a loaded environment.
 func (d *Deployment) resolve() {
 	if len(d.AccessURLs) == 0 && len(d.subdomains) > 0 {
 		d.AccessURLs = make(map[string]string, len(d.subdomains)+len(d.ExternalServices))
 		for key := range d.subdomains {
+			if !d.subdomainEnabled(key) {
+				continue
+			}
 			d.AccessURLs[accessLabel(key)] = d.URL(key)
 		}
 	}
 	for name, svc := range d.ExternalServices {
 		if svc.Subdomain == "" {
-			continue // validateExternalServices reports it; keep resolve total
+			continue
 		}
 		if d.AccessURLs == nil {
 			d.AccessURLs = make(map[string]string)
@@ -444,13 +382,7 @@ func (d *Deployment) resolve() {
 	d.resolveLLDAP()
 }
 
-// validateExternalServices enforces the external-service contract at load:
-// every entry must name a subdomain and an upstream, the subdomain must not
-// shadow a managed hostname, and the entry's access-list label (the
-// title-cased name resolve() keys it under) must be unique among externals
-// and managed services alike. Presence is the only enable switch — a half-
-// declared entry is a config error, not a silently-disabled one. Iteration
-// is name-sorted so the reported error is stable run to run.
+// validateExternalServices checks required fields, uniqueness, and managed collisions.
 func (d *Deployment) validateExternalServices() error {
 	claimedSubdomains := map[string]string{}
 	claimedLabels := map[string]string{}
@@ -488,9 +420,7 @@ func (d *Deployment) validateExternalServices() error {
 
 var LLDAPContractGroups = []string{"admin", "family"}
 
-// resolveLLDAP merges the contract groups into the declared list
-// (declared order first, missing contract groups appended). It rewrites
-// the in-memory deployment only — project.yaml keeps the author's words.
+// resolveLLDAP appends missing contract groups to the in-memory list.
 func (d *Deployment) resolveLLDAP() {
 	present := make(map[string]bool, len(d.LLDAP.Groups))
 	for _, g := range d.LLDAP.Groups {
@@ -504,7 +434,7 @@ func (d *Deployment) resolveLLDAP() {
 	}
 }
 
-// validateLLDAP enforces the directory requirements at load
+// validateLLDAP enforces the directory requirements at load.
 func (d *Deployment) validateLLDAP() error {
 	declared := make(map[string]bool, len(d.LLDAP.Groups))
 	for _, g := range d.LLDAP.Groups {
@@ -519,8 +449,7 @@ func (d *Deployment) validateLLDAP() error {
 		if u.ID == "" {
 			return fmt.Errorf("lldap user with empty id (email %q)", u.Email)
 		}
-		// The bootstrap files are JSON-templated without an encoder: ids
-		// and emails must not speak quote.
+		// IDs and emails render into unescaped bootstrap JSON.
 		if err := validate.Token(u.ID); err != nil {
 			return fmt.Errorf("lldap user id: %w", err)
 		}
@@ -540,7 +469,7 @@ func (d *Deployment) validateLLDAP() error {
 			}
 		}
 		if u.Password != "" {
-			// Dev-only plaintext creds, still inside a quoted JSON value.
+			// Dev-only plaintext credentials inside a quoted JSON value.
 			if err := validate.EnvRefOrPlainText(u.Password); err != nil {
 				return fmt.Errorf("lldap user %q password: %w", u.ID, err)
 			}
@@ -558,8 +487,7 @@ func (d *Deployment) validateLLDAP() error {
 	return nil
 }
 
-// AdminCandidates returns the manifest users that own the admin group —
-// the accounts the first-startup steps may hand instance ownership to.
+// AdminCandidates returns users that belong to the admin group.
 func (d *Deployment) AdminCandidates() []LLDAPUser {
 	var out []LLDAPUser
 	for _, u := range d.LLDAP.Users {
@@ -605,6 +533,7 @@ func (m *Manager) loadConfigs(path string) (*Project, error) {
 			env.Name = name
 		}
 		env.subdomains = cfg.Shared.Subdomains
+		env.services = cfg.Shared.Services
 		env.resolve()
 		if err := validateDeployment(name, &env); err != nil {
 			return nil, fmt.Errorf("environment %q: %w", name, err)
