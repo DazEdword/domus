@@ -13,8 +13,12 @@ func newVersionCommand(root *RootCommand) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			v := root.version
 			root.render.Header(fmt.Sprintf("domus %s", v.Version))
-			root.render.Note(fmt.Sprintf("  commit: %s", v.Commit))
-			root.render.Note(fmt.Sprintf("  built:  %s", v.Date))
+			if v.Commit != "" {
+				root.render.Note(fmt.Sprintf("  commit: %s", v.Commit))
+			}
+			if v.Date != "" {
+				root.render.Note(fmt.Sprintf("  built:  %s", v.Date))
+			}
 			if v.BuiltBy != "" {
 				root.render.Note(fmt.Sprintf("  built by: %s", v.BuiltBy))
 			}
