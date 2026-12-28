@@ -41,64 +41,70 @@ func TestResolveVersion(t *testing.T) {
 			},
 		},
 		{
-			name: "go install reports the module version",
-			in:   cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			name: "go install reports the module version and provenance",
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("v0.52.0", nil),
-			want: cli.VersionInfo{Version: "0.52.0", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "0.52.0", Commit: "", Date: "", BuiltBy: goInstallBuild},
 		},
 		{
 			name: "an injected empty version still falls back",
-			in:   cli.VersionInfo{Version: "", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: "", Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("v0.52.0", nil),
-			want: cli.VersionInfo{Version: "0.52.0", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "0.52.0", Commit: "", Date: "", BuiltBy: goInstallBuild},
 		},
 		{
 			name: "a local checkout is not a release",
-			in:   cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo(develVersion, map[string]string{"vcs.revision": "abc123", "vcs.time": "2026-11-26T09:00:00Z"}),
 			want: cli.VersionInfo{Version: devVersion, Commit: "abc123", Date: "2026-11-26T09:00:00Z", BuiltBy: sourceBuild},
 		},
 		{
 			name: "missing build info keeps the defaults",
-			in:   cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("", nil),
-			want: cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 		},
 		{
-			name: "no vcs data leaves commit alone",
-			in:   cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			name: "no vcs data still infers go install",
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("v0.52.0", map[string]string{"-trimpath": "true"}),
-			want: cli.VersionInfo{Version: "0.52.0", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "0.52.0", Commit: "", Date: "", BuiltBy: goInstallBuild},
+		},
+		{
+			name: "a clean tagged checkout is source, not go install",
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
+			info: stampedInfo("v0.52.0", map[string]string{"vcs.revision": "706bbbf6", "vcs.time": "2026-11-26T09:00:00Z"}),
+			want: cli.VersionInfo{Version: "0.52.0", Commit: "706bbbf6", Date: "2026-11-26T09:00:00Z", BuiltBy: sourceBuild},
 		},
 		{
 			name: "both channels report the same shape",
-			in:   cli.VersionInfo{Version: "v0.52.0", Commit: noneCommit, Date: unknownDate, BuiltBy: "goreleaser"},
+			in:   cli.VersionInfo{Version: "v0.52.0", Commit: "", Date: "", BuiltBy: "goreleaser"},
 			info: nil,
-			want: cli.VersionInfo{Version: "0.52.0", Commit: noneCommit, Date: unknownDate, BuiltBy: "goreleaser"},
+			want: cli.VersionInfo{Version: "0.52.0", Commit: "", Date: "", BuiltBy: "goreleaser"},
 		},
 		{
 			name: "pre-release tags normalize",
-			in:   cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("v1.0.0-beta.1", nil),
-			want: cli.VersionInfo{Version: "1.0.0-beta.1", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "1.0.0-beta.1", Commit: "", Date: "", BuiltBy: goInstallBuild},
 		},
 		{
 			name: "a word version is not a misspelt tag",
-			in:   cli.VersionInfo{Version: "test", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: "test", Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("v0.52.0", nil),
-			want: cli.VersionInfo{Version: "test", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "test", Commit: "", Date: "", BuiltBy: sourceBuild},
 		},
 		{
 			name: "a dirty checkout keeps Go's marker",
-			in:   cli.VersionInfo{Version: devVersion, Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: devVersion, Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: stampedInfo("v0.52.0+dirty", map[string]string{"vcs.revision": "706bbbf6", "vcs.modified": "true"}),
-			want: cli.VersionInfo{Version: "0.52.0+dirty", Commit: "706bbbf6", Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "0.52.0+dirty", Commit: "706bbbf6", Date: "", BuiltBy: sourceBuild},
 		},
 		{
 			name: "an injected dirty marker survives untouched",
-			in:   cli.VersionInfo{Version: "0.52.0+dirty", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			in:   cli.VersionInfo{Version: "0.52.0+dirty", Commit: "", Date: "", BuiltBy: sourceBuild},
 			info: nil,
-			want: cli.VersionInfo{Version: "0.52.0+dirty", Commit: noneCommit, Date: unknownDate, BuiltBy: sourceBuild},
+			want: cli.VersionInfo{Version: "0.52.0+dirty", Commit: "", Date: "", BuiltBy: sourceBuild},
 		},
 	}
 
@@ -109,9 +115,7 @@ func TestResolveVersion(t *testing.T) {
 	}
 }
 
-// TestVersionNeverEmpty pins the precondition WarnStaleScaffold depends on. An
-// empty version short-circuits that check the same way "dev" does, so every
-// build has to report something.
+// TestVersionNeverEmpty guards WarnStaleScaffold's non-empty assumption.
 func TestVersionNeverEmpty(t *testing.T) {
 	require.NotEmpty(t, buildVersion().Version)
 }
