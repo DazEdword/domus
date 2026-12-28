@@ -285,8 +285,12 @@ func (Lint) TypeScript() error {
 
 	println(infoStyle.Render("  Installing dependencies..."))
 
-	if err := sh.Run("npm", "install", "--prefix", e2eDir); err != nil {
+	if err := sh.Run("npm", "ci", "--prefix", e2eDir); err != nil {
 		return fmt.Errorf("failed to install e2e dependencies: %w", err)
+	}
+
+	if err := sh.Run("npm", "run", "--prefix", e2eDir, "typecheck"); err != nil {
+		return fmt.Errorf("e2e typecheck failed: %w", err)
 	}
 
 	if err := sh.Run("npm", "run", "--prefix", e2eDir, "lint"); err != nil {
