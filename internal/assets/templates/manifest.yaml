@@ -118,11 +118,17 @@ entries:
   - copy: deploy/configs/seafile/entrypoint.sh
   - copy: deploy/configs/seafile/db_check.py
   - copy: deploy/configs/backup/entrypoint.sh
-  - copy: deploy/configs/backup/pre-backup.sh
+  - template: backup/pre-backup.sh.tmpl
+    output: deploy/configs/backup/pre-backup.sh
+    scope: shared
     mode: "755"
-  - copy: deploy/configs/backup/run-backup.sh
+  - template: backup/run-backup.sh.tmpl
+    output: deploy/configs/backup/run-backup.sh
+    scope: shared
     mode: "755"
-  - copy: deploy/configs/postgresql
+  - template: postgresql/init-databases.sh.tmpl
+    output: deploy/configs/postgresql/init-databases.sh
+    scope: shared
   - copy: deploy/configs/radicale
   - copy: deploy/configs/otel
   - copy: deploy/provision/homelab/ansible/playbook.yml

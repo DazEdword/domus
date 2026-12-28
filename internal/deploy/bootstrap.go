@@ -14,53 +14,38 @@ import (
 	"github.com/dazedword/domus/internal/env"
 )
 
-// First-startup step registry: closes the gap between a started stack and a
-// usable one (directory seeded, backup repository created, admin signed up).
-// It runs from the walk and `deploy bootstrap` only — never as a hook of
-// `deploy up`. Done probes live stack state (HTTPS, or exec inside
-// containers); Run is create-if-not-exists, so re-running converges.
-// Every registered step is automated: the human validation steps moved to
-// the sign-off guide (how-to/sign-off-the-stack) and are not rows here.
-
 // Step is one first-startup action.
 type Step struct {
 	ID      string
-	Service string // hostname catalog key (auth, drive…) or domain (backup, mail…)
-	Title   string // one line in the table
-	// Guidance is the human how-to; also the fallback when Run fails.
+	Service string // hostname key or service domain
+	Title   string // table row label
+	// Guidance is the human how-to and fallback when Run fails.
 	Guidance string
 	// Done probes whether the effect exists; Run performs the step.
 	Done func(ctx context.Context, deps StepDeps) (bool, error)
 	Run  func(ctx context.Context, deps StepDeps) error
 }
 
-// StepDeps carries everything a probe or action needs, wired by the app
-// layer.
+// StepDeps carries dependencies for a step probe or action.
 type StepDeps struct {
 	EnvName    string
 	AccessURLs map[string]string
 	Vault      map[string]string  // secret NAME → value; never rendered
-	Cfg        *config.Deployment // users, groups, restic enablement: facts steps compare against
+	Cfg        *config.Deployment // users, groups, restic enablement
 
-	// Exec runs a command inside a stack container (on the stack's host,
-	// over SSH for remote environments); RestartService restarts one service.
+	// Exec runs a command in a stack container; RestartService restarts one service.
 	Exec           func(ctx context.Context, service string, cmd []string) (string, error)
 	RestartService func(ctx context.Context, service string) error
-	HTTP           *http.Client // bounded; accepts `tls: internal` self-signed certs
+	HTTP           *http.Client // bounded; accepts `tls: internal` certs
 
-	// Admin is the photos step's account, resolved by the workflow layer
-	// before Run; nil means the step must not invent one.
+	// Admin is the photos step's account; nil means none was resolved.
 	Admin *ImmichAdmin
 
-	// PromptAdminPassword asks the human for the first admin password at
-	// the moment the Immich API has confirmed signup is OPEN — never while
-	// the server is cold or the instance already has an owner. Admin.Password
-	// (from the manifest, dev creds) wins when set; nil means no prompter.
+	// PromptAdminPassword prompts only once signup is confirmed open; nil means no prompter.
 	PromptAdminPassword func() (string, error)
 }
 
-// ImmichAdmin is the account the photos-admin step signs up: identity from
-// the manifest, password prompted and never stored.
+// ImmichAdmin is the account the photos-admin step signs up.
 type ImmichAdmin struct {
 	Username string
 	Email    string
@@ -68,13 +53,13 @@ type ImmichAdmin struct {
 	Password string
 }
 
-// StepStatus is one step's state for tables and the checklist.
+// StepStatus is one step's state.
 type StepStatus uint8
 
 const (
 	StepOpen StepStatus = iota
 	StepDone
-	// StepUnknown: the probe exists but could not answer.
+	// StepUnknown means the probe could not answer.
 	StepUnknown
 )
 
@@ -103,51 +88,48 @@ func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
 	return StepOpen, nil
 }
 
-// Steps returns the ordered registry: databases, then identity, then
-// applications, then backups. The database step leads because every step
-// below needs its schema home — and a bootstrap that died mid-init is
-// exactly the damage the rest of the registry would otherwise inherit as
-// mystery app failures. The backup step appears only when restic is
-// enabled — or when cfg is nil (degraded table), so its row stays visible
-// as unverified.
+// Steps returns enabled first-startup steps in order; nil cfg keeps all rows visible.
 func Steps(cfg *config.Deployment) []Step {
 	steps := []Step{
 		stepPGDatabases(),
 		stepLLDAPSeed(),
-		stepSeafileRestart(),
-		stepPhotosAdmin(),
 	}
-	// cfg == nil keeps the backup row visible as unverified.
+	if cfg == nil || cfg.Enabled(config.ServiceDrive) {
+		steps = append(steps, stepSeafileRestart())
+	}
+	if cfg == nil || cfg.Enabled(config.ServicePhotos) {
+		steps = append(steps, stepPhotosAdmin())
+	}
 	if cfg == nil || cfg.Restic.Enabled {
 		steps = append(steps, stepBackupInit())
 	}
 	return steps
 }
 
-// pgListDatabases / pgListImmichExtensions ask the live cluster from
-// inside the postgres container over its Unix socket (POSTGRES_USER is
-// the container's own compose-injected env). They are READ-ONLY listing
-// queries; the repair path is the idempotent init script itself.
+// Read-only queries run inside the postgres container.
 const (
 	pgListDatabases        = `psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database"`
 	pgListImmichExtensions = `psql -U "$POSTGRES_USER" -d immich -Atc "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'vchord')"`
 )
 
-// expectedPGDatabases mirrors configs/postgresql/init-databases.sh:
-// authelia, immich and affine always; lldap, firefly and kitchenowl only
-// when their passwords reach the container (same conditions, same vault
-// keys). Change one side and the script's own end-of-run verification
-// names the drift — keep them in step deliberately.
+// expectedPGDatabases mirrors init-databases.sh service gates; nil Cfg means all on.
 func expectedPGDatabases(d StepDeps) []string {
-	dbs := []string{"authelia", "immich", "affine"}
-	for _, c := range []struct{ env, db string }{
-		{"LLDAP_DB_PASSWORD", "lldap"},
-		{"FIREFLY_DB_PASSWORD", "firefly"},
-		{"KITCHENOWL_DB_PASSWORD", "kitchenowl"},
-	} {
-		if d.Vault[c.env] != "" {
-			dbs = append(dbs, c.db)
-		}
+	enabled := func(service string) bool { return d.Cfg == nil || d.Cfg.Enabled(service) }
+	dbs := []string{"authelia"}
+	if enabled(config.ServicePhotos) {
+		dbs = append(dbs, "immich")
+	}
+	if d.Vault["LLDAP_DB_PASSWORD"] != "" {
+		dbs = append(dbs, "lldap")
+	}
+	if enabled(config.ServiceWiki) {
+		dbs = append(dbs, "affine")
+	}
+	if enabled(config.ServiceAccounting) && d.Vault["FIREFLY_DB_PASSWORD"] != "" {
+		dbs = append(dbs, "firefly")
+	}
+	if enabled(config.ServiceShopping) && d.Vault["KITCHENOWL_DB_PASSWORD"] != "" {
+		dbs = append(dbs, "kitchenowl")
 	}
 	return dbs
 }
@@ -164,8 +146,6 @@ func stepPGDatabases() Step {
 		Run: func(ctx context.Context, d StepDeps) error {
 			out, err := d.Exec(ctx, "postgres", []string{"bash", "/docker-entrypoint-initdb.d/init-databases.sh"})
 			if err != nil {
-				// The script's own section echoes and INCOMPLETE line carry
-				// the diagnosis; hand them to the operator verbatim.
 				return fmt.Errorf("postgres init re-run failed: %w — %s", err, strings.TrimSpace(out))
 			}
 			return nil
@@ -184,9 +164,11 @@ func probePGDatabases(ctx context.Context, d StepDeps) (bool, error) {
 	}
 	for _, db := range expectedPGDatabases(d) {
 		if !live[db] {
-			// A repairable gap is OPEN (the Run closes it), never an error.
 			return false, nil
 		}
+	}
+	if d.Cfg != nil && !d.Cfg.Enabled(config.ServicePhotos) {
+		return true, nil
 	}
 	exts, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListImmichExtensions})
 	if err != nil {
@@ -195,16 +177,13 @@ func probePGDatabases(ctx context.Context, d StepDeps) (bool, error) {
 	hay := " " + strings.Join(strings.Fields(exts), " ") + " "
 	for _, want := range []string{"vector", "vchord"} {
 		if !strings.Contains(hay, " "+want+" ") {
-			return false, nil // half-created init: databases without extensions
+			return false, nil
 		}
 	}
 	return true, nil
 }
 
-// lldapListingScript logs in as the directory admin with the container's own
-// env credentials and prints users/groups as JSON (lldap v0.6.x GraphQL
-// API). Exit 3 means "admin login rejected" — a rotated password is
-// unverifiable, not unseeded.
+// lldapListingScript prints users/groups as JSON; exit 3 means admin login rejected.
 const lldapListingScript = `base="${LLDAP_URL:-http://localhost:17170}"
 user="${LLDAP_ADMIN_USERNAME:-admin}"
 login=$(printf '{"username":"%s","password":"%s"}' "$user" "$LLDAP_ADMIN_PASSWORD")
@@ -272,15 +251,10 @@ func probeLLDAPSeeded(ctx context.Context, d StepDeps) (bool, error) {
 	return true, nil
 }
 
-// immichSignUpPath is the setup-gated signup endpoint: public until the
-// first admin exists. Caddy exempts /api/* from forward-auth.
+// immichSignUpPath is setup-gated: public until the first admin exists.
 const immichSignUpPath = "/api/auth/admin-sign-up"
 
-// immichHasAdmin classifies an empty signup attempt: the setup-guard
-// wording means an admin exists; a 400 means signup is still open.
-// A cold API (gateway errors while immich starts) is no verdict — the
-// row's message says so, so operators are not told to "go bootstrap" a
-// stack that cannot answer yet.
+// immichHasAdmin treats guard wording as admin exists and 400 as signup open.
 func immichHasAdmin(ctx context.Context, d StepDeps) (bool, error) {
 	status, body, err := immichPost(ctx, d, immichSignUpPath, `{}`)
 	if err != nil {
@@ -296,14 +270,12 @@ func immichHasAdmin(ctx context.Context, d StepDeps) (bool, error) {
 		return true, nil
 	}
 	if status == http.StatusBadRequest {
-		return false, nil // guard passed, body rejected: setup still open
+		return false, nil
 	}
 	return false, fmt.Errorf("immich probe: %d: %s", status, body)
 }
 
-// immichColdStatus lists the answers that mean "not there yet" rather
-// than a verdict: gateway/upstream churn during container start, or a
-// route the proxy had not wired when the request landed.
+// immichColdStatus reports answers that mean "not ready yet".
 func immichColdStatus(status int) bool {
 	switch status {
 	case http.StatusBadGateway, http.StatusServiceUnavailable,
@@ -319,8 +291,7 @@ func immichAdminExistsWording(body string) bool {
 		strings.Contains(lower, "already has an admin")
 }
 
-// immichSignUpBody falls back to the email for the display name so
-// Immich never rejects the signup for a missing name.
+// immichSignUpBody falls back to the email for the display name.
 func immichSignUpBody(a *ImmichAdmin) string {
 	name := a.Name
 	if name == "" {
@@ -329,23 +300,13 @@ func immichSignUpBody(a *ImmichAdmin) string {
 	return fmt.Sprintf(`{"email":%q,"password":%q,"name":%q}`, a.Email, a.Password, name)
 }
 
-// immichSignUpGrace bounds the retry against a cold-starting server; a
-// wrong-credentials-shaped 4xx is a verdict and never retried. It is a
-// var so the cold-path test does not spend ninety real seconds.
+// immichSignUpGrace bounds cold-start retries (var for tests).
 var immichSignUpGrace = 90 * time.Second
 
-// immichSignUpWait is the between-retry pause; a var for the same reason.
+// immichSignUpWait is the retry pause (var for tests).
 var immichSignUpWait = 3 * time.Second
 
-// immichSignUpWithRetry drives signup in two phases so a human is never
-// asked for a secret against a server that cannot use it:
-//
-//  1. GUARD — credential-less POSTs decide the instance's state, retrying
-//     past gateway churn while immich starts. "Admin exists" converges
-//     with no prompt; a grace-spent cold server fails with no prompt.
-//  2. COMMIT — only a confirmed-open guard earns the password prompt
-//     (lazily, once), then the credentialed signup POST rides the same
-//     cold grace in case the server blinks between phases.
+// immichSignUpWithRetry prompts for a password only after the guard confirms signup is open.
 func immichSignUpWithRetry(ctx context.Context, d StepDeps) error {
 	status, body, err := immichAwaitGuard(ctx, d)
 	if err != nil {
@@ -353,7 +314,7 @@ func immichSignUpWithRetry(ctx context.Context, d StepDeps) error {
 	}
 	switch {
 	case immichAdminExistsWording(body):
-		return nil // converged elsewhere already
+		return nil
 	case status != http.StatusBadRequest:
 		return fmt.Errorf("immich admin signup: unexpected guard answer %d: %s", status, body)
 	}
@@ -369,13 +330,12 @@ func immichSignUpWithRetry(ctx context.Context, d StepDeps) error {
 		if pw == "" {
 			return fmt.Errorf("photos-admin: no password given — the first Immich admin needs one")
 		}
-		d.Admin.Password = pw // this run only; domus stores nothing
+		d.Admin.Password = pw // in memory only
 	}
 	return immichCommitSignUp(ctx, d)
 }
 
-// immichAwaitGuard retries the credential-less attempt until the API
-// gives a real verdict or the grace is spent.
+// immichAwaitGuard retries the credential-less guard until a verdict or grace expiry.
 func immichAwaitGuard(ctx context.Context, d StepDeps) (int, string, error) {
 	deadline := time.Now().Add(immichSignUpGrace)
 	for {
@@ -395,7 +355,7 @@ func immichAwaitGuard(ctx context.Context, d StepDeps) (int, string, error) {
 	}
 }
 
-// immichCommitSignUp sends the credentialed signup; only churn is retried.
+// immichCommitSignUp retries only cold-start failures.
 func immichCommitSignUp(ctx context.Context, d StepDeps) error {
 	deadline := time.Now().Add(immichSignUpGrace)
 	for {
@@ -405,7 +365,7 @@ func immichCommitSignUp(ctx context.Context, d StepDeps) error {
 				return nil
 			}
 			if immichAdminExistsWording(body) {
-				return nil // converged elsewhere already
+				return nil
 			}
 			return fmt.Errorf("immich admin signup failed: %d: %s", status, body)
 		}
@@ -421,7 +381,6 @@ func immichCommitSignUp(ctx context.Context, d StepDeps) error {
 	}
 }
 
-// immichWaitBeat is the between-retries pause, cancellable with the run.
 func immichWaitBeat(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -533,8 +492,7 @@ func resticAlreadyInitialized(text string) bool {
 		strings.Contains(lower, "already in use")
 }
 
-// seafileSettingsProbe checks the OAuth fragment in seahub_settings.py;
-// Seafile's first boot rewrites the file, so "no" means the restart is owed.
+// seafileSettingsProbe checks the OAuth fragment; first boot overwrites it.
 const seafileSettingsProbe = `grep -q '^ENABLE_OAUTH = True' /shared/seafile/conf/seahub_settings.py 2>/dev/null && echo yes || echo no`
 
 func stepSeafileRestart() Step {
@@ -563,9 +521,6 @@ func stepSeafileRestart() Step {
 			}
 			url := d.AccessURLs["Drive"]
 			if url == "" {
-				// Nothing to verify against: the flow's post-run Done
-				// probe still decides the row, and an env without a
-				// Drive URL (custom access_urls) is told nothing false.
 				return nil
 			}
 			if d.HTTP == nil {

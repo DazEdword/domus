@@ -24,48 +24,80 @@ services:
   postgres-init:
     entrypoint: ["echo", "disabled in restore"]
     command: []
+{{- if .Cfg.Enabled "photos" }}
 
   immich-server:
     volumes:
       - immich_data_restored:/usr/src/app/upload
+{{- end }}
+
+{{- if .Cfg.Enabled "drive" }}
 
   seafile-db:
     volumes:
       - seafile_db_data_restored:/var/lib/mysql
+{{- end }}
+
+{{- if .Cfg.Enabled "drive" }}
 
   seafile:
     volumes:
       - seafile_data_restored:/shared
       - caddy_data_restored:/caddy_data:ro
+{{- end }}
+
+{{- if .Cfg.Enabled "wiki" }}
 
   affine-migration:
     volumes:
       - affine_storage_restored:/root/.affine/storage
       - affine_config_restored:/root/.affine/config
+{{- end }}
+
+{{- if .Cfg.Enabled "wiki" }}
 
   affine:
     volumes:
       - affine_storage_restored:/root/.affine/storage
       - affine_config_restored:/root/.affine/config
+{{- end }}
+
+{{- if .Cfg.Enabled "calendar" }}
 
   radicale:
     volumes:
       - radicale_data_restored:/data
+{{- end }}
+
+{{- if .Cfg.Enabled "accounting" }}
 
   firefly-app:
     volumes:
       - firefly_upload_restored:/var/www/html/storage/upload
+{{- end }}
 
   restic-scheduler:
     volumes:
+{{- if .Cfg.Enabled "photos" }}
       - immich_data_restored:/data/immich:ro
+{{- end }}
+{{- if .Cfg.Enabled "calendar" }}
       - radicale_data_restored:/data/radicale:ro
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
       - seafile_data_restored:/data/seafile:ro
+{{- end }}
+{{- if .Cfg.Enabled "wiki" }}
       - affine_storage_restored:/data/affine:ro
       - affine_config_restored:/data/affine_config:ro
+{{- end }}
       - postgres_data_restored:/data/postgres:ro
+{{- if .Cfg.Enabled "drive" }}
       - seafile_db_data_restored:/data/seafile_db:ro
+{{- end }}
+{{- if .Cfg.Enabled "accounting" }}
       - firefly_upload_restored:/data/firefly_upload:ro
+{{- end }}
       - db_dumps_restored:/data/db_dumps
 
 volumes:
