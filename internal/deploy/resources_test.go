@@ -43,8 +43,8 @@ func TestParseMemoryMB(t *testing.T) {
 		{"1G", 1024, true},
 		{"1536m", 1536, true},
 		{"256mb", 256, true},
-		{"1048576", 1, true}, // bare number is bytes, docker compose rules
-		{"1k", 0, true},      // sub-MB truncates, it never mis-adds
+		{"1048576", 1, true}, // bare bytes
+		{"1k", 0, true},      // truncates below 1MB
 		{"", 0, false},
 		{"big", 0, false},
 		{"-1G", 0, false},
@@ -58,8 +58,7 @@ func TestParseMemoryMB(t *testing.T) {
 	}
 }
 
-// fitCfg builds a deployment carrying only the compose resource map — the
-// single input AssessResourceFit reads.
+// fitCfg builds a deployment with only compose resource limits.
 func fitCfg(limits map[string]string) *config.Deployment {
 	res := make(map[string]*config.ServiceResource, len(limits))
 	for svc, mem := range limits {
@@ -70,7 +69,7 @@ func fitCfg(limits map[string]string) *config.Deployment {
 }
 
 func TestAssessResourceFit(t *testing.T) {
-	demoStack := map[string]string{ // small tier, the full limitCatalog
+	demoStack := map[string]string{ // small tier, full limitCatalog
 		"postgres": "1536M", "immich-server": "2G", "immich-machine-learning": "1G",
 		"seafile": "1G", "seafile-db": "256M", "authelia": "256M", "caddy": "128M",
 		"lldap": "128M", "radicale": "64M", "valkey": "64M", "affine": "1G",
@@ -97,8 +96,7 @@ func TestAssessResourceFit(t *testing.T) {
 	})
 
 	t.Run("the bootstrap pair alone not fitting is a hard failure", func(t *testing.T) {
-		// 1536MB host cannot hold postgres (1536M) + immich (2G) at cap,
-		// no matter what the other services do.
+		// 1536MB cannot hold postgres (1536M) plus immich (2G).
 		_, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536})
 		require.Error(t, f)
 		assert.Contains(t, f.Error(), "postgres + immich-server together need 3584MB")
@@ -113,8 +111,7 @@ func TestAssessResourceFit(t *testing.T) {
 	})
 
 	t.Run("oversubscribed caps warn without blocking", func(t *testing.T) {
-		// The demo box: 3789MB RAM, zero swap — the pair fits, the sum
-		// does not. Exactly the configuration that OOM-churned immich.
+		// Pair fits, summed caps do not (zero swap).
 		w, f := AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 3789})
 		require.NoError(t, f, "warning only: caps are caps, not reservations")
 		require.Len(t, w, 2, "one for the cap sum, one for immich's documented machine minimum")
@@ -132,6 +129,27 @@ func TestAssessResourceFit(t *testing.T) {
 		require.NoError(t, f)
 		require.Len(t, w, 1)
 		assert.Contains(t, w[0], "immich_machine_learning: false")
+	})
+
+	t.Run("photos disabled skips the immich pair gate and advice", func(t *testing.T) {
+		cfg := fitCfg(demoStack)
+		sel := &config.Project{
+			Shared:       config.Shared{Services: map[string]bool{config.ServicePhotos: false}},
+			Environments: map[string]config.Deployment{"dev": *cfg},
+		}
+		sel.ApplySharedSelection()
+		off := sel.Environments["dev"]
+
+		// Stale immich caps cannot arm the photos gate while photos is off.
+		w, f := AssessResourceFit(&off, HostMemory{TotalMB: 1536})
+		require.NoError(t, f, "no immich bootstrap, no guaranteed OOM")
+		for _, warning := range w {
+			assert.NotContains(t, warning, "6GB", "immich advice must not fire while photos is off")
+		}
+
+		// With photos on, the same limits fail hard.
+		_, f = AssessResourceFit(fitCfg(demoStack), HostMemory{TotalMB: 1536})
+		require.Error(t, f)
 	})
 
 	t.Run("unparseable or absent limits are not counted", func(t *testing.T) {

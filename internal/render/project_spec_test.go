@@ -12,9 +12,7 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// specFor mirrors internal/project's test fixture intent (a fully filled
-// spec) through the public API: this test owns the cross-package
-// contract "what init writes, env generate renders".
+// specFor builds a filled Spec through the public API.
 func specFor(hosting project.Hosting) project.Spec {
 	return project.Spec{
 		ProjectSlug:      "mycloud",
@@ -38,9 +36,7 @@ func specFor(hosting project.Hosting) project.Spec {
 	}
 }
 
-// TestGeneratedProjectRendersEndToEnd is the contract: whatever init writes,
-// env generate must render for every generated environment with the real
-// templates/ tree.
+// TestGeneratedProjectRendersEndToEnd guards what init writes and env generate renders.
 func TestGeneratedProjectRendersEndToEnd(t *testing.T) {
 	for _, hosting := range []project.Hosting{project.HostingHomelab, project.HostingVPS} {
 		t.Run(string(hosting), func(t *testing.T) {
@@ -56,7 +52,6 @@ func TestGeneratedProjectRendersEndToEnd(t *testing.T) {
 				hostingEnv = "prod"
 			}
 
-			// Every environment must render cleanly.
 			for _, name := range []string{"dev", hostingEnv} {
 				files, err := svc.RenderEnv(name)
 				require.NoError(t, err, name)
@@ -69,16 +64,54 @@ func TestGeneratedProjectRendersEndToEnd(t *testing.T) {
 			require.NotEmpty(t, caddy)
 			assert.Contains(t, caddy, "https://auth.cloud.example.org {")
 			if hosting == project.HostingHomelab {
-				assert.Contains(t, caddy, "cert_issuer acme") // deSEC DNS-01
+				assert.Contains(t, caddy, "cert_issuer acme")
 				assert.Contains(t, caddy, "admin caddy:2019")
 			} else {
 				assert.NotContains(t, caddy, "cert_issuer acme")
 				assert.Contains(t, caddy, "admin off")
 			}
 
-			// Resource presets land in the override compose.
 			compose := string(files["deploy/docker/docker-compose."+hostingEnv+".yml"])
-			assert.Contains(t, compose, "memory: 1536M") // 2 users -> small tier
+			assert.Contains(t, compose, "memory: 1536M") // small tier
 		})
 	}
+}
+
+func TestGeneratedProjectWithDisabledServicesRendersWithoutThem(t *testing.T) {
+	spec := specFor(project.HostingHomelab)
+	spec.Services = map[string]bool{
+		config.ServicePhotos: false,
+		config.ServiceDrive:  false,
+	}
+	data, err := spec.YAML()
+	require.NoError(t, err)
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, project.MarkerRelPath), data, 0o600))
+
+	svc := NewService(project.At(root), nil)
+	files, err := svc.RenderEnv("homelab")
+	require.NoError(t, err)
+
+	compose := string(files["deploy/docker/docker-compose.homelab.yml"])
+	assert.NotContains(t, compose, "image: "+spec.Base.Images.Immich, "photos container must not render")
+	assert.NotContains(t, compose, "image: "+spec.Base.Images.Seafile, "drive container must not render")
+	assert.NotContains(t, compose, "\n  immich-server:\n")
+	assert.NotContains(t, compose, "\n  immich-machine-learning:\n")
+	assert.NotContains(t, compose, "\n  seafile:\n")
+	assert.NotContains(t, compose, "\n  seafile-db:\n")
+	assert.NotContains(t, compose, "photos.cloud.example.org")
+	assert.NotContains(t, compose, "drive.cloud.example.org")
+	assert.NotContains(t, compose, "MariaDB on 127.0.0.1:3306")
+	assert.Contains(t, string(files["deploy/docker/docker-compose.yml"]), "image: "+spec.Base.Images.Authelia)
+
+	caddy := string(files["deploy/configs/caddy/Caddyfile.homelab"])
+	assert.NotContains(t, caddy, "photos.cloud.example.org")
+	assert.NotContains(t, caddy, "drive.cloud.example.org")
+	assert.Contains(t, caddy, "https://auth.cloud.example.org {")
+
+	initScript := string(files["deploy/configs/postgresql/init-databases.sh"])
+	assert.NotContains(t, initScript, "IMMICH_DB_PASSWORD")
+	assert.Contains(t, initScript, "AFFINE_DB_PASSWORD")
+	assert.Contains(t, initScript, "EXPECTED_DBS=\"authelia affine\"")
 }

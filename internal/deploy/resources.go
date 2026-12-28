@@ -7,32 +7,33 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/docker/go-units"
+
 	"github.com/dazedword/domus/internal/config"
 )
 
-// Resource preflight: before a deploy starts, compare the environment's
-// declared memory limits against the target host's actual RAM+swap. A
-// bootstrap that outgrows the host does not fail cleanly — postgres gets
-// OOM-killed mid-migration, dependent services restart-loop, and the
-// partial state damages the databases. This gate names the mismatch while
-// it is still advice, not forensics.
-
-// HostMemory is the deployment target's memory facts, in MB (1024-based).
+// HostMemory is the target's memory facts in MB (1024-based).
 type HostMemory struct {
 	TotalMB int64
 	SwapMB  int64
 }
 
-// Usable is what the stack may consume: RAM plus swap. Swap-covered hosts
-// churn slower but converge; zero-swap hosts OOM at the limit.
+// Usable is RAM plus swap.
 func (h HostMemory) Usable() int64 { return h.TotalMB + h.SwapMB }
 
-// meminfoPath is a var so tests can point the local probe at a fixture.
+// meminfoPath is a test seam.
 var meminfoPath = "/proc/meminfo"
 
-// HostMemory probes the environment's target machine (over ssh for remote
-// environments, /proc/meminfo locally). An error means NO verdict — callers
-// must treat it as unknown, never as a pass or a failure of the host.
+// LocalMemory probes the local machine's RAM and swap.
+func LocalMemory() (HostMemory, error) {
+	raw, err := os.ReadFile(meminfoPath)
+	if err != nil {
+		return HostMemory{}, err
+	}
+	return parseMeminfo(string(raw))
+}
+
+// HostMemory probes the environment's target machine; errors mean unknown.
 func (s *Service) HostMemory(ctx context.Context, envName string) (HostMemory, error) {
 	cfg, err := s.ConfigFor(envName)
 	if err != nil {
@@ -45,14 +46,10 @@ func (s *Service) HostMemory(ctx context.Context, envName string) (HostMemory, e
 		}
 		return parseMeminfo(out)
 	}
-	raw, err := os.ReadFile(meminfoPath)
-	if err != nil {
-		return HostMemory{}, err
-	}
-	return parseMeminfo(string(raw))
+	return LocalMemory()
 }
 
-// parseMeminfo reads MemTotal/SwapTotal (kB) out of /proc/meminfo text.
+// parseMeminfo reads MemTotal and SwapTotal from /proc/meminfo text.
 func parseMeminfo(text string) (HostMemory, error) {
 	var mem HostMemory
 	found := 0
@@ -85,71 +82,38 @@ func parseMeminfo(text string) (HostMemory, error) {
 	return mem, nil
 }
 
-// parseMemoryMB converts a compose memory limit ("640M", "1G", "1536m") to
-// MB. A bare number is bytes, matching docker compose's own unit rules.
-// ok is false for anything unparseable, so a malformed manifest degrades to
-// "not counted" rather than blocking a deploy on a typo.
 func parseMemoryMB(value string) (int64, bool) {
-	v := strings.TrimSpace(strings.ToLower(value))
-	if v == "" {
+	n, err := units.RAMInBytes(strings.TrimSpace(value))
+	if err != nil {
 		return 0, false
 	}
-	// Docker compose writes units as b/k/m/g with an optional trailing b
-	// ("256mb", "1g"). Peel the b first so both spellings land here.
-	v = strings.TrimSuffix(v, "b")
-	if v == "" {
-		return 0, false
-	}
-	mult := int64(1)
-	switch v[len(v)-1] {
-	case 'k':
-		v, mult = v[:len(v)-1], 1<<10
-	case 'm':
-		v, mult = v[:len(v)-1], 1<<20
-	case 'g':
-		v, mult = v[:len(v)-1], 1<<30
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-	if err != nil || n < 0 {
-		return 0, false
-	}
-	return n * mult / (1 << 20), true
+	return n / (1 << 20), true
 }
 
-// bootstrapPair names the two services that MUST coexist for a first
-// bootstrap to finish: immich's migrations run inside the postgres cgroup's
-// work area while the immich server itself is up. If this pair alone cannot
-// fit in RAM+swap, no amount of tuning elsewhere saves the deploy — the
-// failure is guaranteed, so the gate is hard.
+// bootstrapPair must coexist for a first bootstrap to finish.
 var bootstrapPair = []string{"postgres", "immich-server"}
 
-// oversubscribedRatio is the soft floor: when RAM+swap falls below 60% of
-// the summed service caps, the concurrent bootstrap spikes (immich
-// migrations, ML model downloads, seafile autoinit, affine's migration
-// job — all one-shot peaks that never happen together in steady state)
-// collide. 60% is where the 3.7G demo box churned versus converged, i.e.
-// an empirical band, not a law; it therefore warns and never blocks.
+// oversubscribedRatio warns when RAM+swap falls below 3/5 of summed caps.
 const oversubscribedRatio = 3 // of 5
 
-// immichMinimumMB is Immich's documented machine minimum (6GB RAM) for a
-// smooth experience. domus runs a shared family stack, not a dedicated
-// photo server, so this is stated as advice with the vendor's own escape
-// hatch (machine learning off), never as a gate.
+// immichMinimumMB is Immich's documented 6GB machine minimum (advisory).
 const immichMinimumMB = 6144
 
-// AssessResourceFit grades cfg's memory limits against the probed host.
-// fatal is non-nil only for the guaranteed-OOM case (the bootstrap pair
-// alone does not fit); warnings name the risky-but-runnable states.
-// Callers invoke this only with a real HostMemory verdict.
+// AssessResourceFit grades memory limits against the host; fatal is guaranteed OOM.
 func AssessResourceFit(cfg *config.Deployment, mem HostMemory) (warnings []string, fatal error) {
 	if cfg == nil || len(cfg.Compose.Resources) == 0 || mem.Usable() <= 0 {
-		return nil, nil // nothing declared, nothing measured: no opinion
+		return nil, nil
 	}
+	photosEnabled := cfg.Enabled(config.ServicePhotos)
 	var capsTotal int64
 	pairTotal, pairKnown := int64(0), 0
 	immichPresent := false
 	for service, res := range cfg.Compose.Resources {
 		if res == nil {
+			continue
+		}
+		// Ignore stale immich caps while photos is off.
+		if !photosEnabled && (service == "immich-server" || service == "immich-machine-learning") {
 			continue
 		}
 		if service == "immich-server" {
@@ -167,7 +131,7 @@ func AssessResourceFit(cfg *config.Deployment, mem HostMemory) (warnings []strin
 			}
 		}
 	}
-	if pairKnown == len(bootstrapPair) && pairTotal > mem.Usable() {
+	if photosEnabled && pairKnown == len(bootstrapPair) && pairTotal > mem.Usable() {
 		return nil, fmt.Errorf(
 			"resource preflight: %s together need %dMB of the %dMB this host has (%dMB RAM + %dMB swap) — the first bootstrap OOM-kills postgres mid-migration before any app converges. Raise the host's memory or lower these caps in project.yaml's compose.resources",
 			strings.Join(bootstrapPair, " + "), pairTotal, mem.Usable(), mem.TotalMB, mem.SwapMB)
@@ -183,10 +147,7 @@ func AssessResourceFit(cfg *config.Deployment, mem HostMemory) (warnings []strin
 	return append(warnings, warningsFor(immichPresent, mem)...), nil
 }
 
-// warningsFor carries the host-size advice that does not depend on the cap
-// math: Immich's documented 6GB machine minimum, with the vendor's own
-// sub-6GB posture (machine learning off) as the named remedy. Advisory
-// only — a shared family box below it is a trade, not a misconfiguration.
+// warningsFor returns host-size advice independent of cap math.
 func warningsFor(immichPresent bool, mem HostMemory) []string {
 	if !immichPresent || mem.Usable() >= immichMinimumMB || mem.Usable() <= 0 {
 		return nil

@@ -18,11 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// repoTemplatesService renders the payload shipped in the test binary
-// (internal/assets — the same bytes users get) against
-// testdata/testproject.yaml. The template contract tests therefore assert
-// against synthetic, fixture-owned values instead of the live deployment
-// config in the repo's own project.yaml.
+// repoTemplatesService renders the embedded payload against testproject.yaml.
 func repoTemplatesService(t *testing.T) *Service {
 	t.Helper()
 
@@ -31,9 +27,7 @@ func repoTemplatesService(t *testing.T) *Service {
 	return serviceWithConfig(t, fixture)
 }
 
-// serviceWithConfig renders the embedded payload against the given
-// project.yaml bytes, for behaviors the checked-in fixture cannot express
-// (e.g. external_services variants).
+// serviceWithConfig renders the embedded payload against custom project bytes.
 func serviceWithConfig(t *testing.T, projectYAML []byte) *Service {
 	t.Helper()
 
@@ -72,10 +66,7 @@ const testManifest = `entries:
     envs: [dev]
 `
 
-// newTestProject builds a minimal project (project.yaml in a temp dir) plus
-// an in-memory payload (manifest + templates) and returns both. The payload
-// is a MapFS standing in for the embedded assets, so copy tests can add a
-// static/ subtree with explicit modes.
+// newTestProject builds a temp project and in-memory payload.
 func newTestProject(t *testing.T, projectYAML, manifest string, templates map[string]string) (project.Paths, fs.FS) {
 	t.Helper()
 
@@ -90,8 +81,7 @@ func newTestProject(t *testing.T, projectYAML, manifest string, templates map[st
 	return project.At(root), src
 }
 
-// withStatic seeds a static/ payload file (relative to the static/ root,
-// matching a manifest `copy:` path) into a MapFS built by newTestProject.
+// withStatic adds a static/ file to a payload MapFS.
 func withStatic(t *testing.T, src fs.FS, rel string, mode fs.FileMode, content string) {
 	t.Helper()
 
@@ -214,9 +204,7 @@ func TestCheckDetectsDriftAndMissing(t *testing.T) {
 	assert.Contains(t, msgs, "drift: deploy/out/dev.txt")
 	assert.Contains(t, msgs, "missing (not generated yet): deploy/out/prod.json")
 
-	// The sync protocol keeps the hand edit (a fresh generate does not
-	// clobber it silently) and stages the incoming content beside it;
-	// prod.json is outside dev's plan and stays missing.
+	// Hand edits are kept with staged content; out-of-plan files stay missing.
 	res := mustGenerate(t, svc, "dev")
 	require.Len(t, res.Conflicts, 1)
 	assert.Equal(t, "deploy/out/dev.txt", res.Conflicts[0].Path)
@@ -312,14 +300,7 @@ environments:
 	assert.True(t, os.IsNotExist(statErr), "nothing must be written outside the project root")
 }
 
-// The committed-tree drift guard (formerly TestRepoTemplatesUpToDate) moved
-// with the instance split: the tooling-side equivalent is the sample
-// round-trip in internal/cli (TestEnvGenerateSampleRoundTrip), and real
-// projects self-check with `domus env generate --check --all`.
-
-// TestAutheliaConfigPerEnvironment locks the authelia template's per-env
-// shapes and the envRef escape (Authelia's `{{ env ... }}` filters must pass
-// through the Go template untouched).
+// TestAutheliaConfigPerEnvironment locks per-env Authelia config shapes.
 func TestAutheliaConfigPerEnvironment(t *testing.T) {
 	svc := repoTemplatesService(t)
 
@@ -392,9 +373,7 @@ func TestAutheliaConfigPerEnvironment(t *testing.T) {
 	}
 }
 
-// TestForeachLLDAPBootstrap locks the foreach mechanism: one template expands
-// to one file per user/group, password/avatar are conditional, and empty
-// collections still ensure their directories.
+// TestForeachLLDAPBootstrap locks foreach expansion for LLDAP bootstrap.
 func TestForeachLLDAPBootstrap(t *testing.T) {
 	projYAML := `shared: {}
 environments:
@@ -443,7 +422,6 @@ environments:
 	assert.Equal(t, "{\"id\":\"alice\",\"password\":\"s3cret\"}\n", read("out/withusers/users/alice.json"))
 	assert.Equal(t, "{\"id\":\"bob\",\"avatar\":\"bob.png\"}\n", read("out/withusers/users/bob.json"))
 
-	// Empty collections: no user files, but the dirs are ensured.
 	_, err := os.Stat(filepath.Join(paths.ProjectRoot, "out/empty/users/alice.json"))
 	assert.True(t, os.IsNotExist(err))
 	for _, d := range []string{"out/empty/groups", "out/empty/users"} {
@@ -457,7 +435,7 @@ environments:
 	assert.Empty(t, drift)
 }
 
-// TestComposeOverrides locks the per-env compose override shapes.
+// TestComposeOverrides locks per-env compose overrides.
 func TestComposeOverrides(t *testing.T) {
 	svc := repoTemplatesService(t)
 
@@ -471,14 +449,11 @@ func TestComposeOverrides(t *testing.T) {
 			env:  "dev",
 			path: "deploy/docker/docker-compose.dev.yml",
 			want: []string{"mailpit:", "restart: no", "on-failure:5", "17170:17170",
-				// Edge publishes on loopback only (runner hosts can hold :443,
-				// actions/runner-images#15496) and services reach auth through
-				// the caddy network alias, never a host-gateway hairpin.
+				// Edge binds loopback; services reach auth by network alias.
 				`"127.0.0.1:443:443"`, "aliases:\n          - auth.dev.test",
 			},
 			notWant: []string{
-				// No compose.resources in the fixture: no service gets a
-				// deploy block (caps render only for listed services).
+				// No resources in fixture means no deploy blocks.
 				"    deploy:", "caddy-desec", "POSTGRES_USER=", "host-gateway",
 			},
 		},
@@ -523,8 +498,7 @@ func TestComposeOverrides(t *testing.T) {
 		})
 	}
 
-	// Base compose is env-agnostic (shared scope) and must not carry the
-	// dev-flavored fallbacks it used to.
+	// Base compose is env-agnostic with no dev fallbacks.
 	base, err := svc.RenderEnv("dev")
 	require.NoError(t, err)
 	gotBase := string(base["deploy/docker/docker-compose.yml"])
@@ -534,18 +508,154 @@ func TestComposeOverrides(t *testing.T) {
 		"admin@dev.test",
 		"dev@example.com",
 		"noreply@dev.test",
-		"smtp.gmail.com", // legacy template fallback, must be gone
+		"smtp.gmail.com", // legacy fallback
 	}
 	for _, n := range leakedDevDefaults {
 		assert.NotContains(t, gotBase, n, "base compose must not embed dev-flavored defaults")
 	}
 
-	// kitchenowl-back fetches the issuer's OIDC discovery document at
-	// startup and exits when it is unreachable; authelia must be SERVING,
-	// not merely started — dev's restart:no turns that race into a failed
-	// deploy (the cold-start e2e abort CI saw).
+	// KitchenOwl waits on Authelia's health, not just startup.
 	assert.Contains(t, gotBase, "authelia:\n        condition: service_healthy",
 		"kitchenowl-back must wait on authelia health, not just start")
+}
+
+// projectWithServices re-encodes the fixture with a services selection.
+func projectWithServices(t *testing.T, services map[string]bool) *Service {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var proj config.Project
+	require.NoError(t, yaml.Unmarshal(fixture, &proj))
+	proj.Shared.Services = services
+	raw, err := yaml.Marshal(&proj)
+	require.NoError(t, err)
+	return serviceWithConfig(t, raw)
+}
+
+func TestDisabledServicesAreAbsentFromRenderedDeployTree(t *testing.T) {
+	allOff := map[string]bool{
+		config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
+		config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+	}
+	svc := projectWithServices(t, allOff)
+
+	overlay := map[string]string{
+		"dev":     "deploy/docker/docker-compose.dev.yml",
+		"homelab": "deploy/docker/docker-compose.homelab.yml",
+		"prod":    "deploy/docker/docker-compose.prod.yml",
+	}
+	appServices := []string{
+		"radicale", "immich-server", "immich-machine-learning", "seafile", "seafile-db",
+		"affine-migration", "affine", "firefly-app", "firefly-cron",
+		"kitchenowl-back", "kitchenowl-web", "valkey",
+	}
+	domains := map[string]string{"dev": "dev.test", "homelab": "homelab.test", "prod": "prod.test"}
+	hostKeys := []string{"calendar", "contacts", "photos", "drive", "wiki", "accounting", "shopping"}
+
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		t.Run(env, func(t *testing.T) {
+			files, err := svc.RenderEnv(env)
+			require.NoError(t, err)
+			domain := domains[env]
+
+			base := string(files["deploy/docker/docker-compose.yml"])
+			for _, service := range appServices {
+				assert.NotContainsf(t, base, "\n  "+service+":\n", "base compose still declares %s", service)
+				assert.NotContainsf(t, string(files[overlay[env]]), "\n  "+service+":\n", "overlay still declares %s", service)
+			}
+
+			caddy := string(files["deploy/configs/caddy/Caddyfile."+env])
+			for _, key := range hostKeys {
+				assert.NotContainsf(t, caddy, key+"."+domain, "Caddy still routes %s", key)
+			}
+			assert.Contains(t, caddy, "auth."+domain, "the mandatory SSO portal stays")
+			assert.NotContains(t, caddy, "reverse_proxy immich", "no app upstreams")
+
+			autheliaPath := "deploy/configs/authelia/configuration." + env + ".yml"
+			if env == "dev" {
+				autheliaPath = "deploy/configs/authelia/configuration.yml"
+			}
+			authelia := string(files[autheliaPath])
+			require.NotEmpty(t, authelia)
+			for _, client := range []string{"client_id: immich", "client_id: seafile", "client_id: affine", "client_id: kitchenowl"} {
+				assert.NotContains(t, authelia, client)
+			}
+			for _, key := range hostKeys {
+				assert.NotContainsf(t, authelia, key+"."+domain, "Authelia still lists %s", key)
+			}
+
+			initScript := string(files["deploy/configs/postgresql/init-databases.sh"])
+			assert.Contains(t, initScript, `EXPECTED_DBS="authelia"`)
+			for _, absent := range []string{"IMMICH_DB_PASSWORD", "IMMICH_PASSWORD", "AFFINE_DB_PASSWORD", "AFFINE_PASSWORD", "dbname immich", "CREATE EXTENSION"} {
+				assert.NotContainsf(t, initScript, absent, "postgres init still carries %s", absent)
+			}
+
+			preBackup := string(files["deploy/configs/backup/pre-backup.sh"])
+			assert.Contains(t, preBackup, "dump_pg authelia")
+			for _, absent := range []string{"dump_pg immich", "dump_pg affine", "dump_pg firefly", "dump_pg kitchenowl", "dump_mysql"} {
+				assert.NotContainsf(t, preBackup, absent, "pre-backup still carries %s", absent)
+			}
+
+			runBackup := string(files["deploy/configs/backup/run-backup.sh"])
+			assert.Contains(t, runBackup, `EXPECTED_PATHS="/data/postgres /data/db_dumps"`)
+			backupList := runBackup[strings.Index(runBackup, "restic backup \\"):]
+			for _, path := range []string{"/data/immich", "/data/radicale", "/data/seafile", "/data/affine", "/data/firefly_upload", "/data/kitchenowl"} {
+				assert.NotContainsf(t, backupList, path, "run-backup still snapshots %s", path)
+			}
+		})
+	}
+
+	restore := string(filesFor(t, svc, "dev")["deploy/docker/docker-compose.dev.restore.yml"])
+	for _, service := range []string{"immich-server", "seafile", "seafile-db", "affine", "affine-migration", "radicale", "firefly-app"} {
+		assert.NotContainsf(t, restore, "\n  "+service+":\n", "restore overlay still declares %s", service)
+	}
+	for _, path := range []string{"/data/immich", "/data/radicale", "/data/seafile", "/data/affine", "/data/firefly_upload"} {
+		assert.NotContainsf(t, restore, path, "restore restic mounts still include %s", path)
+	}
+	assert.Contains(t, restore, "/data/postgres:ro", "shared postgres data stays restorable")
+}
+
+func filesFor(t *testing.T, svc *Service, env string) map[string][]byte {
+	t.Helper()
+	files, err := svc.RenderEnv(env)
+	require.NoError(t, err)
+	return files
+}
+
+func TestDisablingOneServiceLeavesTheRestRendered(t *testing.T) {
+	svc := projectWithServices(t, map[string]bool{config.ServicePhotos: false})
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		t.Run(env, func(t *testing.T) {
+			files, err := svc.RenderEnv(env)
+			require.NoError(t, err)
+			domain := map[string]string{"dev": "dev.test", "homelab": "homelab.test", "prod": "prod.test"}[env]
+
+			assert.NotContains(t, string(files["deploy/docker/docker-compose.yml"]), "\n  immich-server:\n")
+			assert.Contains(t, string(files["deploy/docker/docker-compose.yml"]), "\n  seafile:\n", "drive stays")
+			assert.Contains(t, string(files["deploy/docker/docker-compose.yml"]), "\n  valkey:\n", "valkey is still needed by drive/wiki/accounting")
+
+			caddy := string(files["deploy/configs/caddy/Caddyfile."+env])
+			assert.NotContains(t, caddy, "photos."+domain)
+			assert.Contains(t, caddy, "https://drive."+domain+" {", "enabled app keeps its site block")
+
+			autheliaPath := "deploy/configs/authelia/configuration." + env + ".yml"
+			if env == "dev" {
+				autheliaPath = "deploy/configs/authelia/configuration.yml"
+			}
+			authelia := string(files[autheliaPath])
+			assert.NotContains(t, authelia, "client_id: immich")
+			assert.NotContains(t, authelia, "photos."+domain)
+			assert.Contains(t, authelia, "client_id: seafile")
+
+			initScript := string(files["deploy/configs/postgresql/init-databases.sh"])
+			assert.NotContains(t, initScript, "IMMICH_DB_PASSWORD")
+			assert.Contains(t, initScript, `EXPECTED_DBS="authelia affine"`, "wiki still needs its database")
+
+			runBackup := string(files["deploy/configs/backup/run-backup.sh"])
+			assert.NotContains(t, runBackup, "/data/immich")
+			assert.Contains(t, runBackup, "/data/seafile")
+		})
+	}
 }
 
 func TestDevResourceCapsAndMachineLearning(t *testing.T) {
@@ -578,14 +688,13 @@ func TestDevResourceCapsAndMachineLearning(t *testing.T) {
 	cfg := string(files["deploy/configs/immich/immich.json"])
 	assert.Contains(t, cfg, "\"machineLearning\": {\n    \"enabled\": false\n  }")
 
-	// Unset (nil) keeps the pre-existing behavior: no block, ML on.
+	// Unset keeps the default: no block, ML on.
 	files, err = repoTemplatesService(t).RenderEnv("dev")
 	require.NoError(t, err)
 	assert.NotContains(t, string(files["deploy/configs/immich/immich.json"]), "machineLearning")
 }
 
-// TestCaddyfilePerEnvironment locks the structural differences between the
-// internal (dev) and public (homelab/prod) Caddyfile shapes.
+// TestCaddyfilePerEnvironment locks dev and public Caddyfile shapes.
 func TestCaddyfilePerEnvironment(t *testing.T) {
 	svc := repoTemplatesService(t)
 
@@ -670,7 +779,7 @@ func TestCalDAVAuthzFailsClosed(t *testing.T) {
 				assert.Contains(t, got, "request_header -"+h,
 					"identity header %s must be stripped from client input", h)
 			}
-			// Two sites (calendar + contacts), so two catch-all terminations.
+			// Two sites mean two catch-all terminations.
 			assert.Equal(t, 2, strings.Count(got, "handle_response {\n      respond 502\n    }"),
 				"both Radicale sites must fail closed on a non-verdict answer")
 		})
@@ -689,17 +798,12 @@ func TestAutheliaTrustsTheEdge(t *testing.T) {
 		}
 		require.NotEmpty(t, got)
 
-		// The endpoints Caddy's forward_auth targets must stay declared.
 		assert.Contains(t, got, "forward-auth:")
 		assert.Contains(t, got, "basic-auth:")
 	}
 }
 
-// TestEdgeNetworkInertWithoutExternalServices pins the off switch: an
-// environment with no external_services renders zero references to the shared
-// edge network, so deploy up/down never require the network to exist. If an
-// {{ if .Cfg.ExternalServices }} guard were ever dropped, this fails here
-// instead of on a host that never adopted external services.
+// TestEdgeNetworkInertWithoutExternalServices checks the edge-network off switch.
 func TestEdgeNetworkInertWithoutExternalServices(t *testing.T) {
 	svc := repoTemplatesService(t)
 
@@ -716,9 +820,7 @@ func TestEdgeNetworkInertWithoutExternalServices(t *testing.T) {
 	}
 }
 
-// TestEdgeNetworkRendersOnlyForDeclaringEnv is the on-switch twin: declaring
-// externals for dev flips its overlay and Caddyfile to the network, while a
-// sibling environment in the same project stays inert.
+// TestEdgeNetworkRendersOnlyForDeclaringEnv checks per-env edge-network gating.
 func TestEdgeNetworkRendersOnlyForDeclaringEnv(t *testing.T) {
 	svc := serviceWithConfig(t, withExternalServicesFixture(t))
 
@@ -726,6 +828,8 @@ func TestEdgeNetworkRendersOnlyForDeclaringEnv(t *testing.T) {
 	require.NoError(t, err)
 	gotCompose := string(dev["deploy/docker/docker-compose.dev.yml"])
 	assert.Contains(t, gotCompose, "testproject-edge:")
+	assert.Contains(t, gotCompose, "testproject-edge:\n    volumes:")
+	assert.NotContains(t, gotCompose, "testproject-edge:    volumes:")
 	assert.Contains(t, gotCompose, "external: true")
 	gotCaddy := string(dev["deploy/configs/caddy/Caddyfile.dev"])
 	assert.Contains(t, gotCaddy, `# External service "sample"`)
@@ -740,9 +844,60 @@ func TestEdgeNetworkRendersOnlyForDeclaringEnv(t *testing.T) {
 	}
 }
 
-// withExternalServicesFixture returns the render fixture with the exact
-// dev external_services block the templates guard on, spliced in via YAML so
-// the rest of the fixture keeps its fixture-owned values.
+func TestEdgeNetworkComposeVolumesNewline(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	envs := doc["environments"].(map[string]any)
+	for _, name := range []string{"dev", "homelab", "prod"} {
+		env := envs[name].(map[string]any)
+		env["external_services"] = map[string]any{
+			"sample": map[string]any{"subdomain": "sample", "upstream": "sample:5999"},
+		}
+	}
+	fixture, err := yaml.Marshal(doc)
+	require.NoError(t, err)
+	svc := serviceWithConfig(t, fixture)
+
+	cases := []struct{ env, path string }{
+		{"dev", "deploy/docker/docker-compose.dev.yml"},
+		{"homelab", "deploy/docker/docker-compose.homelab.yml"},
+		{"prod", "deploy/docker/docker-compose.prod.yml"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env, func(t *testing.T) {
+			files, err := svc.RenderEnv(tc.env)
+			require.NoError(t, err)
+			got := string(files[tc.path])
+			assert.Contains(t, got, "testproject-edge:\n    volumes:")
+			assert.NotContains(t, got, "testproject-edge:    volumes:")
+		})
+	}
+}
+
+func TestKitchenOwlLimitsRender(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var proj config.Project
+	require.NoError(t, yaml.Unmarshal(fixture, &proj))
+	home := proj.Environments["homelab"]
+	home.Compose.Resources = map[string]*config.ServiceResource{
+		"kitchenowl-back": {Memory: "256M", CPUs: "0.5"},
+		"kitchenowl-web":  {Memory: "64M", CPUs: "0.1"},
+	}
+	proj.Environments["homelab"] = home
+	raw, err := yaml.Marshal(&proj)
+	require.NoError(t, err)
+
+	files, err := serviceWithConfig(t, raw).RenderEnv("homelab")
+	require.NoError(t, err)
+	compose := string(files["deploy/docker/docker-compose.homelab.yml"])
+	assert.Contains(t, compose, "  kitchenowl-back:\n    restart: unless-stopped\n    deploy:\n      resources:\n        limits:\n          memory: 256M\n          cpus: \"0.5\"")
+	assert.Contains(t, compose, "  kitchenowl-web:\n    restart: unless-stopped\n    deploy:\n      resources:\n        limits:\n          memory: 64M\n          cpus: \"0.1\"")
+}
+
+// withExternalServicesFixture adds external_services to the render fixture.
 func withExternalServicesFixture(t *testing.T) []byte {
 	t.Helper()
 
@@ -758,8 +913,6 @@ func withExternalServicesFixture(t *testing.T) []byte {
 	require.NoError(t, err)
 	return out
 }
-
-// --- payload copies (static assets) -------------------------------------
 
 const copyManifest = `entries:
   - template: hello.tmpl
@@ -810,15 +963,12 @@ func TestCheckDetectsPermissionsDrift(t *testing.T) {
 	assert.Contains(t, msgs, "permissions drift: deploy/configs/run-backup.sh")
 }
 
-// --- sync protocol: baselines, conflicts, adopt, force, retire -----------
-
 func TestSyncProtocolConflictForceAdopt(t *testing.T) {
 	paths, src := newTestProject(t, testProjectYAML, testManifest, testTemplates())
 	svc, _ := newTestService(t, paths, src)
 	svc.Version = "v1.2.3"
 	mustGenerateAll(t, svc)
 
-	// The baseline recorded every managed file and stamped the version.
 	st, err := state.Load(paths.StateFile)
 	require.NoError(t, err)
 	assert.Equal(t, "v1.2.3", st.AssetsVersion)
@@ -827,7 +977,6 @@ func TestSyncProtocolConflictForceAdopt(t *testing.T) {
 	edited := filepath.Join(paths.ProjectRoot, "deploy/out/dev.txt")
 	require.NoError(t, os.WriteFile(edited, []byte("mine\n"), 0o600))
 
-	// Conflict: edits kept, incoming staged, no silent loss.
 	res, err := svc.GenerateAll(ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, res.Conflicts, 1)
@@ -835,8 +984,7 @@ func TestSyncProtocolConflictForceAdopt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "mine\n", string(got))
 
-	// Adopt: the operator wins durably — unmanaged from now on, and
-	// --check stops reporting it as drift.
+	// Adopt leaves the operator's file unmanaged.
 	res, err = svc.GenerateAll(ApplyOptions{Adopt: true})
 	require.NoError(t, err)
 	assert.Contains(t, res.Adopted, "deploy/out/dev.txt")
@@ -847,8 +995,7 @@ func TestSyncProtocolConflictForceAdopt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, drift)
 
-	// Force on a fresh conflict overwrites (checked on prod.txt, which
-	// adopt left managed).
+	// Force overwrites a fresh conflict on still-managed prod.txt.
 	prod := filepath.Join(paths.ProjectRoot, "deploy/out/prod.txt")
 	require.NoError(t, os.WriteFile(prod, []byte("scratch\n"), 0o600))
 	res, err = svc.GenerateAll(ApplyOptions{Force: true})
@@ -881,7 +1028,6 @@ func TestGenerateAllRetiresDroppedFiles(t *testing.T) {
 	svc, _ := newTestService(t, paths, src)
 	mustGenerateAll(t, svc)
 
-	// Upstream drops json.tmpl from the manifest.
 	m := src.(fstest.MapFS)
 	m["templates/manifest.yaml"] = &fstest.MapFile{Data: []byte(`entries:
   - template: hello.tmpl
@@ -889,8 +1035,7 @@ func TestGenerateAllRetiresDroppedFiles(t *testing.T) {
     header: "#"
 `)}
 
-	// prod.json is edited on disk → kept, unmanaged; dev.json untouched →
-	// retired for real.
+	// Edited prod.json is kept; untouched dev.json is retired.
 	require.NoError(t, os.WriteFile(filepath.Join(paths.ProjectRoot, "deploy/out/prod.json"), []byte("theirs\n"), 0o600))
 	res, err := svc.GenerateAll(ApplyOptions{})
 	require.NoError(t, err)
@@ -949,13 +1094,11 @@ func TestGenerateRefusesDanglingSymlinkOutsideRoot(t *testing.T) {
 			return target
 		},
 		"relative escape": func(t *testing.T, link string) string {
-			// "../../escaped.json" from <root>/deploy lands beside the root.
 			target := filepath.Join("..", "..", "escaped.json")
 			require.NoError(t, os.Symlink(target, link))
 			return filepath.Clean(filepath.Join(filepath.Dir(link), target))
 		},
 		"chained through root": func(t *testing.T, link string) string {
-			// link -> in-root hop -> outside: only the whole chain shows it.
 			hop := filepath.Join(filepath.Dir(link), "hop.json")
 			target := filepath.Join(t.TempDir(), "authorized_keys")
 			require.NoError(t, os.Symlink(hop, link))
@@ -963,8 +1106,6 @@ func TestGenerateRefusesDanglingSymlinkOutsideRoot(t *testing.T) {
 			return target
 		},
 		"outside directory ancestor": func(t *testing.T, link string) string {
-			// deploy/ is the escape: a link to an outside directory with a
-			// dangling leaf inside it.
 			sub := filepath.Join(t.TempDir(), "sub")
 			require.NoError(t, os.Mkdir(sub, 0o755))
 			require.NoError(t, os.Remove(filepath.Dir(link)))

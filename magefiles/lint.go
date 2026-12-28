@@ -18,7 +18,7 @@ import (
 
 type Lint mg.Namespace
 
-// All runs all linters (YAML, Shell, Dockerfile, Compose, Go, TypeScript, Deadcode).
+// All runs all linters.
 // Usage: mage lint:all
 func (Lint) All() {
 	mg.Deps(
@@ -32,7 +32,7 @@ func (Lint) All() {
 	)
 }
 
-// YAML lints YAML files in the shipped payload and sample manifest.
+// YAML lints shipped YAML files.
 // Usage: mage lint:yaml
 func (Lint) YAML() error {
 	println(headerStyle.Render("▸ Linting YAML files..."))
@@ -52,7 +52,7 @@ func (Lint) YAML() error {
 	return nil
 }
 
-// Ansible lints the provision playbooks shipped in the embedded payload.
+// Ansible lints the embedded provision playbooks.
 // Usage: mage lint:ansible
 func (Lint) Ansible() error {
 	println(headerStyle.Render("▸ Linting Ansible files..."))
@@ -67,14 +67,19 @@ func (Lint) Ansible() error {
 	return nil
 }
 
-// Shell lints shell scripts with shellcheck — the tool-owned entrypoint and
-// backup scripts in the embedded static payload.
+// Shell lints the rendered deploy tree with shellcheck.
 // Usage: mage lint:shell
 func (Lint) Shell() error {
 	println(headerStyle.Render("▸ Linting shell scripts..."))
 
+	work, cleanup, err := renderSampleTree()
+	if err != nil {
+		return fmt.Errorf("failed to render sample deploy tree: %w", err)
+	}
+	defer cleanup()
+
 	var files []string
-	root := staticDeployDir()
+	root := filepath.Join(work, "deploy")
 	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -84,7 +89,7 @@ func (Lint) Shell() error {
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("failed to scan payload for shell scripts: %w", err)
+		return fmt.Errorf("failed to scan rendered tree for shell scripts: %w", err)
 	}
 
 	if len(files) == 0 {
@@ -98,6 +103,44 @@ func (Lint) Shell() error {
 
 	println(successStyle.Render("✓ Shell lint passed"))
 	return nil
+}
+
+// renderSampleTree renders project.sample.yaml in a scratch directory.
+func renderSampleTree() (string, func(), error) {
+	tmp, err := os.MkdirTemp("", "domus-render-")
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to create scratch dir: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+
+	work := filepath.Join(tmp, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	sample, err := os.ReadFile(filepath.Join(repoRoot(), "project.sample.yaml"))
+	if err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("failed to read sample manifest: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(work, project.MarkerRelPath), sample, 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+
+	domus := filepath.Join(tmp, "domus")
+	build := exec.Command("go", "build", "-o", domus, "./cmd/domus")
+	build.Dir = repoRoot()
+	build.Stderr = io.Discard
+	if err := build.Run(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("failed to build domus: %w", err)
+	}
+	if err := sh.Run(domus, "env", "generate", "--all", "--dir", work, "--plain"); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("failed to render sample deploy tree: %w", err)
+	}
+	return work, cleanup, nil
 }
 
 func (Lint) Dockerfile() error {
@@ -130,42 +173,16 @@ func (Lint) Dockerfile() error {
 	return nil
 }
 
-// Compose validates docker-compose files for all environments. Compose files
-// are generated, never shipped: the check renders the full deploy/ tree from
-// project.sample.yaml into a scratch directory first — the same round-trip
-// the Validate Compose CI job performs.
+// Compose validates generated compose files for all environments.
 // Usage: mage lint:compose
 func (Lint) Compose() error {
 	println(headerStyle.Render("▸ Validating docker-compose files..."))
 
-	tmp, err := os.MkdirTemp("", "domus-compose-lint-")
+	work, cleanup, err := renderSampleTree()
 	if err != nil {
-		return fmt.Errorf("failed to create scratch dir: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-
-	work := filepath.Join(tmp, "work")
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		return err
-	}
-	sample, err := os.ReadFile(filepath.Join(repoRoot(), "project.sample.yaml"))
-	if err != nil {
-		return fmt.Errorf("failed to read sample manifest: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(work, project.MarkerRelPath), sample, 0o600); err != nil {
-		return err
-	}
-
-	domus := filepath.Join(tmp, "domus")
-	build := exec.Command("go", "build", "-o", domus, "./cmd/domus")
-	build.Dir = repoRoot()
-	build.Stderr = io.Discard
-	if err := build.Run(); err != nil {
-		return fmt.Errorf("failed to build domus for compose validation: %w", err)
-	}
-	if err := sh.Run(domus, "env", "generate", "--all", "--dir", work, "--plain"); err != nil {
 		return fmt.Errorf("failed to render deploy tree from sample: %w", err)
 	}
+	defer cleanup()
 
 	envs := []string{"dev", "prod", "homelab"}
 	composeFile := filepath.Join(work, project.DockerDirRel(), "docker-compose.yml")
@@ -196,7 +213,7 @@ func (Lint) Compose() error {
 	return nil
 }
 
-// Go lints Go code with golangci-lint.
+// Go lints Go code.
 // Usage: mage lint:go
 func (Lint) Go() error {
 	println(headerStyle.Render("▸ Linting Go files..."))
@@ -209,9 +226,7 @@ func (Lint) Go() error {
 	return nil
 }
 
-// Deadcode reports functions unreachable from the production binary that are
-// not deliberate test seams. Catches what golangci-lint's `unused` skips by
-// design (exported identifiers in internal packages).
+// Deadcode reports unreachable production functions.
 // Usage: mage lint:deadcode
 func (Lint) Deadcode() error {
 	println(headerStyle.Render("▸ Checking production-dead functions..."))
@@ -221,10 +236,7 @@ func (Lint) Deadcode() error {
 		return fmt.Errorf("deadcode failed: %w", err)
 	}
 
-	// Allowlist: seams exercised only by tests (backup option funcs, the CLI
-	// test harness, the recorder double, mocks, the render contract-test
-	// entry) plus public UI constructors kept for API symmetry. New seam or
-	// new orphan? This list is where that decision gets made on purpose.
+	// Allowlist deliberate test seams and public constructors.
 	allow := []string{
 		"WithRunner", "WithEnvLoader", "WithLogger",
 		"WithStreams", "ExecuteWithArgs",
@@ -232,10 +244,10 @@ func (Lint) Deadcode() error {
 		"MockKeyGenerator", "MockSecretGenerator", "MockFileManager",
 		"RenderEnv",
 		"NewStyled", "DetectStyles",
-		// The embedded-manifest guarantee: production reads it through
-		// Canonical (whose failure is a report row); tests use the
-		// panicking form to make asset drift a hard failure.
+		// Tests use the panicking asset form to catch drift.
 		"MustCanonical",
+		// Tests assert the catalog against mandatory ids.
+		"MandatoryServices",
 	}
 
 	var unexpected []string
@@ -263,7 +275,7 @@ func (Lint) Deadcode() error {
 	return nil
 }
 
-// TypeScript lints TypeScript code with ESLint and Prettier.
+// TypeScript lints end-to-end TypeScript code.
 // Usage: mage lint:typeScript
 func (Lint) TypeScript() error {
 	println(headerStyle.Render("▸ Linting TypeScript files..."))

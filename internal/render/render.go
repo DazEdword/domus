@@ -1,11 +1,4 @@
-// Package render generates environment-specific deploy files from the
-// embedded payload (internal/assets: templates/ + static/) and the
-// project.yaml source of truth. Generated files are projections: hand edits
-// are lost on the next run, and `env generate --check` (CI) detects any
-// drift. Every file the plan covers is applied through the scaffold sync
-// protocol (see apply): content we wrote before is refreshed, content the
-// user edited is never clobbered silently, and each run records a baseline
-// in .domus/state.json so the next run can tell the two apart.
+// Package render generates deploy files from embedded assets and project.yaml.
 package render
 
 import (
@@ -29,38 +22,27 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// GeneratedMarker is prepended as a comment to every generated file that
-// supports comments (manifest `header` field).
+// GeneratedMarker is prepended to generated files that support comments.
 const GeneratedMarker = "GENERATED from project.yaml by `domus env generate` — do not edit."
 
-// ConflictSuffix tags the staged copy of a conflicted managed file:
-// deploy/x/y.yml → deploy/x/y.yml.domus-new.
+// ConflictSuffix tags the staged copy of a conflicted managed file.
 const ConflictSuffix = ".domus-new"
 
-// entry is one payload-to-output mapping in templates/manifest.yaml. A
-// entry renders (template), copies verbatim (copy), or only prepares the
-// tree (ensure_dirs); template and copy are mutually exclusive.
+// entry is one manifest payload-to-output mapping.
 type entry struct {
 	Template string `yaml:"template"`
-	// Copy is a path inside the embedded static/ tree — project-relative
-	// by default (static/ mirrors the deploy/ layout), overridable via
-	// Output. Directories are copied recursively.
+	// Copy is a path inside embedded static/.
 	Copy   string `yaml:"copy,omitempty"`
 	Output string `yaml:"output"`
-	// Mode is the octal permission bits for a copy entry: embed storage is
-	// read-only and carries no exec bits, so the manifest records what the
-	// payload cannot. Default 0644; mounted scripts declare 755 here.
+	// Mode is the octal permission bits (default 0644).
 	Mode   string   `yaml:"mode,omitempty"`
 	Header string   `yaml:"header"`
 	Envs   []string `yaml:"envs,omitempty"`
-	// For names a collection in Data.Collections to expand into one file per
-	// item (item exposed to the template/output-path as .Item).
+	// For names a Data.Collections collection to expand per item.
 	For string `yaml:"for,omitempty"`
-	// EnsureDirs lists directories (relative, {{env}}-substituted) to create
-	// even when empty — e.g. prod LLDAP bootstrap dirs mounted by compose.
+	// EnsureDirs lists directories to create even when empty.
 	EnsureDirs []string `yaml:"ensure_dirs,omitempty"`
-	// Scope "shared" renders the entry once (Data.Shared only, Env empty) for
-	// env-agnostic files like the base docker-compose.yml; default "env".
+	// Scope "shared" renders once; default "env".
 	Scope string `yaml:"scope,omitempty"`
 }
 
@@ -76,9 +58,7 @@ type Data struct {
 	Collections map[string][]any
 }
 
-// planned is a payload file (or directory) awaiting write or comparison.
-// mode carries the permission bits a copy entry must reproduce (rendered
-// files always land 0644; copied files take the manifest's mode field).
+// planned is a payload file or directory awaiting write or comparison.
 type planned struct {
 	path    string
 	content []byte
@@ -89,14 +69,14 @@ type planned struct {
 // GenerateResult reports what Generate wrote for one environment.
 type GenerateResult struct {
 	Env       string
-	Files     []string   // project-relative paths of the files written
-	Conflicts []Conflict // managed files whose local edits were preserved
+	Files     []string   // project-relative written paths
+	Conflicts []Conflict // preserved local edits
 }
 
 // DriftEntry is one planned file (or directory) that does not match disk.
 type DriftEntry struct {
 	Path   string // project-relative path
-	Reason string // drift kind, e.g. "missing directory" or "drift"
+	Reason string // drift kind
 }
 
 // Message formats the entry for line-style presenters.
@@ -104,20 +84,16 @@ func (e DriftEntry) Message() string { return e.Reason + ": " + e.Path }
 
 // ApplyOptions tunes the sync write protocol.
 type ApplyOptions struct {
-	// Force overwrites local edits to managed files instead of staging a
-	// conflict (the caller has taken responsibility for the loss).
+	// Force overwrites local edits.
 	Force bool
-	// Adopt hands conflicting files to the operator: their content is kept
-	// and they leave the managed set (recorded in state.optedOut), so
-	// future syncs neither refresh nor report them.
+	// Adopt leaves conflicting files unmanaged.
 	Adopt bool
 }
 
-// Conflict is one managed file whose local content differs from both the
-// recorded baseline and the new plan; the fresh content is staged beside it.
+// Conflict is a managed file edited locally with new content staged beside it.
 type Conflict struct {
-	Path    string // project-relative path left untouched
-	NewFile string // project-relative staged path carrying the new content
+	Path    string // untouched project-relative path
+	NewFile string // staged project-relative path
 }
 
 // ApplyResult reports one sync pass over a plan.
@@ -126,27 +102,22 @@ type ApplyResult struct {
 	Unchanged []string // already matched the plan
 	Adopted   []string // local edits pinned as the new baseline
 	Conflicts []Conflict
-	Deleted   []string // managed files upstream retired, removed from disk
-	Unmanaged []string // retired files kept because the user edited them
+	Deleted   []string // retired managed files removed
+	Unmanaged []string // retired edited files kept
 }
 
-// Service renders templates into deploy files for a Domus project. It
-// emits progress through console.Progress and returns typed results, so it
-// carries no dependency on any presentation layer.
+// Service renders templates into deploy files for a project.
 type Service struct {
 	Paths    project.Paths
 	Progress console.Progress
 	Config   *config.Manager
-	// Sources overrides the embedded payload root (test seam): a tree
-	// holding templates/ and optionally static/. nil → internal/assets.FS,
-	// the exact bytes shipped in the binary.
+	// Sources overrides the embedded payload root (test seam).
 	Sources fs.FS
 	// Version stamps state.assetsVersion on every successful sync.
 	Version string
 }
 
-// NewService builds a render service for the given project, reading the
-// shipped payload from the binary's embedded assets.
+// NewService builds a render service for the project.
 func NewService(paths project.Paths, progress console.Progress) *Service {
 	if progress == nil {
 		progress = console.Nop
@@ -161,7 +132,7 @@ func (s *Service) prog() console.Progress {
 	return console.Nop
 }
 
-// payload resolves the source tree (embedded by default).
+// payload resolves the source tree.
 func (s *Service) payload() fs.FS {
 	if s.Sources != nil {
 		return s.Sources
@@ -191,23 +162,19 @@ var templateFuncs = template.FuncMap{
 		}
 		return strings.ToUpper(s[:1]) + s[1:]
 	},
-	// envRef emits an Authelia-style `{{ env "NAME" }}` placeholder without
-	// the Go template parser treating it as an action.
+	// envRef emits a literal `{{ env "NAME" }}` placeholder.
 	"envRef": func(name string) string {
 		return `{{ env "` + name + `" }}`
 	},
-	// j2 emits an Ansible/Jinja2 `{{ expr }}` reference untouched.
+	// j2 emits a Jinja2 `{{ expr }}` reference untouched.
 	"j2": func(expr string) string {
 		return "{{ " + expr + " }}"
 	},
-	// j2c emits a compact Jinja2 `{{expr}}` (no inner spaces) as used in
-	// some Ansible var files.
+	// j2c emits a compact Jinja2 `{{expr}}` reference.
 	"j2c": func(expr string) string {
 		return "{{" + expr + "}}"
 	},
-	// derefOr resolves a *bool tri-state: unset (nil) falls back to the
-	// default, set means exactly what the user wrote. Go's zero value
-	// cannot tell "absent" from "false", and templates cannot deref.
+	// derefOr resolves a *bool tri-state, defaulting when nil.
 	"derefOr": func(p *bool, def bool) bool {
 		if p == nil {
 			return def
@@ -242,14 +209,13 @@ func (s *Service) load() (*config.Project, *manifest, error) {
 	return proj, &m, nil
 }
 
-// itemData is the template context for a foreach entry: the environment data
-// plus the current item exposed as .Item.
+// itemData adds the foreach item to a template context.
 type itemData struct {
 	Data
 	Item any
 }
 
-// renderEnv renders every manifest entry for one environment.
+// renderEnv renders manifest entries for one environment.
 func (s *Service) renderEnv(proj *config.Project, m *manifest, envName string) ([]planned, error) {
 	cfg, ok := proj.Environments[envName]
 	if !ok {
@@ -265,7 +231,7 @@ func (s *Service) renderEnv(proj *config.Project, m *manifest, envName string) (
 	files := make([]planned, 0, len(m.Entries))
 	for _, e := range m.Entries {
 		if e.Scope == "shared" {
-			continue // handled by renderShared, once per project
+			continue
 		}
 		if len(e.Envs) > 0 && !slices.Contains(e.Envs, envName) {
 			continue
@@ -279,7 +245,7 @@ func (s *Service) renderEnv(proj *config.Project, m *manifest, envName string) (
 	return files, nil
 }
 
-// renderShared renders the env-agnostic entries (scope: shared) once.
+// renderShared renders env-agnostic entries once.
 func (s *Service) renderShared(proj *config.Project, m *manifest) ([]planned, error) {
 	data := Data{Shared: proj.Shared}
 	var files []planned
@@ -296,8 +262,7 @@ func (s *Service) renderShared(proj *config.Project, m *manifest) ([]planned, er
 	return files, nil
 }
 
-// renderEntry expands one manifest entry into zero or more planned files:
-// its ensure-dirs, then its template (once, or once per collection item).
+// renderEntry expands one manifest entry into planned files.
 func (s *Service) renderEntry(e entry, data Data, envName string) ([]planned, error) {
 	var files []planned
 	for _, dir := range e.EnsureDirs {
@@ -317,8 +282,7 @@ func (s *Service) renderEntry(e entry, data Data, envName string) ([]planned, er
 	return append(files, expanded...), nil
 }
 
-// renderTemplate renders the entry's template once, or once per item when
-// For names a collection in Data.Collections.
+// renderTemplate renders a template once or per collection item.
 func (s *Service) renderTemplate(e entry, data Data, envName string) ([]planned, error) {
 	tmpl, err := s.parseTemplate(e.Template)
 	if err != nil {
@@ -339,11 +303,17 @@ func (s *Service) renderTemplate(e entry, data Data, envName string) ([]planned,
 	if err != nil {
 		return nil, fmt.Errorf("template %s output path: %w", e.Template, err)
 	}
-	return []planned{{path: path, content: content}}, nil
+	var mode os.FileMode
+	if e.Mode != "" {
+		mode, err = copyMode(e)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return []planned{{path: path, content: content, mode: mode}}, nil
 }
 
-// renderForeach expands one template into a file per item of the named
-// collection, exposing the item as .Item to the output path and template.
+// renderForeach expands a template per collection item.
 func (s *Service) renderForeach(tmpl *template.Template, e entry, data Data, envName string) ([]planned, error) {
 	items, ok := data.Collections[e.For]
 	if !ok {
@@ -369,7 +339,7 @@ func (s *Service) renderForeach(tmpl *template.Template, e entry, data Data, env
 	return files, nil
 }
 
-// collections exposes config slices to foreach manifest entries.
+// collections exposes config slices to foreach entries.
 func collections(cfg config.Deployment) map[string][]any {
 	users := make([]any, len(cfg.LLDAP.Users))
 	for i, u := range cfg.LLDAP.Users {
@@ -401,11 +371,7 @@ func (s *Service) parseTemplate(name string) (*template.Template, error) {
 	return tmpl, nil
 }
 
-// planCopies expands every copy entry by walking the payload's static/
-// subtree. static/ mirrors the deploy/ layout, so a copy's default output
-// is its source path verbatim; Output overrides it. Directory copies
-// recurse; the manifest's mode field decides the on-disk permission bits
-// (embedded files are read-only), so mounted scripts keep their exec bit.
+// planCopies expands copy entries from the payload's static/ tree.
 func (s *Service) planCopies(m *manifest) ([]planned, error) {
 	var files []planned
 	for _, e := range m.Entries {
@@ -429,7 +395,7 @@ func (s *Service) planCopies(m *manifest) ([]planned, error) {
 				return fmt.Errorf("failed to read static asset %s: %w", p, err)
 			}
 			if d.IsDir() {
-				return nil // directories materialize with their files
+				return nil
 			}
 			content, err := fs.ReadFile(staticFS, p)
 			if err != nil {
@@ -453,7 +419,7 @@ func (s *Service) planCopies(m *manifest) ([]planned, error) {
 	return files, nil
 }
 
-// copyMode parses the manifest's octal mode for a copy entry (0644 default).
+// copyMode parses an entry's octal mode.
 func copyMode(e entry) (os.FileMode, error) {
 	if e.Mode == "" {
 		return 0o644, nil
@@ -489,9 +455,7 @@ func substEnv(path, envName string) string {
 	return strings.ReplaceAll(path, "{{env}}", envName)
 }
 
-// safeJoin resolves a generated path against the project root and rejects
-// paths that escape it (e.g. an item id containing "../" rendered into a
-// foreach output path).
+// safeJoin resolves a path and rejects escapes from the project root.
 func (s *Service) safeJoin(rel string) (string, error) {
 	if filepath.IsAbs(rel) {
 		return "", fmt.Errorf("path %q must be relative to the project root", rel)
@@ -501,7 +465,7 @@ func (s *Service) safeJoin(rel string) (string, error) {
 	if full != s.Paths.ProjectRoot && !strings.HasPrefix(full, root) {
 		return "", fmt.Errorf("path %q escapes the project root", rel)
 	}
-	// security: the lexical check is blind to symlinks
+	// Also reject symlink escapes.
 	if err := s.rejectSymlinkEscape(rel, full); err != nil {
 		return "", err
 	}
@@ -529,7 +493,7 @@ func (s *Service) rejectSymlinkEscape(rel, full string) error {
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return nil // nothing on the chain exists yet
+			return nil
 		}
 		p = parent
 	}
@@ -562,8 +526,7 @@ func resolveLinkChain(full string) (string, error) {
 	return "", errors.New("symlink chain too deep")
 }
 
-// plannedFiles renders every manifest entry for one environment plus the
-// shared env-agnostic entries.
+// plannedFiles renders all manifest entries for one environment.
 func (s *Service) plannedFiles(proj *config.Project, m *manifest, envName string) ([]planned, error) {
 	envFiles, err := s.renderEnv(proj, m, envName)
 	if err != nil {
@@ -580,9 +543,7 @@ func (s *Service) plannedFiles(proj *config.Project, m *manifest, envName string
 	return append(append(envFiles, sharedFiles...), copies...), nil
 }
 
-// RenderEnv returns the generated file contents for one environment (including
-// the shared env-agnostic files and the copied static assets), keyed by
-// project-relative path, without writing to disk. Used by tests.
+// RenderEnv returns generated file contents keyed by project-relative path.
 func (s *Service) RenderEnv(envName string) (map[string][]byte, error) {
 	proj, m, err := s.load()
 	if err != nil {
@@ -599,10 +560,7 @@ func (s *Service) RenderEnv(envName string) (map[string][]byte, error) {
 	return out, nil
 }
 
-// Generate renders one environment's entries plus the shared entries and the
-// copied static assets, then writes the plan through the sync protocol (see
-// apply). A full single-environment pass still preserves other environments'
-// baselines: only GenerateAll and Check run across the whole tree.
+// Generate renders and applies one environment's plan.
 func (s *Service) Generate(envName string, opts ApplyOptions) (*GenerateResult, error) {
 	proj, m, err := s.load()
 	if err != nil {
@@ -624,9 +582,7 @@ func (s *Service) Generate(envName string, opts ApplyOptions) (*GenerateResult, 
 	return out, nil
 }
 
-// GenerateAll renders every environment, the shared entries, and every copy
-// entry, and applies the full plan: the one pass allowed to retire managed
-// files that no longer exist in the payload.
+// GenerateAll renders and applies the full plan, retiring removed files.
 func (s *Service) GenerateAll(opts ApplyOptions) (*ApplyResult, error) {
 	proj, m, err := s.load()
 	if err != nil {
@@ -659,8 +615,7 @@ func (s *Service) GenerateAll(opts ApplyOptions) (*ApplyResult, error) {
 	return res, nil
 }
 
-// hasGeneratedMarker reports whether disk content was written by a previous
-// generator run — files the tool owns, even before baselines existed.
+// hasGeneratedMarker reports whether content carries the generated marker.
 func hasGeneratedMarker(content []byte) bool {
 	if len(content) > 4096 {
 		content = content[:4096]
@@ -668,19 +623,7 @@ func hasGeneratedMarker(content []byte) bool {
 	return bytes.Contains(content, []byte(GeneratedMarker))
 }
 
-// apply runs the sync protocol over a planned tree and refreshes the
-// .domus/state.json baseline:
-//
-//   - missing on disk            → write
-//   - matches the plan           → unchanged (exec bits repaired if needed)
-//   - stale but untouched (disk equals our recorded baseline, or the file
-//     carries the GENERATED marker with no baseline yet) → refresh
-//   - hand-edited by the user    → keep the edit, stage the new content at
-//     <path>.domus-new, and report a conflict; opts.Force overwrites,
-//     opts.Adopt hands the file to the operator (state.optedOut) instead
-//
-// full additionally retires recorded files the plan no longer contains:
-// deleted when untouched, kept and dropped from the baseline when edited.
+// apply syncs a planned tree against disk and updates the baseline.
 func (s *Service) apply(files []planned, full bool, opts ApplyOptions) (*ApplyResult, error) {
 	st, err := state.Load(s.Paths.StateFile)
 	if err != nil {
@@ -703,7 +646,7 @@ func (s *Service) apply(files []planned, full bool, opts ApplyOptions) (*ApplyRe
 		rel := s.rel(f.path)
 		plannedRel[rel] = true
 		if st.IsOptedOut(rel) {
-			continue // the operator owns this file now
+			continue
 		}
 		want := state.Hash(f.content)
 
@@ -719,7 +662,7 @@ func (s *Service) apply(files []planned, full bool, opts ApplyOptions) (*ApplyRe
 		case readErr != nil:
 			return nil, fmt.Errorf("failed to read %s: %w", f.path, readErr)
 		case bytes.Equal(disk, f.content):
-			// Content matches; repair exec bits if the payload expects them.
+			// Repair exec bits when content matches.
 			if f.mode != 0 {
 				if info, err := os.Stat(f.path); err == nil && info.Mode().Perm()&0o111 != f.mode&0o111 {
 					if err := os.Chmod(f.path, f.mode); err != nil {
@@ -765,7 +708,7 @@ func (s *Service) apply(files []planned, full bool, opts ApplyOptions) (*ApplyRe
 			disk, err := os.ReadFile(p)
 			switch {
 			case os.IsNotExist(err):
-				delete(next, rel) // already gone locally
+				delete(next, rel)
 			case err != nil:
 				return nil, fmt.Errorf("failed to read %s: %w", p, err)
 			case st.Managed[rel] == state.Hash(disk):
@@ -793,14 +736,13 @@ func (s *Service) apply(files []planned, full bool, opts ApplyOptions) (*ApplyRe
 	return res, nil
 }
 
-// isManaged reports whether a baseline exists for rel.
+// isManaged reports whether rel has a baseline.
 func isManaged(st *state.State, rel string) bool {
 	_, ok := st.Managed[rel]
 	return ok
 }
 
-// checkFile compares one planned file (or directory) against disk. It
-// returns the drift entry and whether drift was found.
+// checkFile compares one planned file or directory with disk.
 func (s *Service) checkFile(f planned) (DriftEntry, bool, error) {
 	drift := func(reason string) (DriftEntry, bool, error) {
 		return DriftEntry{Path: s.rel(f.path), Reason: reason}, true, nil
@@ -837,12 +779,7 @@ func (s *Service) checkFile(f planned) (DriftEntry, bool, error) {
 	return DriftEntry{}, false, nil
 }
 
-// Check renders in memory and compares against the files on disk. An empty
-// envNames list checks every environment. Copied static assets are always
-// part of the plan — the tree either matches the shipped payload or it does
-// not. It returns every drifted entry and, when drift exists, an error
-// summarizing the count. Presenters render the entries however they like
-// (terminal warnings, JSON list, CI annotation).
+// Check compares rendered files with disk and reports drift.
 func (s *Service) Check(envNames []string) ([]DriftEntry, error) {
 	proj, m, err := s.load()
 	if err != nil {
@@ -852,9 +789,7 @@ func (s *Service) Check(envNames []string) ([]DriftEntry, error) {
 		envNames = proj.SortedEnvironmentNames()
 	}
 
-	// Shared files are checked once, not once per environment; so Check does
-	// not go through plannedFiles. Adopted (opted-out) files are excluded:
-	// their drift is intentional and recorded, not a failure.
+	// Shared files are checked once; opted-out files are skipped.
 	st, err := state.Load(s.Paths.StateFile)
 	if err != nil {
 		return nil, err
@@ -906,7 +841,7 @@ func (s *Service) Check(envNames []string) ([]DriftEntry, error) {
 	return nil, nil
 }
 
-// appendUnique adds rel unless already present (adoption lists stay small).
+// appendUnique adds rel unless already present.
 func appendUnique(list []string, rel string) []string {
 	if slices.Contains(list, rel) {
 		return list
@@ -935,8 +870,7 @@ func writefile(f planned) error {
 	if err := os.WriteFile(f.path, f.content, mode); err != nil {
 		return fmt.Errorf("failed to write %s: %w", f.path, err)
 	}
-	// WriteFile leaves an existing file's mode alone; sync must be able to
-	// repair exec bits, so set them explicitly.
+	// WriteFile preserves existing modes; set exec bits explicitly.
 	if err := os.Chmod(f.path, mode); err != nil {
 		return fmt.Errorf("failed to set permissions on %s: %w", f.path, err)
 	}

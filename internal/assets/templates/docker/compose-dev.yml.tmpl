@@ -8,20 +8,42 @@
 #
 # Access via reverse proxy (.{{ .Cfg.Domain }} with auth):
 #   http://{{ .Cfg.Host "auth" }}              — Authelia login portal
+{{- if .Cfg.Enabled "calendar" }}
 #   http://{{ .Cfg.Host "calendar" }}          — Radicale (CalDAV / CardDAV)
 #   http://{{ .Cfg.Host "contacts" }}         — Radicale (CardDAV)
+{{- end }}
+{{- if .Cfg.Enabled "photos" }}
 #   http://{{ .Cfg.Host "photos" }}           — Immich (Photos)
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
 #   http://{{ .Cfg.Host "drive" }}            — Seafile (Files)
+{{- end }}
+{{- if .Cfg.Enabled "wiki" }}
 #   http://{{ .Cfg.Host "wiki" }}             — AFFiNE (Wiki/Docs)
+{{- end }}
+{{- if .Cfg.Enabled "accounting" }}
 #   http://{{ .Cfg.Host "accounting" }}       — Firefly III (Personal Finances)
+{{- end }}
+{{- if .Cfg.Enabled "shopping" }}
 #   http://{{ .Cfg.Host "shopping" }}         — KitchenOwl (Shopping Lists)
+{{- end }}
 #
 # Access direct (localhost ports, no auth):
+{{- if .Cfg.Enabled "calendar" }}
 #   http://localhost:5232  — Radicale (CalDAV / CardDAV)
+{{- end }}
+{{- if .Cfg.Enabled "photos" }}
 #   http://localhost:2283  — Immich
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
 #   http://localhost:8000  — Seafile
+{{- end }}
+{{- if .Cfg.Enabled "accounting" }}
 #   http://localhost:8088  — Firefly III
+{{- end }}
+{{- if .Cfg.Enabled "shopping" }}
 #   http://localhost:8090  — KitchenOwl
+{{- end }}
 
 services:
   caddy:
@@ -66,10 +88,18 @@ services:
       - AUTHELIA_IDENTITY_PROVIDERS_OIDC_ISSUER_PRIVATE_KEY=${AUTHELIA_OIDC_KEY}
       - AUTHELIA_NOTIFIER_SMTP_PASSWORD=${SMTP_PASSWORD}
       - AUTHELIA_STORAGE_POSTGRES_PASSWORD=${AUTHELIA_DB_PASSWORD}
+{{- if .Cfg.Enabled "photos" }}
       - IMMICH_OIDC_SECRET=${IMMICH_OIDC_SECRET}
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
       - SEAFILE_OIDC_SECRET=${SEAFILE_OIDC_SECRET}
+{{- end }}
+{{- if .Cfg.Enabled "wiki" }}
       - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
+{{- end }}
+{{- if .Cfg.Enabled "shopping" }}
       - KITCHENOWL_OIDC_SECRET=${KITCHENOWL_OIDC_SECRET}
+{{- end }}
       - LLDAP_ADMIN_PASSWORD=${LLDAP_ADMIN_PASSWORD:-dev-admin-2026}
     depends_on:
       lldap:
@@ -132,6 +162,7 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- if .Cfg.Enabled "calendar" }}
 
   radicale:
     restart: no
@@ -143,6 +174,7 @@ services:
         limits:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
+{{- end }}
 {{- end }}
 
   postgres:
@@ -156,6 +188,7 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- if or (.Cfg.Enabled "photos") (.Cfg.Enabled "drive") (.Cfg.Enabled "wiki") (.Cfg.Enabled "accounting") }}
 
   valkey:
     restart: no
@@ -169,6 +202,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "photos" }}
 
   immich-server:
     restart: no
@@ -193,6 +229,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "photos" }}
 
   immich-machine-learning:
     restart: no
@@ -203,6 +242,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "drive" }}
 
   seafile-db:
     restart: no
@@ -215,6 +257,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "drive" }}
 
   seafile:
     restart: no
@@ -244,6 +289,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "accounting" }}
 
   firefly-app:
     restart: no
@@ -262,6 +310,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "shopping" }}
 
   kitchenowl-back:
     # restart:no across dev, with one exception: this service's very first
@@ -307,6 +358,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "shopping" }}
 
   kitchenowl-web:
     restart: no
@@ -319,6 +373,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "accounting" }}
 
   firefly-cron:
     restart: no
@@ -329,6 +386,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "wiki" }}
 
   affine-migration:
     restart: no
@@ -353,6 +413,9 @@ services:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
 {{- end }}
+{{- end }}
+
+{{- if .Cfg.Enabled "wiki" }}
 
   affine:
     restart: no
@@ -378,6 +441,7 @@ services:
         limits:
           memory: {{ .Memory }}
           cpus: "{{ .CPUs }}"
+{{- end }}
 {{- end }}
 
   restic-scheduler:
