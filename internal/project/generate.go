@@ -103,6 +103,14 @@ type Spec struct {
 
 	// PostgresUser preserves a per-environment superuser override; empty uses <slug>_admin.
 	PostgresUser string
+	// ProvisionHostAlias and ProvisionGroupAlias preserve existing inventory aliases.
+	ProvisionHostAlias  string
+	ProvisionGroupAlias string
+	// DevLLDAP preserves an existing dev environment's users and groups.
+	DevLLDAP *config.LLDAPConfig
+	// SeafileSMTP and DevSeafileSMTP preserve existing per-environment SMTP overrides.
+	SeafileSMTP    *seafileSMTP
+	DevSeafileSMTP *seafileSMTP
 
 	Timezone   string            // app timezone
 	Subdomains map[string]string // nil => DefaultSubdomains()
@@ -209,6 +217,10 @@ func (s Spec) Project() (config.Project, error) {
 	shared.AppTimezone = orDefault(s.Timezone, config.DefaultTimezone)
 
 	dev := s.devEnv()
+	if s.DevLLDAP != nil {
+		dev.LLDAP = *cloneLLDAPConfig(s.DevLLDAP)
+	}
+	s.DevSeafileSMTP.apply(&dev.Compose)
 	dev.ExternalServices = cloneExternalServices(s.ExternalServices[EnvDev])
 	hosting := s.hostingEnv(groups)
 	hosting.ExternalServices = cloneExternalServices(s.ExternalServices[s.Hosting.EnvName()])
@@ -267,11 +279,11 @@ func (s Spec) remotePort() string {
 }
 
 func (s Spec) provisionAliases() (host, group string) {
-	// TODO(engineering): settle host alias naming before pinning it here.
+	group = "vps_servers"
 	if s.Hosting == HostingHomelab {
-		return s.ProjectSlug, "homelab_servers"
+		group = "homelab_servers"
 	}
-	return s.ProjectSlug, "vps_servers"
+	return orDefault(s.ProvisionHostAlias, s.ProjectSlug), orDefault(s.ProvisionGroupAlias, group)
 }
 
 // WriteSpec writes project.yaml and reads it back through the loader.

@@ -113,6 +113,10 @@ func TestProjectVPS(t *testing.T) {
 	assert.Equal(t, "mail.cloud.example.org", prod.Authelia.Notifier.Identifier)
 	assert.Equal(t, "mycloud", prod.Provision.HostAlias, "same bare slug across profiles")
 	assert.Equal(t, "vps_servers", prod.Provision.GroupAlias)
+	assert.True(t, prod.Compose.SeafileSMTPOverride)
+	assert.Equal(t, "smtp.example.org", prod.Compose.SeafileSMTPHost)
+	assert.Equal(t, 587, prod.Compose.SeafileSMTPPort)
+	assert.Equal(t, "hello@cloud.example.org", prod.Compose.SeafileSMTPUser)
 }
 
 // TestRealmSharedAcrossEnvironments checks realm propagation to all envs.
@@ -139,6 +143,7 @@ func TestGeneratedYAMLKeepsZeroValuesOut(t *testing.T) {
 		`seafile_smtp_host: ""`,
 		`startup_check_address: ""`,
 		`host_alias: ""`,
+		`immich_machine_learning: null`,
 	} {
 		assert.NotContainsf(t, string(data), noise, "generated yaml must omit %q", noise)
 	}
@@ -164,6 +169,8 @@ func TestResourcesPerTier(t *testing.T) {
 		"affine":                  {Memory: "1G", CPUs: "1.0"},
 		"firefly-app":             {Memory: "512M", CPUs: "0.5"},
 		"firefly-cron":            {Memory: "64M", CPUs: "0.1"},
+		"kitchenowl-back":         {Memory: "256M", CPUs: "0.5"},
+		"kitchenowl-web":          {Memory: "64M", CPUs: "0.1"},
 		"restic-scheduler":        {Memory: "256M", CPUs: "0.25"},
 	}
 	medium := map[string]config.ServiceResource{
@@ -181,6 +188,8 @@ func TestResourcesPerTier(t *testing.T) {
 		"affine":                  {Memory: "1G", CPUs: "1.0"},
 		"firefly-app":             {Memory: "512M", CPUs: "0.5"},
 		"firefly-cron":            {Memory: "64M", CPUs: "0.1"},
+		"kitchenowl-back":         {Memory: "256M", CPUs: "0.5"},
+		"kitchenowl-web":          {Memory: "64M", CPUs: "0.1"},
 		"restic-scheduler":        {Memory: "256M", CPUs: "0.25"},
 	}
 	large := map[string]config.ServiceResource{
@@ -198,6 +207,8 @@ func TestResourcesPerTier(t *testing.T) {
 		"affine":                  {Memory: "2G", CPUs: "2.0"},
 		"firefly-app":             {Memory: "1G", CPUs: "1.0"},
 		"firefly-cron":            {Memory: "128M", CPUs: "0.25"},
+		"kitchenowl-back":         {Memory: "256M", CPUs: "0.5"},
+		"kitchenowl-web":          {Memory: "64M", CPUs: "0.1"},
 		"restic-scheduler":        {Memory: "512M", CPUs: "0.5"},
 	}
 
@@ -259,7 +270,7 @@ func TestResourceTiersFollowUserCount(t *testing.T) {
 		require.Contains(t, home.Compose.Resources, "postgres")
 		assert.Equalf(t, tc.memory, home.Compose.Resources["postgres"].Memory, "users=%d", tc.users)
 		// Every templated service exists so {{ with }} guards fire.
-		for _, svc := range []string{"caddy", "authelia", "immich-server", "restic-scheduler"} {
+		for _, svc := range []string{"caddy", "authelia", "immich-server", "kitchenowl-back", "kitchenowl-web", "restic-scheduler"} {
 			require.Contains(t, home.Compose.Resources, svc)
 		}
 	}
@@ -407,6 +418,11 @@ func TestResourcesFollowServiceSelection(t *testing.T) {
 		config.ServiceShopping:   false,
 		config.ServiceCalendar:   false,
 	}
+	all, _ := loadGenerated(t, testSpec(HostingHomelab))
+	allRes := all.Environments[EnvHomelab].Compose.Resources
+	assert.Contains(t, allRes, "kitchenowl-back")
+	assert.Contains(t, allRes, "kitchenowl-web")
+
 	proj, _ := loadGenerated(t, s)
 	res := proj.Environments[EnvHomelab].Compose.Resources
 
@@ -417,7 +433,7 @@ func TestResourcesFollowServiceSelection(t *testing.T) {
 	for _, gone := range []string{
 		"radicale", "immich-server", "immich-machine-learning", "seafile",
 		"seafile-db", "affine", "affine-migration", "firefly-app",
-		"firefly-cron", "valkey",
+		"firefly-cron", "kitchenowl-back", "kitchenowl-web", "valkey",
 	} {
 		assert.NotContainsf(t, res, gone, "disabled app's limit %q must not be written", gone)
 	}

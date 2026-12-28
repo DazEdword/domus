@@ -259,7 +259,7 @@ type Deployment struct {
 	AutheliaNotifierDisableStartupCheck bool           `yaml:"authelia_notifier_disable_startup_check"`
 	DebugFeatures                       bool           `yaml:"debug_features"`
 	ImmichWorkers                       int            `yaml:"immich_workers"`
-	ImmichMachineLearning               *bool          `yaml:"immich_machine_learning"`
+	ImmichMachineLearning               *bool          `yaml:"immich_machine_learning,omitempty"`
 	SeafileHTTPPort                     int            `yaml:"seafile_http_port"`
 	SeafileDebug                        bool           `yaml:"seafile_debug"`
 	AdminEmail                          string         `yaml:"admin_email"`

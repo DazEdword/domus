@@ -99,6 +99,140 @@ func TestRegenerationPreservesPostgresUser(t *testing.T) {
 	assert.Contains(t, string(regenerated), "postgres_user: fc_admin")
 }
 
+func TestRegenerationPreservesSourceUserAvatar(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.yaml")
+	base, err := testSpec(HostingHomelab).YAML()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(basePath, base, 0o600))
+
+	existing, err := (&config.Manager{}).Load(basePath)
+	require.NoError(t, err)
+	home := existing.Environments[EnvHomelab]
+	home.LLDAP.Users[0].Avatar = "admin.png"
+	existing.Environments[EnvHomelab] = home
+
+	answers := NewAnswers(existing)
+	answers.ApplySource(existing)
+	regenerated, err := answers.ToSpec(existing.Shared).YAML()
+	require.NoError(t, err)
+
+	assert.Contains(t, string(regenerated), "avatar: admin.png")
+}
+
+func TestRegenerationPreservesDevUsers(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.yaml")
+	base, err := testSpec(HostingHomelab).YAML()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(basePath, base, 0o600))
+
+	existing, err := (&config.Manager{}).Load(basePath)
+	require.NoError(t, err)
+	dev := existing.Environments[EnvDev]
+	dev.LLDAP.Users = append(dev.LLDAP.Users, config.LLDAPUser{
+		ID: "playwright-bot", Email: "playwright-bot@dev.home", DisplayName: "Playwright Bot",
+		Groups: []string{"family"}, Password: "pw-bot-dev-2026", Avatar: "bot.png",
+	})
+	existing.Environments[EnvDev] = dev
+
+	answers := NewAnswers(existing)
+	answers.ApplySource(existing)
+	regenerated, err := answers.ToSpec(existing.Shared).YAML()
+	require.NoError(t, err)
+
+	assert.Contains(t, string(regenerated), "id: playwright-bot")
+	assert.Contains(t, string(regenerated), "password: pw-bot-dev-2026")
+	assert.Contains(t, string(regenerated), "avatar: bot.png")
+}
+
+func TestRegenerationPreservesSeafileSMTP(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.yaml")
+	base, err := testSpec(HostingHomelab).YAML()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(basePath, base, 0o600))
+
+	existing, err := (&config.Manager{}).Load(basePath)
+	require.NoError(t, err)
+
+	dev := existing.Environments[EnvDev]
+	dev.Compose.SeafileSMTPOverride = true
+	dev.Compose.SeafileSMTPHost = "mailpit"
+	dev.Compose.SeafileSMTPPort = 1025
+	dev.Compose.SeafileSMTPUser = "dev@dev.home"
+	dev.Compose.SeafileSMTPInsecure = true
+	existing.Environments[EnvDev] = dev
+
+	home := existing.Environments[EnvHomelab]
+	home.Compose.SeafileSMTPOverride = true
+	home.Compose.SeafileSMTPHost = "localhost"
+	home.Compose.SeafileSMTPPort = 1025
+	home.Compose.SeafileSMTPUser = "admin@gottabegarabi.com"
+	home.Compose.SeafileSMTPInsecure = true
+	existing.Environments[EnvHomelab] = home
+
+	answers := NewAnswers(existing)
+	answers.ApplySource(existing)
+	regenerated, err := answers.ToSpec(existing.Shared).YAML()
+	require.NoError(t, err)
+
+	regeneratedPath := filepath.Join(dir, "regenerated.yaml")
+	require.NoError(t, os.WriteFile(regeneratedPath, regenerated, 0o600))
+	out, err := (&config.Manager{}).Load(regeneratedPath)
+	require.NoError(t, err)
+
+	outDev := out.Environments[EnvDev].Compose
+	assert.True(t, outDev.SeafileSMTPOverride)
+	assert.Equal(t, "mailpit", outDev.SeafileSMTPHost)
+	assert.Equal(t, 1025, outDev.SeafileSMTPPort)
+	assert.Equal(t, "dev@dev.home", outDev.SeafileSMTPUser)
+	assert.True(t, outDev.SeafileSMTPInsecure)
+
+	outHome := out.Environments[EnvHomelab].Compose
+	assert.True(t, outHome.SeafileSMTPOverride)
+	assert.Equal(t, "localhost", outHome.SeafileSMTPHost)
+	assert.Equal(t, 1025, outHome.SeafileSMTPPort)
+	assert.Equal(t, "admin@gottabegarabi.com", outHome.SeafileSMTPUser)
+	assert.True(t, outHome.SeafileSMTPInsecure)
+	assert.Equal(t, "smtp.example.org", out.Environments[EnvHomelab].SMTP.Host, "relay config stays separate")
+}
+
+func TestRegenerationPreservesProvisionAliases(t *testing.T) {
+	cases := []struct {
+		name    string
+		hosting Hosting
+	}{
+		{"homelab", HostingHomelab},
+		{"vps", HostingVPS},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			basePath := filepath.Join(dir, "base.yaml")
+			base, err := testSpec(tc.hosting).YAML()
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(basePath, base, 0o600))
+
+			existing, err := (&config.Manager{}).Load(basePath)
+			require.NoError(t, err)
+			envName := tc.hosting.EnvName()
+			env := existing.Environments[envName]
+			env.Provision.HostAlias = "legacy-host"
+			env.Provision.GroupAlias = "legacy_servers"
+			existing.Environments[envName] = env
+
+			answers := NewAnswers(existing)
+			answers.ApplySource(existing)
+			regenerated, err := answers.ToSpec(existing.Shared).YAML()
+			require.NoError(t, err)
+
+			assert.Contains(t, string(regenerated), "host_alias: legacy-host")
+			assert.Contains(t, string(regenerated), "group_alias: legacy_servers")
+		})
+	}
+}
+
 // Regeneration preserves hand-maintained external_services per environment.
 func TestRegenerationPreservesExternalServices(t *testing.T) {
 	cases := []struct {

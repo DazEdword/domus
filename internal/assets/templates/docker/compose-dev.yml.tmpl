@@ -59,7 +59,7 @@ services:
 {{ if .Cfg.ExternalServices }}      # Plus the shared edge network, for stacks hosted outside this
       # compose project (see project.yaml external_services / Caddyfile).
       {{ $edge }}:
-{{- end }}    volumes:
+{{ end }}    volumes:
       - ../configs/caddy/Caddyfile.{{ .Env }}:/etc/caddy/Caddyfile:ro
     healthcheck:
       # Force Caddy to mint its internal CA before dependents import it (#1300).

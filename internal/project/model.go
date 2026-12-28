@@ -66,6 +66,14 @@ type Answers struct {
 	ExternalServices map[string]map[string]config.ExternalService
 	// PostgresUser preserves an existing environment's superuser override.
 	PostgresUser string
+	// ProvisionHostAlias and ProvisionGroupAlias preserve existing inventory aliases.
+	ProvisionHostAlias  string
+	ProvisionGroupAlias string
+	// DevLLDAP preserves the dev environment's users and groups.
+	DevLLDAP *config.LLDAPConfig
+	// SeafileSMTP and DevSeafileSMTP preserve existing per-environment SMTP overrides.
+	SeafileSMTP    *seafileSMTP
+	DevSeafileSMTP *seafileSMTP
 
 	// Services has one choice per selectable app in catalog order; On is addressable.
 	Services []ServiceChoice
@@ -102,6 +110,8 @@ func NewAnswers(existing *config.Project) *Answers {
 		Subdomains:       subdomainRows(existing.Shared.Subdomains),
 		Services:         seedChoices(existing.Shared.Services),
 		ExternalServices: snapshotExternalServices(existing.Environments),
+		DevLLDAP:         snapshotDevLLDAP(existing),
+		DevSeafileSMTP:   snapshotDevSeafileSMTP(existing),
 
 		UserCount:   2,
 		SMTPEnabled: true,
@@ -133,6 +143,82 @@ func snapshotExternalServices(envs map[string]config.Deployment) map[string]map[
 		out[name] = copied
 	}
 	return out
+}
+
+// snapshotDevLLDAP preserves the existing dev roster (including dev passwords)
+// and groups, returning nil when there is no existing dev environment.
+func snapshotDevLLDAP(existing *config.Project) *config.LLDAPConfig {
+	env, ok := existing.Environments[EnvDev]
+	if !ok {
+		return nil
+	}
+	return cloneLLDAPConfig(&env.LLDAP)
+}
+
+// cloneLLDAPConfig deep-copies a roster and its groups.
+func cloneLLDAPConfig(cfg *config.LLDAPConfig) *config.LLDAPConfig {
+	if cfg == nil {
+		return nil
+	}
+	out := &config.LLDAPConfig{
+		Groups: append([]string(nil), cfg.Groups...),
+		Users:  make([]config.LLDAPUser, len(cfg.Users)),
+	}
+	for i, u := range cfg.Users {
+		u.Groups = append([]string(nil), u.Groups...)
+		out.Users[i] = u
+	}
+	return out
+}
+
+// seafileSMTP is the per-environment Seafile SMTP override block.
+type seafileSMTP struct {
+	Override bool
+	Host     string
+	Port     int
+	User     string
+	Insecure bool
+}
+
+// snapshotSeafileSMTP copies an environment's Seafile SMTP override fields.
+func snapshotSeafileSMTP(c config.ComposeConfig) *seafileSMTP {
+	return &seafileSMTP{
+		Override: c.SeafileSMTPOverride,
+		Host:     c.SeafileSMTPHost,
+		Port:     c.SeafileSMTPPort,
+		User:     c.SeafileSMTPUser,
+		Insecure: c.SeafileSMTPInsecure,
+	}
+}
+
+// snapshotDevSeafileSMTP preserves the dev environment's Seafile SMTP fields.
+func snapshotDevSeafileSMTP(existing *config.Project) *seafileSMTP {
+	env, ok := existing.Environments[EnvDev]
+	if !ok {
+		return nil
+	}
+	return snapshotSeafileSMTP(env.Compose)
+}
+
+// apply copies the override fields onto a generated compose block.
+func (o *seafileSMTP) apply(c *config.ComposeConfig) {
+	if o == nil {
+		return
+	}
+	c.SeafileSMTPOverride = o.Override
+	c.SeafileSMTPHost = o.Host
+	c.SeafileSMTPPort = o.Port
+	c.SeafileSMTPUser = o.User
+	c.SeafileSMTPInsecure = o.Insecure
+}
+
+// copySeafileSMTP clones an override snapshot.
+func copySeafileSMTP(o *seafileSMTP) *seafileSMTP {
+	if o == nil {
+		return nil
+	}
+	copy := *o
+	return &copy
 }
 
 // HostingFromChoice maps a menu index to a Hosting profile.
@@ -178,6 +264,9 @@ func (a *Answers) ApplySource(existing *config.Project) {
 	a.AdminEmail = env.AdminEmail
 	a.AcmeEmail = env.ACMEEmail
 	a.PostgresUser = env.Compose.PostgresUser
+	a.ProvisionHostAlias = env.Provision.HostAlias
+	a.ProvisionGroupAlias = env.Provision.GroupAlias
+	a.SeafileSMTP = snapshotSeafileSMTP(env.Compose)
 
 	// A usable relay pre-answers configuring SMTP.
 	if smtpUsable(env.SMTP) {
@@ -438,13 +527,18 @@ func (a *Answers) ToSpec(base config.Shared) Spec {
 		Users:       a.UsersList(),
 		Base:        base,
 
-		ResticRepository: a.ResticRepository,
-		LocalBackupMount: a.LocalBackupMount,
-		RemoteHost:       a.RemoteHost,
-		RemoteUser:       a.RemoteUser,
-		RemotePort:       a.RemotePort,
-		RemoteDir:        a.RemoteDir,
-		PostgresUser:     a.PostgresUser,
+		ResticRepository:    a.ResticRepository,
+		LocalBackupMount:    a.LocalBackupMount,
+		RemoteHost:          a.RemoteHost,
+		RemoteUser:          a.RemoteUser,
+		RemotePort:          a.RemotePort,
+		RemoteDir:           a.RemoteDir,
+		PostgresUser:        a.PostgresUser,
+		ProvisionHostAlias:  a.ProvisionHostAlias,
+		ProvisionGroupAlias: a.ProvisionGroupAlias,
+		DevLLDAP:            cloneLLDAPConfig(a.DevLLDAP),
+		SeafileSMTP:         copySeafileSMTP(a.SeafileSMTP),
+		DevSeafileSMTP:      copySeafileSMTP(a.DevSeafileSMTP),
 	}
 	if !a.StandardHostnames {
 		s.Subdomains = a.currentSubdomainMap()
@@ -627,11 +721,11 @@ func resticDisabled(repo string) bool {
 	return strings.EqualFold(strings.TrimSpace(repo), "none")
 }
 
-// snapshotUsers copies users without credentials or avatars.
+// snapshotUsers copies users without credentials, keeping profile metadata.
 func snapshotUsers(users []config.LLDAPUser) []config.LLDAPUser {
 	out := make([]config.LLDAPUser, 0, len(users))
 	for _, u := range users {
-		u.Password, u.Avatar = "", ""
+		u.Password = ""
 		out = append(out, u)
 	}
 	return out

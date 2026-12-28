@@ -43,7 +43,7 @@ services:
     networks:
       default:
       {{ $edge }}:
-{{- end }}    volumes:
+{{ end }}    volumes:
       - ../configs/caddy/Caddyfile.{{ .Env }}:/etc/caddy/Caddyfile:ro
     environment:
       - OTEL_SERVICE_NAME=caddy

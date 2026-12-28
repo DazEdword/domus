@@ -828,6 +828,8 @@ func TestEdgeNetworkRendersOnlyForDeclaringEnv(t *testing.T) {
 	require.NoError(t, err)
 	gotCompose := string(dev["deploy/docker/docker-compose.dev.yml"])
 	assert.Contains(t, gotCompose, "testproject-edge:")
+	assert.Contains(t, gotCompose, "testproject-edge:\n    volumes:")
+	assert.NotContains(t, gotCompose, "testproject-edge:    volumes:")
 	assert.Contains(t, gotCompose, "external: true")
 	gotCaddy := string(dev["deploy/configs/caddy/Caddyfile.dev"])
 	assert.Contains(t, gotCaddy, `# External service "sample"`)
@@ -840,6 +842,59 @@ func TestEdgeNetworkRendersOnlyForDeclaringEnv(t *testing.T) {
 		assert.NotContains(t, got, "-edge", "%s leaked dev's edge network into another env", path)
 		assert.NotContains(t, got, "external: true", path)
 	}
+}
+
+func TestEdgeNetworkComposeVolumesNewline(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	envs := doc["environments"].(map[string]any)
+	for _, name := range []string{"dev", "homelab", "prod"} {
+		env := envs[name].(map[string]any)
+		env["external_services"] = map[string]any{
+			"sample": map[string]any{"subdomain": "sample", "upstream": "sample:5999"},
+		}
+	}
+	fixture, err := yaml.Marshal(doc)
+	require.NoError(t, err)
+	svc := serviceWithConfig(t, fixture)
+
+	cases := []struct{ env, path string }{
+		{"dev", "deploy/docker/docker-compose.dev.yml"},
+		{"homelab", "deploy/docker/docker-compose.homelab.yml"},
+		{"prod", "deploy/docker/docker-compose.prod.yml"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env, func(t *testing.T) {
+			files, err := svc.RenderEnv(tc.env)
+			require.NoError(t, err)
+			got := string(files[tc.path])
+			assert.Contains(t, got, "testproject-edge:\n    volumes:")
+			assert.NotContains(t, got, "testproject-edge:    volumes:")
+		})
+	}
+}
+
+func TestKitchenOwlLimitsRender(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var proj config.Project
+	require.NoError(t, yaml.Unmarshal(fixture, &proj))
+	home := proj.Environments["homelab"]
+	home.Compose.Resources = map[string]*config.ServiceResource{
+		"kitchenowl-back": {Memory: "256M", CPUs: "0.5"},
+		"kitchenowl-web":  {Memory: "64M", CPUs: "0.1"},
+	}
+	proj.Environments["homelab"] = home
+	raw, err := yaml.Marshal(&proj)
+	require.NoError(t, err)
+
+	files, err := serviceWithConfig(t, raw).RenderEnv("homelab")
+	require.NoError(t, err)
+	compose := string(files["deploy/docker/docker-compose.homelab.yml"])
+	assert.Contains(t, compose, "  kitchenowl-back:\n    restart: unless-stopped\n    deploy:\n      resources:\n        limits:\n          memory: 256M\n          cpus: \"0.5\"")
+	assert.Contains(t, compose, "  kitchenowl-web:\n    restart: unless-stopped\n    deploy:\n      resources:\n        limits:\n          memory: 64M\n          cpus: \"0.1\"")
 }
 
 // withExternalServicesFixture adds external_services to the render fixture.

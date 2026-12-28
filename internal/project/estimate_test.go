@@ -10,16 +10,16 @@ import (
 )
 
 func TestEstimateRAMFullStackTiers(t *testing.T) {
-	// Small-tier cap sum: 8640MB.
+	// Small-tier cap sum: 8960MB.
 	est := EstimateRAM(nil, 0, false)
 	assert.Equal(t, int64(1536), est.ByEntry[config.ServiceWiki])
 	assert.Equal(t, int64(3072), est.ByEntry[config.ServicePhotos])
 	assert.Equal(t, int64(1536), est.ByEntry["postgres"])
-	assert.Equal(t, int64(8640), est.TotalMB)
+	assert.Equal(t, int64(8960), est.TotalMB)
 
 	// Large tier costs more.
 	large := EstimateRAM(nil, 2, false)
-	assert.Equal(t, int64(18048), large.TotalMB)
+	assert.Equal(t, int64(18368), large.TotalMB)
 }
 
 func TestEstimateRAMFollowsSelection(t *testing.T) {

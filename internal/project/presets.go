@@ -151,6 +151,8 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 		d.Compose.SeafileSMTPUser = s.SMTPUser
 	}
 
+	s.SeafileSMTP.apply(&d.Compose)
+
 	if homelab {
 		d.TLS = "desec"
 		d.LogLevel = "info"
@@ -223,6 +225,8 @@ var limitCatalog = []tierLimits{
 	{"affine", [3]config.ServiceResource{{Memory: "1G", CPUs: "1.0"}, {Memory: "1G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}}},
 	{"firefly-app", [3]config.ServiceResource{{Memory: "512M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}}},
 	{"firefly-cron", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}, {Memory: "128M", CPUs: "0.25"}}},
+	{"kitchenowl-back", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}}},
+	{"kitchenowl-web", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}}},
 	{"restic-scheduler", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.25"}, {Memory: "256M", CPUs: "0.25"}, {Memory: "512M", CPUs: "0.5"}}},
 }
 

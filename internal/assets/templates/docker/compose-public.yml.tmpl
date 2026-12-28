@@ -42,7 +42,7 @@ services:
     networks:
       default:
       {{ $edge }}:
-{{- end }}    volumes:
+{{ end }}    volumes:
       - ../configs/caddy/Caddyfile.{{ .Env }}:/etc/caddy/Caddyfile:ro
 {{- with index $r "caddy" }}
     deploy:
