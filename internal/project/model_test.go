@@ -200,7 +200,7 @@ func TestUsersListKeepSnapshotStripsCredentials(t *testing.T) {
 	users := a.UsersList()
 	require.Len(t, users, 1)
 	assert.Equal(t, "", users[0].Password)
-	assert.Equal(t, "", users[0].Avatar)
+	assert.Equal(t, "ann.png", users[0].Avatar, "profile metadata survives regeneration")
 	assert.Equal(t, "s3cret", a.SeedUsers[0].Password, "snapshot copies; never mutates the seed")
 }
 

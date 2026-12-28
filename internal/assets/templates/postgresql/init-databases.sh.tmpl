@@ -8,23 +8,31 @@ set -e
 
 # Secrets come from SOPS-decrypted environment variables
 AUTHELIA_PASSWORD="$AUTHELIA_DB_PASSWORD"
+{{- if .Shared.Enabled "photos" }}
 IMMICH_PASSWORD="$IMMICH_DB_PASSWORD"
+{{- end }}
 LLDAP_PASSWORD="$LLDAP_DB_PASSWORD"
+{{- if .Shared.Enabled "wiki" }}
 AFFINE_PASSWORD="$AFFINE_DB_PASSWORD"
+{{- end }}
 FIREFLY_PASSWORD="$FIREFLY_DB_PASSWORD"
 KITCHENOWL_PASSWORD="$KITCHENOWL_DB_PASSWORD"
 
-EXPECTED_DBS="authelia immich affine"
+EXPECTED_DBS="authelia{{ if .Shared.Enabled "photos" }} immich{{ end }}{{ if .Shared.Enabled "wiki" }} affine{{ end }}"
 
 if [ -n "$POSTGRES_HOST" ] && [ "$POSTGRES_HOST" != "localhost" ]; then
     # Remote TCP connection (postgres-init service)
     export PGPASSWORD="$POSTGRES_PASSWORD"
     PG_OPTS="-h $POSTGRES_HOST -p ${POSTGRES_PORT:-5432} -v ON_ERROR_STOP=1 --username $POSTGRES_USER --dbname postgres"
+{{- if .Shared.Enabled "photos" }}
     PG_OPTS_IMMICH="-h $POSTGRES_HOST -p ${POSTGRES_PORT:-5432} -v ON_ERROR_STOP=1 --username $POSTGRES_USER --dbname immich"
+{{- end }}
 else
     # Local init via docker-entrypoint — Unix socket, no -h flag
     PG_OPTS="-v ON_ERROR_STOP=1 --username $POSTGRES_USER --dbname postgres"
+{{- if .Shared.Enabled "photos" }}
     PG_OPTS_IMMICH="-v ON_ERROR_STOP=1 --username $POSTGRES_USER --dbname immich"
+{{- end }}
 fi
 
 echo "Initializing authelia database..."
@@ -40,6 +48,7 @@ SELECT 'CREATE DATABASE authelia OWNER authelia'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'authelia')\gexec
 GRANT ALL PRIVILEGES ON DATABASE authelia TO authelia;
 EOSQL
+{{- if .Shared.Enabled "photos" }}
 
 echo "Initializing immich database..."
 psql $PG_OPTS <<EOSQL
@@ -62,6 +71,7 @@ CREATE EXTENSION IF NOT EXISTS vchord CASCADE;
 -- matches what immich does when it creates the extension itself
 ALTER DATABASE immich SET vchordrq.probes = 1;
 EOSQL
+{{- end }}
 
 if [ -n "$LLDAP_PASSWORD" ]; then
     echo "Creating lldap database and user..."
@@ -79,6 +89,7 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'lldap')\gexec
 GRANT ALL PRIVILEGES ON DATABASE lldap TO lldap;
 EOSQL
 fi
+{{- if .Shared.Enabled "wiki" }}
 
 echo "Initializing affine database..."
 psql $PG_OPTS <<EOSQL
@@ -93,6 +104,7 @@ SELECT 'CREATE DATABASE affine OWNER affine'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'affine')\gexec
 GRANT ALL PRIVILEGES ON DATABASE affine TO affine;
 EOSQL
+{{- end }}
 
 if [ -n "$FIREFLY_PASSWORD" ]; then
     echo "Creating firefly database and user..."
@@ -135,11 +147,13 @@ for DB in $EXPECTED_DBS; do
         MISSING="$MISSING $DB"
     fi
 done
+{{- if .Shared.Enabled "photos" }}
 for EXT in vector vchord; do
     if ! psql $PG_OPTS_IMMICH -Atc "SELECT 1 FROM pg_extension WHERE extname = '$EXT'" | grep -qx 1; then
         MISSING="$MISSING immich-extension:$EXT"
     fi
 done
+{{- end }}
 
 if [ -n "$MISSING" ]; then
     echo "PostgreSQL initialization INCOMPLETE — missing:$MISSING" >&2

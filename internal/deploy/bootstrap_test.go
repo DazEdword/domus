@@ -16,17 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// knownStepServices: the canonical hostname catalog (one vocabulary with
-// wizard.DefaultSubdomains and the render manifest) plus the
-// cross-cutting domains that own first-startup steps. Human-only checks
-// validate in the sign-off guide, not the registry.
+// knownStepServices lists catalog and cross-cutting service domains.
 var knownStepServices = map[string]bool{
 	"auth": true, "drive": true, "photos": true, "backup": true,
-	"db": true, // the shared postgres cluster: no URL, but a real first-startup surface
+	"db": true, // shared postgres cluster
 }
 
-// registryIDs pins the steps registered in this build: a new step must
-// land here beside its Done/Run tests.
+// registryIDs pins the registered steps.
 var registryIDs = map[string]bool{
 	"pg-databases":    true,
 	"lldap-admin":     true,
@@ -49,15 +45,41 @@ func TestStepRegistryInvariants(t *testing.T) {
 		assert.NotEmpty(t, s.Title, s.ID)
 		assert.NotEmpty(t, s.Guidance, "every step must carry real guidance (the human fallback): %s", s.ID)
 
-		// Every row is automated: never a half-implemented step. A check
-		// domus cannot run belongs to the sign-off guide, not here.
+		// Every registered step is automated.
 		require.NotNil(t, s.Done, s.ID)
 		require.NotNil(t, s.Run, s.ID)
 	}
 }
 
+// deploymentWithServices builds a deployment with injected selection.
+func deploymentWithServices(services map[string]bool) *config.Deployment {
+	p := &config.Project{
+		Shared:       config.Shared{Services: services},
+		Environments: map[string]config.Deployment{"dev": {Name: "dev"}},
+	}
+	p.ApplySharedSelection()
+	d := p.Environments["dev"]
+	return &d
+}
+
+func TestStepsGateDisabledApps(t *testing.T) {
+	d := deploymentWithServices(map[string]bool{
+		config.ServiceDrive:  false,
+		config.ServicePhotos: false,
+	})
+	steps := Steps(d)
+	assert.NotNil(t, findStep(t, steps, "pg-databases"), "shared databases stay")
+	assert.NotNil(t, findStep(t, steps, "lldap-admin"), "identity stays")
+	assert.Nil(t, findStep(t, steps, "seafile-restart"), "drive off means no seafile restart")
+	assert.Nil(t, findStep(t, steps, "photos-admin"), "photos off means no immich signup")
+
+	onlyDriveOff := Steps(deploymentWithServices(map[string]bool{config.ServiceDrive: false}))
+	assert.Nil(t, findStep(t, onlyDriveOff, "seafile-restart"))
+	assert.NotNil(t, findStep(t, onlyDriveOff, "photos-admin"))
+}
+
 func TestStepsBackupGating(t *testing.T) {
-	// nil cfg (degraded table): the backup row stays visible, unverified.
+	// Degraded table keeps backup visible and unverified.
 	assert.NotNil(t, findStep(t, Steps(nil), "backup-init"))
 
 	disabled := &config.Deployment{}
@@ -132,8 +154,7 @@ func TestPGDatabasesDone(t *testing.T) {
 	})
 
 	t.Run("conditional databases are only expected when their vault password is set", func(t *testing.T) {
-		// Same missing databases, no passwords: the init script skipped
-		// them too, so the row is legitimately done.
+		// No database passwords means the skipped databases are done.
 		deps := pgDeps([]string{"authelia", "immich", "affine"}, both, nil, nil)
 		got, err := stepPGDatabases().Done(context.Background(), deps)
 		require.NoError(t, err)
@@ -143,6 +164,55 @@ func TestPGDatabasesDone(t *testing.T) {
 		got, err = stepPGDatabases().Done(context.Background(), deps)
 		require.NoError(t, err)
 		assert.False(t, got, "the vault promises firefly: the row is open, not done")
+	})
+
+	t.Run("disabled apps are not expected even when the vault carries their secrets", func(t *testing.T) {
+		deps := pgDeps([]string{"authelia"}, both, nil, nil)
+		deps.Cfg = deploymentWithServices(map[string]bool{
+			config.ServicePhotos:     false,
+			config.ServiceWiki:       false,
+			config.ServiceAccounting: false,
+			config.ServiceShopping:   false,
+		})
+		deps.Vault = map[string]string{
+			"FIREFLY_DB_PASSWORD":    "x",
+			"KITCHENOWL_DB_PASSWORD": "y",
+		}
+		deps.Exec = func(_ context.Context, service string, cmd []string) (string, error) {
+			if cmd[2] == pgListImmichExtensions {
+				t.Fatal("photos disabled must not probe immich extensions")
+			}
+			return "authelia", nil
+		}
+		got, err := stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.True(t, got, "only authelia is expected with those apps off")
+
+		// Under all-on, missing immich/affine databases are open work.
+		deps.Cfg = nil
+		deps.Exec = pgDeps([]string{"authelia"}, both, nil, nil).Exec
+		got, err = stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.False(t, got)
+	})
+
+	t.Run("photos disabled needs no immich extension probe", func(t *testing.T) {
+		deps := pgDeps([]string{"authelia"}, nil, nil, nil)
+		deps.Cfg = deploymentWithServices(map[string]bool{
+			config.ServicePhotos:     false,
+			config.ServiceWiki:       false,
+			config.ServiceAccounting: false,
+			config.ServiceShopping:   false,
+		})
+		deps.Exec = func(_ context.Context, _ string, cmd []string) (string, error) {
+			if cmd[2] == pgListImmichExtensions {
+				t.Fatal("photos disabled must not probe immich extensions")
+			}
+			return "authelia", nil
+		}
+		got, err := stepPGDatabases().Done(context.Background(), deps)
+		require.NoError(t, err)
+		assert.True(t, got)
 	})
 
 	t.Run("half-created init: databases without the immich extensions", func(t *testing.T) {
@@ -186,20 +256,13 @@ func TestPGDatabasesRun(t *testing.T) {
 }
 
 func TestStepsDatabasesLead(t *testing.T) {
-	// The cascade this step exists to break: postgres half-initialized,
-	// then lldap/immich/affine each failing as mysteries. Databases first.
+	// Databases run before dependent app steps.
 	steps := Steps(nil)
 	require.NotEmpty(t, steps)
 	assert.Equal(t, "pg-databases", steps[0].ID)
 }
 
-// ---------------------------------------------------------------------------
-// lldap-admin
-// ---------------------------------------------------------------------------
-
-// dirJSON renders the GraphQL listing the seed probe parses (lldap
-// v0.6.x flat shape, groups keyed by displayName — verified live against
-// lldap/lldap:v0.6.3).
+// dirJSON renders the LLDAP GraphQL listing shape.
 func dirJSON(t *testing.T, users, groups []string) string {
 	t.Helper()
 	type u struct {
@@ -303,12 +366,7 @@ func TestLLDAPSeedRun(t *testing.T) {
 	assert.Error(t, stepLLDAPSeed().Run(context.Background(), failing))
 }
 
-// ---------------------------------------------------------------------------
-// photos-admin (Immich)
-// ---------------------------------------------------------------------------
-
-// immichDeps points the Photos access URL at a handler and wires the
-// self-signed-tolerant client shape the app layer builds in production.
+// immichDeps wires Immich step dependencies around a handler.
 func immichDeps(t *testing.T, handler http.HandlerFunc) StepDeps {
 	t.Helper()
 	srv := httptest.NewServer(handler)
@@ -358,7 +416,7 @@ func TestImmichRun(t *testing.T) {
 		deps := immichDeps(t, func(w http.ResponseWriter, r *http.Request) {
 			var got map[string]string
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
-			if got["email"] == "" { // credential-less guard: open, awaiting signup
+			if got["email"] == "" { // awaiting first signup
 				w.WriteHeader(http.StatusBadRequest)
 				fmt.Fprint(w, `{"message":["email must be an email"]}`)
 				return
@@ -389,7 +447,7 @@ func TestImmichRun(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 		})
 		prompts := 0
-		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Name: "Admin"} // no password
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home", Name: "Admin"}
 		deps.PromptAdminPassword = func() (string, error) {
 			prompts++
 			return "chosen-later", nil
@@ -427,7 +485,7 @@ func TestImmichRun(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprint(w, `{"message":"Admin setup is not available"}`)
 		})
-		deps.Admin = &ImmichAdmin{Email: "admin@dev.home"} // no password, by design
+		deps.Admin = &ImmichAdmin{Email: "admin@dev.home"}
 		deps.PromptAdminPassword = func() (string, error) {
 			t.Error("an owned instance must not be asked for a new secret")
 			return "", nil
@@ -468,10 +526,6 @@ func TestImmichNameFallsBackToEmail(t *testing.T) {
 	assert.Contains(t, named, `"name":"Admin"`)
 }
 
-// ---------------------------------------------------------------------------
-// backup-init (restic)
-// ---------------------------------------------------------------------------
-
 func TestResticProbe(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -502,7 +556,6 @@ func TestResticProbe(t *testing.T) {
 					assert.Equal(t, []string{"restic", "cat", "config"}, cmd)
 					return tc.out, tc.execErr
 				default:
-					// the mount contract is verified by its owner, the script.
 					assert.Equal(t, []string{"/usr/local/bin/run-backup.sh", "--check"}, cmd)
 					return tc.mountOut, tc.mountErr
 				}
@@ -520,8 +573,7 @@ func TestResticProbe(t *testing.T) {
 }
 
 func TestResticInitRun(t *testing.T) {
-	// execScript routes the step's two execs (init, mount check) from a
-	// table so each case reads as one scenario.
+	// execScript routes init and mount-check execs for one scenario.
 	execScript := func(t *testing.T, initOut string, initErr, mountErr error) (*[]string, StepDeps) {
 		t.Helper()
 		var called []string
@@ -538,9 +590,7 @@ func TestResticInitRun(t *testing.T) {
 	require.NoError(t, stepBackupInit().Run(context.Background(), deps))
 	assert.Equal(t, []string{"restic init", "/usr/local/bin/run-backup.sh --check"}, *called)
 
-	// "already initialized" arriving as an error (restic's own wording,
-	// exit non-zero) is the converged state, not a failure — and the
-	// mount check still runs.
+	// Already-initialized is converged, and the mount check still runs.
 	_, converged := execScript(t, "", errors.New("exit status 1: repository already initialized"), nil)
 	require.NoError(t, stepBackupInit().Run(context.Background(), converged))
 
@@ -552,10 +602,6 @@ func TestResticInitRun(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "domus deploy up", "the failure ships the recreation order, since re-running cannot fix drift")
 }
-
-// ---------------------------------------------------------------------------
-// seafile-restart
-// ---------------------------------------------------------------------------
 
 func TestSeafileRestart(t *testing.T) {
 	yes := StepDeps{Exec: func(_ context.Context, service string, _ []string) (string, error) {

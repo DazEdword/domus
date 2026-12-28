@@ -3,7 +3,7 @@
 # Runs consistent SQL dumps before restic snapshots to avoid corrupted backups.
 #
 # Databases dumped:
-#   PostgreSQL: authelia, immich, lldap, affine, firefly, kitchenowl
+#   PostgreSQL: authelia{{ if .Shared.Enabled "photos" }}, immich{{ end }}, lldap{{ if .Shared.Enabled "wiki" }}, affine{{ end }}{{ if .Shared.Enabled "accounting" }}, firefly{{ end }}{{ if .Shared.Enabled "shopping" }}, kitchenowl{{ end }}
 #   MariaDB:    ccnet_db, seafile_db, seahub_db
 #
 # Output: /data/db_dumps/*.dump and /data/db_dumps/*.sql.gz
@@ -44,13 +44,22 @@ dump_pg() {
 }
 
 dump_pg authelia
+{{- if .Shared.Enabled "photos" }}
 dump_pg immich
+{{- end }}
 dump_pg lldap
+{{- if .Shared.Enabled "wiki" }}
 dump_pg affine
+{{- end }}
+{{- if .Shared.Enabled "accounting" }}
 dump_pg firefly
+{{- end }}
+{{- if .Shared.Enabled "shopping" }}
 dump_pg kitchenowl
+{{- end }}
 
 unset PGPASSWORD
+{{- if .Shared.Enabled "drive" }}
 
 # --- MariaDB dumps (Seafile databases) ---
 MYSQL_HOST="seafile-db"
@@ -78,6 +87,7 @@ dump_mysql seafile_db
 dump_mysql seahub_db
 
 unset MYSQL_PWD
+{{- end }}
 
 if [ -n "$FAILED" ]; then
   echo "[$(date)] Dumps FAILED for:$FAILED — the databases may not exist yet (finish bootstrap) or the credentials/user are wrong" >&2
