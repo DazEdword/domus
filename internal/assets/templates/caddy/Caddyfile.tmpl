@@ -43,7 +43,7 @@
 
 {{ end -}}
 # Redirect all HTTP to HTTPS
-http://{{ .Cfg.Subdomain "auth" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "photos" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "drive" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }}{{ range $name, $svc := .Cfg.ExternalServices }}, http://{{ $svc.Subdomain }}.{{ $dom }}{{ end }} {
+http://{{ .Cfg.Subdomain "auth" }}.{{ $dom }}{{ if .Cfg.Enabled "calendar" }}, http://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "photos" }}, http://{{ .Cfg.Subdomain "photos" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "drive" }}, http://{{ .Cfg.Subdomain "drive" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "wiki" }}, http://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "accounting" }}, http://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "shopping" }}, http://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }}{{ end }}{{ range $name, $svc := .Cfg.ExternalServices }}, http://{{ $svc.Subdomain }}.{{ $dom }}{{ end }} {
   redir https://{host}{uri} {{ if $internal }}302{{ else }}301{{ end }}
 }
 
@@ -57,6 +57,7 @@ https://{{ .Cfg.Subdomain "auth" }}.{{ $dom }} {
 {{ else }}  import header_security
   reverse_proxy authelia:9091
 {{ end }}}
+{{- if .Cfg.Enabled "calendar" }}
 
 # Calendar service
 https://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }} {
@@ -104,6 +105,8 @@ https://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }} {
     header_up X-Remote-User {http.request.header.Remote-User}
   }
 }
+{{- end }}
+{{- if .Cfg.Enabled "calendar" }}
 
 # Contacts service
 https://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }} {
@@ -153,6 +156,8 @@ https://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }} {
     header_up X-Remote-User {http.request.header.Remote-User}
   }
 }
+{{- end }}
+{{- if .Cfg.Enabled "photos" }}
 
 # Photos service
 https://{{ .Cfg.Subdomain "photos" }}.{{ $dom }} {
@@ -169,6 +174,8 @@ https://{{ .Cfg.Subdomain "photos" }}.{{ $dom }} {
     header_up -Authorization
   }
 }
+{{- end }}
+{{- if .Cfg.Enabled "drive" }}
 
 # Drive/file storage service
 https://{{ .Cfg.Subdomain "drive" }}.{{ $dom }} {
@@ -214,6 +221,7 @@ https://{{ .Cfg.Subdomain "drive" }}.{{ $dom }} {
     header_up X-Forwarded-Proto https
   }
 {{ end }}}
+{{- if .Cfg.Enabled "wiki" }}
 
 # Wiki service
 https://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }} {
@@ -233,6 +241,9 @@ https://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }} {
     header_up -Authorization
   }
 }
+{{- end }}
+{{- end }}
+{{- if .Cfg.Enabled "accounting" }}
 
 # Accounting/personal finances service
 https://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }} {
@@ -254,6 +265,8 @@ https://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }} {
     header_up -Authorization
   }
 }
+{{- end }}
+{{- if .Cfg.Enabled "shopping" }}
 
 # Shopping list service (KitchenOwl)
 https://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }} {
@@ -277,6 +290,7 @@ https://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }} {
   }
   reverse_proxy @api kitchenowl-web:8080
 }
+{{- end }}
 {{ range $name, $svc := .Cfg.ExternalServices }}
 # External service "{{ $name }}" at https://{{ $svc.Subdomain }}.{{ $dom }} —
 # NOT behind Authelia by design: the stack runs outside this compose project

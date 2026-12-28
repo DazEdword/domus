@@ -19,37 +19,26 @@ import (
 // ErrAborted signals the user declined or cancelled; nothing is written.
 var ErrAborted = errors.New("setup aborted")
 
-// Palette is ui.Colors: the CLI renderer's resolved role colors as hex
-// strings, shared across the presentation layers. Empty fields follow the
-// dark or light scheme for the terminal background huh detects.
+// Palette is ui.Colors, with empty roles following the terminal scheme.
 type Palette = ui.Colors
 
-// Options configures a session's presentation. The caller resolves
-// accessibility (render.Plain into Options.Accessible); this package
-// never reads the environment.
+// Options configures presentation; callers resolve accessibility.
 type Options struct {
-	// Accessible switches every form to huh's line-prompt mode:
-	// one question per read, ANSI-free, screen-reader friendly.
+	// Accessible uses ANSI-free line prompts.
 	Accessible bool
-	// Palette holds the theme colors the caller resolved; explicit roles
-	// always paint, empty ones follow the terminal background huh detects
-	// (ignored when Accessible).
+	// Palette holds the resolved theme colors.
 	Palette ui.Colors
-	// Input overrides stdin for accessible line reads (nil: os.Stdin).
-	// Tests drive whole wizards through it; styled forms never consult it.
+	// Input overrides stdin for accessible reads.
 	Input io.Reader
-	// Output overrides where accessible prompts are written (nil:
-	// os.Stdout). Styled forms never consult it.
+	// Output overrides stdout for accessible prompts.
 	Output io.Writer
 }
 
-// Session threads a cancellation context and presentation options through
-// every form a wizard builds. One Session per wizard run.
+// Session carries cancellation and presentation options across forms.
 type Session struct {
 	ctx  context.Context
 	opts Options
 
-	// lines is the shared line-at-a-time stdin source (see lineReader).
 	lines *lineReader
 }
 
@@ -58,14 +47,16 @@ func New(ctx context.Context, opts Options) *Session {
 	return &Session{ctx: ctx, opts: opts}
 }
 
-// Accessible reports whether this session runs line prompts instead of
-// styled forms.
+// Accessible reports whether the session uses line prompts.
 func (s *Session) Accessible() bool { return s.opts.Accessible }
 
-// Group renders one wizard section as a single huh form. Styled forms
-// drive the Bubble Tea program with ctx directly; accessible forms are
-// raced against ctx by await, because huh's line reads never observe
-// cancellation from the inside.
+// Context exposes the session cancellation scope.
+func (s *Session) Context() context.Context { return s.ctx }
+
+// FieldTheme returns the session theme for standalone huh fields.
+func (s *Session) FieldTheme() huh.ThemeFunc { return s.theme() }
+
+// Group renders one wizard section as a huh form.
 func (s *Session) Group(title string, fields ...huh.Field) error {
 	if err := s.ctx.Err(); err != nil {
 		return ErrAborted
@@ -93,9 +84,7 @@ func (s *Session) Group(title string, fields ...huh.Field) error {
 	return err
 }
 
-// PlainHint decorates a prompt title with what a blank Enter answers with.
-// Line prompts print nothing but the title, so without this the loaded
-// answers and suggestions are invisible in plain mode.
+// PlainHint appends the blank-Enter value to a plain title.
 func (s *Session) PlainHint(title, value string) string {
 	if s.opts.Accessible && strings.TrimSpace(value) != "" {
 		return title + " [" + value + "]"
@@ -103,8 +92,7 @@ func (s *Session) PlainHint(title, value string) string {
 	return title
 }
 
-// PlainChoice marks which option a select line prompt already holds; the
-// numbered list otherwise gives no hint what Enter answers.
+// PlainChoice marks the current option in a plain select prompt.
 func (s *Session) PlainChoice(label string, current bool) string {
 	if s.opts.Accessible && current {
 		return label + " (current)"
@@ -112,8 +100,7 @@ func (s *Session) PlainChoice(label string, current bool) string {
 	return label
 }
 
-// PlainDescribe carries field text that line prompts never render: styled
-// forms show each field's Description, plain runs print titles only.
+// PlainDescribe appends field description text for plain prompts.
 func (s *Session) PlainDescribe(title, description string) string {
 	if s.opts.Accessible && strings.TrimSpace(description) != "" {
 		return title + "\n" + description
@@ -121,14 +108,12 @@ func (s *Session) PlainDescribe(title, description string) string {
 	return title
 }
 
-// Input is a titled text field whose current value doubles as its default.
+// Input renders a titled text field defaulting to its current value.
 func (s *Session) Input(title string, value *string) *huh.Input {
 	return huh.NewInput().Title(s.PlainHint(title, *value)).Value(value)
 }
 
-// RequiredInput refuses to advance on an empty answer — except in
-// accessible mode, where the pre-filled default is invisible in a line
-// prompt, so a blank reply keeps any stored value.
+// RequiredInput rejects empty input unless an accessible default exists.
 func (s *Session) RequiredInput(title string, value *string) *huh.Input {
 	return s.Input(title, value).Validate(func(v string) error {
 		if strings.TrimSpace(v) == "" {
@@ -141,7 +126,6 @@ func (s *Session) RequiredInput(title string, value *string) *huh.Input {
 	})
 }
 
-// accessibleInput lazily wraps the session's input source.
 func (s *Session) accessibleInput() *lineReader {
 	if s.lines == nil {
 		src := s.opts.Input
@@ -153,9 +137,7 @@ func (s *Session) accessibleInput() *lineReader {
 	return s.lines
 }
 
-// theme paints the session's palette; accessible runs stay
-// decoration-free. An empty palette (auto) follows the terminal background
-// huh detects live, via paletteTheme's per-role scheme fallback.
+// theme returns the session's huh theme.
 func (s *Session) theme() huh.ThemeFunc {
 	if s.opts.Accessible {
 		return huh.ThemeBase
@@ -163,11 +145,7 @@ func (s *Session) theme() huh.ThemeFunc {
 	return paletteTheme(s.opts.Palette)
 }
 
-// lineReader feeds its source to consumers strictly one line per Read.
-// huh's accessible runner builds a fresh bufio.Scanner per prompt, which
-// would buffer all pending pasted data and drop everything after the
-// first line; one reader shared across the session also keeps leftover
-// lines alive between groups.
+// lineReader exposes one line per Read across the session.
 type lineReader struct {
 	src     *bufio.Reader
 	pending []byte
@@ -193,8 +171,7 @@ func (l *lineReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// keyMap binds Enter to "next field" — huh defaults it to "submit form",
-// which traps single-field sections behind a surprising Tab.
+// keyMap binds Enter to advance rather than submit.
 func keyMap() *huh.KeyMap {
 	keys := huh.NewDefaultKeyMap()
 	keys.Input.Next.SetKeys("enter", "tab", "down")
@@ -206,19 +183,13 @@ func keyMap() *huh.KeyMap {
 	return keys
 }
 
-// darkScheme and lightScheme are internal/ui's role colors, referenced
-// straight from the styles package so the codebase holds exactly one copy
-// of every hex value. They drive the auto path: which scheme paints a form
-// is decided per render by huh's live terminal-background detection.
+// darkScheme and lightScheme mirror internal/ui's role colors.
 var (
 	darkScheme  = ui.StylesFor("dark", true).Colors()
 	lightScheme = ui.StylesFor("light", false).Colors()
 )
 
-// paletteTheme paints explicit role colors onto the base theme; roles the
-// palette leaves empty inherit the dark or light scheme according to isDark
-// — huh's actual OSC 11 terminal answer, not an environment guess. An empty
-// Palette therefore renders pure auto: exactly the detected scheme.
+// paletteTheme overlays explicit palette roles on the detected scheme.
 func paletteTheme(p Palette) huh.ThemeFunc {
 	picks := func(primary, fallback string) color.Color {
 		if primary != "" {
@@ -258,11 +229,7 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 			MarginBottom(1)
 		t.Blurred.NoteTitle = t.Blurred.NoteTitle.Foreground(info).Bold(true)
 
-		// huh styles a confirm's CHOSEN answer with FocusedButton and the
-		// other with BlurredButton (keyed on value, not focus): highlighted
-		// vs. plain text is the "which did I pick" signal. Both sets get
-		// rebuilt — Blurred is copied before themes run, and base buttons
-		// carry opaque backgrounds.
+		// Highlight the chosen confirm button in both focused and blurred sets.
 		for _, f := range []*huh.FieldStyles{&t.Focused, &t.Blurred} {
 			f.FocusedButton = lipgloss.NewStyle().
 				Background(highlight).Foreground(onHighlight).Bold(true).
@@ -275,8 +242,7 @@ func paletteTheme(p Palette) huh.ThemeFunc {
 	}
 }
 
-// await runs fn, returning ErrAborted as soon as ctx is cancelled. The
-// abandoned goroutine dies with the process; it touches no shared state.
+// await runs fn and returns ErrAborted when ctx is cancelled.
 func await(ctx context.Context, fn func() error) error {
 	if err := ctx.Err(); err != nil {
 		return ErrAborted

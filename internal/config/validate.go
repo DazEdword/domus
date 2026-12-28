@@ -10,31 +10,25 @@ import (
 	"github.com/dazedword/domus/internal/validate"
 )
 
-// The load boundary: every string project.yaml can reach, keyed by the dot
-// path its yaml tags spell (also the prefix of the error) and shaped by a rule
-// from internal/validate. See "The Config Load Boundary" in docs/STRUCTURE.md.
-// TestEveryConfiguredFieldIsDeclared fails the build on an undeclared field.
+// Load-boundary schema: every string project.yaml can reach is checked by rule.
 
 type check func(string) error
 
-// schema holds one struct's rules. A map key or a repeated field's element
-// stands in as `*`; the reported path carries the real name.
+// schema holds one struct's value and key rules; map/slice elements use *.
 type schema struct {
 	values map[string]check
 	keys   map[string]check
 	inert  map[string]string
 }
 
-// found is one string the walk reached: a field value or a map key.
+// found is one string leaf or map key.
 type found struct {
-	path    string // wildcarded, for the rule lookup
-	display string // concrete, for the message
+	path    string // wildcarded lookup path
+	display string // concrete error path
 	value   string
 }
 
-// checkValues reports the first violation. Fields are visited in declaration
-// order and map keys sorted, so a file with several bad values always names
-// the same one.
+// checkValues reports the first violation in deterministic order.
 func (s schema) checkValues(root any) error {
 	leaves, keys, err := collect(reflect.ValueOf(root), "", "")
 	if err != nil {
@@ -44,8 +38,6 @@ func (s schema) checkValues(root any) error {
 	apply := func(items []found, table map[string]check) error {
 		for _, it := range items {
 			c, ok := table[it.path]
-			// Empty means unset: it renders nothing, and a field that must
-			// exist says so at its prompt.
 			if !ok || it.value == "" {
 				continue
 			}
@@ -103,8 +95,6 @@ func collect(v reflect.Value, path, display string) ([]found, []found, error) {
 		slices.Sort(names)
 		for _, name := range names {
 			keys = append(keys, found{path: path, display: path, value: name})
-			// MapIndex yields the element already: an Elem here would panic on
-			// a struct or string value.
 			ev := reflect.ValueOf(name).Convert(v.Type().Key())
 			l, k, err := collect(v.MapIndex(ev), join(path, star), join(path, name))
 			if err != nil {
@@ -117,8 +107,6 @@ func collect(v reflect.Value, path, display string) ([]found, []found, error) {
 	case reflect.Slice, reflect.Array:
 		var leaves, keys []found
 		for i := range v.Len() {
-			// Elements keep the parent's display path: the rule's own message
-			// quotes the offending value, which an index would not.
 			l, k, err := collect(v.Index(i), join(path, star), display)
 			if err != nil {
 				return nil, nil, err
@@ -131,14 +119,13 @@ func collect(v reflect.Value, path, display string) ([]found, []found, error) {
 		return []found{{path: path, display: display, value: v.String()}}, nil, nil
 
 	default:
-		return nil, nil, nil // numbers and bools cannot carry a newline
+		return nil, nil, nil
 	}
 }
 
 const star = "*"
 
-// yamlName is the field's YAML key: the spelling project.yaml uses, which is
-// the line the operator has to find.
+// yamlName returns the field's YAML key.
 func yamlName(f reflect.StructField) string {
 	tag := f.Tag.Get("yaml")
 	name, _, _ := strings.Cut(tag, ",")
@@ -197,12 +184,12 @@ var sharedSchema = schema{
 	},
 	keys: map[string]check{
 		"subdomains": validate.Token,
+		"services":   validate.Token,
 	},
 	inert: map[string]string{},
 }
 
-// deploymentSchema shapes one environment, paths relative to
-// `environments.<name>`.
+// deploymentSchema shapes one environment relative to environments.<name>.
 var deploymentSchema = schema{
 	values: map[string]check{
 		"name":              validate.Token,
@@ -234,8 +221,6 @@ var deploymentSchema = schema{
 		"firefly.mail_from":       validate.PlainText,
 		"firefly.mail_encryption": validate.Token,
 
-		// Set is enough to render it: the env file writes RESTIC_REPOSITORY
-		// whether or not restic.enabled.
 		"restic.repository": validate.ResticRepo,
 
 		"authelia.app_policy":              validate.Token,
@@ -290,18 +275,18 @@ var deploymentSchema = schema{
 }
 
 func validateShared(s *Shared) error {
-	return sharedSchema.checkValues(s)
+	if err := sharedSchema.checkValues(s); err != nil {
+		return err
+	}
+	return validateServiceSelection(s.Services)
 }
 
-// validateDeployment also enforces dev's local-only contract, which no single
-// field's shape can express.
+// validateDeployment checks deployment shape and dev's local-only contract.
 func validateDeployment(name string, d *Deployment) error {
 	if err := validate.Token(name); err != nil {
 		return err
 	}
 
-	// Inlined "dev": internal/env sits above config, so its EnvName
-	// vocabulary cannot be imported here.
 	if strings.EqualFold(name, "dev") {
 		if d.RemoteHost != "" || d.RemoteUser != "" || d.RemotePort != "" || d.RemoteDir != "" {
 			return errors.New("dev is a local-only environment (its credentials are public by design); point prod/homelab at your server instead")

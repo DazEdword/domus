@@ -17,9 +17,15 @@ services:
       - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
     depends_on:
       - authelia
+{{- if .Shared.Enabled "calendar" }}
       - radicale
+{{- end }}
+{{- if .Shared.Enabled "photos" }}
       - immich-server
+{{- end }}
+{{- if .Shared.Enabled "drive" }}
       - seafile
+{{- end }}
 
   authelia:
     image: {{ .Shared.Images.Authelia }}
@@ -37,14 +43,23 @@ services:
       - AUTHELIA_IDENTITY_PROVIDERS_OIDC_ISSUER_PRIVATE_KEY=${AUTHELIA_OIDC_KEY}
       - AUTHELIA_NOTIFIER_SMTP_PASSWORD=${SMTP_PASSWORD}
       - AUTHELIA_STORAGE_POSTGRES_PASSWORD=${AUTHELIA_DB_PASSWORD}
+{{- if .Shared.Enabled "photos" }}
       - IMMICH_OIDC_SECRET=${IMMICH_OIDC_SECRET}
+{{- end }}
+{{- if .Shared.Enabled "drive" }}
       - SEAFILE_OIDC_SECRET=${SEAFILE_OIDC_SECRET}
+{{- end }}
+{{- if .Shared.Enabled "wiki" }}
       - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
+{{- end }}
+{{- if .Shared.Enabled "shopping" }}
       - KITCHENOWL_OIDC_SECRET=${KITCHENOWL_OIDC_SECRET}
+{{- end }}
       - LLDAP_ADMIN_PASSWORD=${LLDAP_ADMIN_PASSWORD}
     depends_on:
       postgres:
         condition: service_healthy
+{{- if .Shared.Enabled "calendar" }}
 
   radicale:
     image: {{ .Shared.Images.Radicale }}
@@ -55,6 +70,9 @@ services:
       - radicale_data:/data
     environment:
       - TZ={{ .Shared.Timezone }}
+{{- end }}
+
+{{- if .Shared.Enabled "photos" }}
 
   immich-server:
     image: {{ .Shared.Images.Immich }}
@@ -97,6 +115,9 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
+{{- end }}
+
+{{- if .Shared.Enabled "photos" }}
 
   immich-machine-learning:
     image: {{ .Shared.Images.ImmichML }}
@@ -107,6 +128,7 @@ services:
     environment:
       - TZ={{ .Shared.Timezone }}
       - LOG_LEVEL=log
+{{- end }}
 
   postgres:
     image: {{ .Shared.Images.Postgres }}
@@ -120,11 +142,19 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB={{ .Shared.Postgres.DBName }}
       - AUTHELIA_DB_PASSWORD=${AUTHELIA_DB_PASSWORD}
+{{- if .Shared.Enabled "photos" }}
       - IMMICH_DB_PASSWORD=${IMMICH_DB_PASSWORD}
+{{- end }}
       - LLDAP_DB_PASSWORD=${LLDAP_DB_PASSWORD}
+{{- if .Shared.Enabled "wiki" }}
       - AFFINE_DB_PASSWORD=${AFFINE_DB_PASSWORD}
+{{- end }}
+{{- if .Shared.Enabled "accounting" }}
       - FIREFLY_DB_PASSWORD=${FIREFLY_DB_PASSWORD}
+{{- end }}
+{{- if .Shared.Enabled "shopping" }}
       - KITCHENOWL_DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
+{{- end }}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-{{ .Shared.Postgres.User }}}"]
       interval: 10s
@@ -143,15 +173,24 @@ services:
       - POSTGRES_PORT={{ .Shared.Postgres.Port }}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - AUTHELIA_DB_PASSWORD=${AUTHELIA_DB_PASSWORD}
+{{- if .Shared.Enabled "photos" }}
       - IMMICH_DB_PASSWORD=${IMMICH_DB_PASSWORD}
+{{- end }}
       - LLDAP_DB_PASSWORD=${LLDAP_DB_PASSWORD}
+{{- if .Shared.Enabled "wiki" }}
       - AFFINE_DB_PASSWORD=${AFFINE_DB_PASSWORD}
+{{- end }}
+{{- if .Shared.Enabled "accounting" }}
       - FIREFLY_DB_PASSWORD=${FIREFLY_DB_PASSWORD}
+{{- end }}
+{{- if .Shared.Enabled "shopping" }}
       - KITCHENOWL_DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
+{{- end }}
     entrypoint: ["bash", "/init-databases.sh"]
     depends_on:
       postgres:
         condition: service_healthy
+{{- if or (.Shared.Enabled "photos") (.Shared.Enabled "drive") (.Shared.Enabled "wiki") (.Shared.Enabled "accounting") }}
 
   valkey:
     image: {{ .Shared.Images.Valkey }}
@@ -167,6 +206,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+{{- end }}
+
+{{- if .Shared.Enabled "drive" }}
 
   seafile-db:
     image: ${SEAFILE_DB_IMAGE:-{{ .Shared.Images.SeafileDB }}}
@@ -183,6 +225,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+{{- end }}
+
+{{- if .Shared.Enabled "drive" }}
 
   seafile:
     image: ${SEAFILE_IMAGE:-{{ .Shared.Images.Seafile }}}
@@ -237,6 +282,9 @@ services:
       timeout: 10s
       retries: 5
       start_period: 180s
+{{- end }}
+
+{{- if .Shared.Enabled "wiki" }}
 
   affine-migration:
     image: {{ .Shared.Images.Affine }}:${AFFINE_REVISION:-{{ .Shared.Images.AffineRevision }}}
@@ -262,6 +310,9 @@ services:
         condition: service_healthy
       postgres-init:
         condition: service_completed_successfully
+{{- end }}
+
+{{- if .Shared.Enabled "wiki" }}
 
   affine:
     image: {{ .Shared.Images.Affine }}:${AFFINE_REVISION:-{{ .Shared.Images.AffineRevision }}}
@@ -288,6 +339,7 @@ services:
       - AFFINE_OIDC_SECRET=${AFFINE_OIDC_SECRET}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
     restart: always
+{{- end }}
 
   lldap:
     image: {{ .Shared.Images.LLDAP }}
@@ -308,6 +360,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+{{- if .Shared.Enabled "accounting" }}
 
   firefly-app:
     image: {{ .Shared.Images.Firefly }}
@@ -366,6 +419,9 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
+{{- end }}
+
+{{- if .Shared.Enabled "accounting" }}
 
   firefly-cron:
     image: {{ .Shared.Images.Alpine }}
@@ -386,6 +442,9 @@ services:
     depends_on:
       firefly-app:
         condition: service_started
+{{- end }}
+
+{{- if .Shared.Enabled "shopping" }}
 
   kitchenowl-back:
     image: {{ .Shared.Images.KitchenOwlBack }}
@@ -430,6 +489,9 @@ services:
       timeout: 3s
       retries: 5
       start_period: 180s
+{{- end }}
+
+{{- if .Shared.Enabled "shopping" }}
 
   kitchenowl-web:
     image: {{ .Shared.Images.KitchenOwlWeb }}
@@ -449,6 +511,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 60s
+{{- end }}
 
   restic-scheduler:
     image: {{ .Shared.Images.Restic }}
@@ -456,15 +519,29 @@ services:
     hostname: {{ .Shared.Branding.ProjectSlug }}-backup
     restart: always
     volumes:
+{{- if .Shared.Enabled "photos" }}
       - immich_data:/data/immich:ro
+{{- end }}
+{{- if .Shared.Enabled "calendar" }}
       - radicale_data:/data/radicale:ro
+{{- end }}
+{{- if .Shared.Enabled "drive" }}
       - seafile_data:/data/seafile:ro
+{{- end }}
+{{- if .Shared.Enabled "wiki" }}
       - affine_storage:/data/affine:ro
       - affine_config:/data/affine_config:ro
+{{- end }}
       - postgres_data:/data/postgres:ro
+{{- if .Shared.Enabled "drive" }}
       - seafile_db_data:/data/seafile_db:ro
+{{- end }}
+{{- if .Shared.Enabled "accounting" }}
       - firefly_upload:/data/firefly_upload:ro
+{{- end }}
+{{- if .Shared.Enabled "shopping" }}
       - kitchenowl_data:/data/kitchenowl:ro
+{{- end }}
       - db_dumps:/data/db_dumps
       - ../configs/backup/pre-backup.sh:/usr/local/bin/pre-backup.sh:ro
       - ../configs/backup/run-backup.sh:/usr/local/bin/run-backup.sh:ro
@@ -477,7 +554,9 @@ services:
       - B2_ACCOUNT_KEY=${B2_ACCOUNT_KEY}
       - PGPASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_USER=${POSTGRES_USER:-{{ .Shared.Postgres.User }}}
+{{- if .Shared.Enabled "drive" }}
       - MYSQL_ROOT_PASSWORD=${SEAFILE_DB_ROOT_PASSWORD}
+{{- end }}
     entrypoint: ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
     command: ["supercronic", "/etc/crontab"]
     healthcheck:

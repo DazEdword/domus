@@ -35,6 +35,16 @@ shared:
     wiki: wiki
     accounting: accounting
     shopping: shopping
+  # Optional service toggle
+  # a key set to false drops that service from the stack in any env
+  # absent or missing value defaults to enabled
+  # services:
+  #   calendar: true
+  #   photos: true
+  #   drive: true
+  #   wiki: true
+  #   accounting: true
+  #   shopping: false
   images:
     caddy: caddy:2.11.3
     caddy_desec: ghcr.io/dazedword/caddy-desec:2.11.3

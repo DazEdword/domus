@@ -6,13 +6,7 @@ import (
 	"github.com/dazedword/domus/internal/config"
 )
 
-// The presets below are the single home for per-knob defaults. They mirror
-// the shipped sample project.yaml: dev loosens everything a local loopback
-// allows; the hosting profile (homelab | vps) splits on the axis the wizard
-// explained — hardware you own vs. a public box.
-
-// devEnv is the always-generated local environment. Fixed synthetic users
-// with plaintext creds: dev-only test identities, never deployed.
+// devEnv builds the local environment with synthetic test identities.
 func (s Spec) devEnv() config.Deployment {
 	domain := devDomain
 	return config.Deployment{
@@ -79,8 +73,7 @@ func (s Spec) devEnv() config.Deployment {
 	}
 }
 
-// hostingEnv builds the one chosen profile. Secrets are referenced, never
-// written: the SOPS password placeholders match what deploy/ consumes.
+// hostingEnv builds the chosen profile with SOPS secret references.
 func (s Spec) hostingEnv(groups []string) config.Deployment {
 	homelab := s.Hosting == HostingHomelab
 	name := s.Hosting.EnvName()
@@ -123,15 +116,14 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 		},
 		LLDAP: config.LLDAPConfig{Groups: groups, Users: s.Users},
 		Compose: config.ComposeConfig{
-			PostgresUser: s.ProjectSlug + "_admin",
+			PostgresUser: orDefault(s.PostgresUser, s.ProjectSlug+"_admin"),
 			LLDAPURL:     "http://lldap:17170",
-			Resources:    resources(s.tier()),
+			Resources:    resources(s.tier(), s.Services),
 		},
 		Provision: config.ProvisionConfig{HostAlias: provHost, GroupAlias: provGroup},
 	}
 
-	// Mail is optional; without a host no notifier, AFFiNE mailer, or
-	// Seafile override is emitted — rather than an "smtp://:0" ghost.
+	// Omit mail configuration when no host is set.
 	if s.SMTPHost != "" {
 		identifier := "mail." + s.Domain
 		affinePort := s.SMTPPort
@@ -145,10 +137,7 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 			Sender:      s.SMTPUser,
 			Identifier:  identifier,
 			Password:    `{{ env "SMTP_PASSWORD" }}`,
-			// The startup check probes the notification mailbox (the
-			// SMTP identity, e.g. hello@), not the human admin:
-			// delivery must work for whoever mail is sent through.
-			// Falls back to the admin email when SMTP has no user.
+			// Probe the sender mailbox, falling back to the admin email.
 			StartupCheckAddress: orDefault(s.SMTPUser, s.AdminEmail),
 		}
 		d.Affine = config.AffineConfig{
@@ -162,10 +151,12 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 		d.Compose.SeafileSMTPUser = s.SMTPUser
 	}
 
+	s.SeafileSMTP.apply(&d.Compose)
+
 	if homelab {
 		d.TLS = "desec"
 		d.LogLevel = "info"
-		d.CaddyAdminEnabled = true // admin API is handy on a LAN you own
+		d.CaddyAdminEnabled = true
 		d.ImmichWorkers = 1
 		d.Authelia.AppPolicy = "one_factor"
 		d.Authelia.PasswordPolicy = config.AutheliaPasswordPolicy{MinLength: 8, RequireUppercase: true, RequireLowercase: true}
@@ -180,8 +171,7 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 		d.AccessNote = "Ensure DNS records point " + s.Domain + " and all service subdomains to your server IP."
 	}
 
-	// Backups only activate with a repository; an empty one leaves restic
-	// disabled and schedules blank rather than failing at 3 AM.
+	// Enable backups only when a repository is configured.
 	if s.ResticRepository != "" {
 		d.Restic = config.ResticConfig{Enabled: true, Repository: s.ResticRepository}
 		if homelab {
@@ -191,37 +181,20 @@ func (s Spec) hostingEnv(groups []string) config.Deployment {
 		}
 	}
 
-	// DB/valkey/immich tuning scales with the resource tier — explicit in
-	// the generated file, never defaulted by the loader.
+	// Tier-derived database, cache, and Node tuning.
 	d.Compose.SharedBuffers, d.Compose.ValkeyMemory, d.Compose.ImmichNodeOptions = dbTuning(s.tier())
 	return d
 }
 
-// tier buckets the resource presets by household size (expected users).
+// tier returns the resource tier for household size.
 func (s Spec) tier() int {
-	switch {
-	case len(s.Users) <= 2:
-		return 0 // small
-	case len(s.Users) <= 6:
-		return 1 // medium
-	default:
-		return 2 // large
-	}
+	return tierForUsers(len(s.Users))
 }
 
 func dbTuning(tier int) (sharedBuffers, valkeyMemory, immichNodeOptions string) {
 	switch tier {
 	case 0:
-		// The small postgres cap is sized so a full bootstrap (7 databases,
-		// immich's pgvector/vchord migrations) fits in one cgroup: 128MB of
-		// shared_buffers plus backend/maintenance headroom. The old
-		// 64MB/384M pair OOM-killed postgres mid-migration on 3.7G boxes,
-		// which is what turned a partial bootstrap into a restart cascade.
-		// Immich's own requirement doc asks for >=2GB of RAM for postgres
-		// under Docker limits on a dedicated machine; the shared family
-		// stack starts at 1536M here and the deploy preflight (internal/
-		// deploy/resources.go) names the shortfall on hosts under immich's
-		// stated minimum, recommending immich_machine_learning: false.
+		// Sized for a full bootstrap in one cgroup.
 		return "128MB", "256mb", "--max-old-space-size=768"
 	case 1:
 		return "128MB", "512mb", "--max-old-space-size=1024"
@@ -230,16 +203,13 @@ func dbTuning(tier int) (sharedBuffers, valkeyMemory, immichNodeOptions string) 
 	}
 }
 
-// tierLimits is one service's docker-compose resource limits per tier.
+// tierLimits is one service's limits per tier.
 type tierLimits struct {
 	service string
 	limits  [3]config.ServiceResource // indexed by tier: small, medium, large
 }
 
-// limitCatalog lists every service the compose templates look up in
-// resources(). Adding a service here covers all tiers at once — an absent
-// key renders no limits (valid, but an accident waiting to happen on a
-// shared box), and init's whole job is to not leave accidents.
+// limitCatalog lists limits for every compose service by tier.
 var limitCatalog = []tierLimits{
 	{"caddy", [3]config.ServiceResource{{Memory: "128M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}}},
 	{"authelia", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}}},
@@ -247,7 +217,7 @@ var limitCatalog = []tierLimits{
 	{"radicale", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.25"}, {Memory: "128M", CPUs: "0.25"}, {Memory: "128M", CPUs: "0.25"}}},
 	{"postgres", [3]config.ServiceResource{{Memory: "1536M", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}, {Memory: "3G", CPUs: "2.0"}}},
 	{"valkey", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.25"}, {Memory: "256M", CPUs: "0.25"}, {Memory: "512M", CPUs: "0.5"}}},
-	{"immich-server", [3]config.ServiceResource{{Memory: "2G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}, {Memory: "4G", CPUs: "4.0"}}}, // small tier: immich's stated DB-under-limits posture, not a throughput budget
+	{"immich-server", [3]config.ServiceResource{{Memory: "2G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}, {Memory: "4G", CPUs: "4.0"}}},
 	{"immich-machine-learning", [3]config.ServiceResource{{Memory: "1G", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}}},
 	{"seafile", [3]config.ServiceResource{{Memory: "1G", CPUs: "0.5"}, {Memory: "1536M", CPUs: "1.0"}, {Memory: "2G", CPUs: "1.5"}}},
 	{"seafile-db", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}}},
@@ -255,19 +225,37 @@ var limitCatalog = []tierLimits{
 	{"affine", [3]config.ServiceResource{{Memory: "1G", CPUs: "1.0"}, {Memory: "1G", CPUs: "1.0"}, {Memory: "2G", CPUs: "2.0"}}},
 	{"firefly-app", [3]config.ServiceResource{{Memory: "512M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}}},
 	{"firefly-cron", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}, {Memory: "128M", CPUs: "0.25"}}},
+	{"kitchenowl-back", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}}},
+	{"kitchenowl-web", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}}},
 	{"restic-scheduler", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.25"}, {Memory: "256M", CPUs: "0.25"}, {Memory: "512M", CPUs: "0.5"}}},
 }
 
-// resources returns deploy.resources.limits entries for one tier. Out-of
-// range tiers fall back to the largest, mirroring the tier() buckets' default.
-func resources(tier int) map[string]*config.ServiceResource {
+// resources returns limits for the active containers at one tier.
+func resources(tier int, services map[string]bool) map[string]*config.ServiceResource {
 	last := len(limitCatalog[0].limits) - 1
 	if tier < 0 || tier > last {
 		tier = last
 	}
+	active := make(map[string]bool)
+	for _, id := range ActiveServices(services) {
+		if entry, ok := EntryByID(id); ok {
+			for _, container := range entry.Containers {
+				active[container] = true
+			}
+		}
+	}
+	catalogOwned := make(map[string]bool)
+	for _, entry := range Catalog {
+		for _, container := range entry.Containers {
+			catalogOwned[container] = true
+		}
+	}
 	out := make(map[string]*config.ServiceResource, len(limitCatalog))
 	for _, svc := range limitCatalog {
-		limits := svc.limits // local copy: each entry gets its own address
+		if catalogOwned[svc.service] && !active[svc.service] {
+			continue
+		}
+		limits := svc.limits
 		if len(limits) == 0 {
 			continue
 		}

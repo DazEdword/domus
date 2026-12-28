@@ -12,12 +12,12 @@ import (
 	"github.com/dazedword/domus/internal/project"
 )
 
-// wizardResult names the file the CLI reports in its receipt.
+// wizardResult reports where the wizard wrote project.yaml.
 type wizardResult struct {
 	Path string
 }
 
-// runProjectWizard drives the init wizard and writes project.yaml.
+// runProjectWizard runs the wizard and writes project.yaml.
 func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.ConfigLoader, opts forms.Options) (*wizardResult, error) {
 	w := &projectWizard{Session: forms.New(ctx, opts)}
 
@@ -41,12 +41,10 @@ func runProjectWizard(ctx context.Context, paths project.Paths, cfg project.Conf
 	return &wizardResult{Path: paths.ProjectFile}, nil
 }
 
-// detectTimezone is a seam so tests never depend on the runner's zone.
+// detectTimezone is a test seam for zone detection.
 var detectTimezone = project.DetectTimezone
 
-// seedTimezone pre-fills a zone-less project's prompt from the machine;
-// nothing detected opens the prompt empty, forcing a real answer. A file
-// that carries app_timezone keeps its word.
+// seedTimezone pre-fills from the machine unless the file sets app_timezone.
 func seedTimezone(a *project.Answers, existing *config.Project) {
 	if existing.Shared.AppTimezone != "" {
 		return
@@ -62,9 +60,7 @@ type projectWizard struct {
 	*forms.Session
 }
 
-// guardedInput requires an answer that satisfies check — the same guard
-// the generator applies. In accessible mode a blank keeps the (hidden)
-// pre-fill.
+// guardedInput requires a valid answer unless an accessible blank keeps the pre-fill.
 func (w *projectWizard) guardedInput(title string, value *string, check func(string) error) *huh.Input {
 	return w.Input(title, value).Validate(func(v string) error {
 		if strings.TrimSpace(v) == "" {
@@ -77,10 +73,7 @@ func (w *projectWizard) guardedInput(title string, value *string, check func(str
 	})
 }
 
-// suggestionInput prompts a derive-from-blank answer: the placeholder shows
-// live what project.Answers.Resolve will take when the field is left empty;
-// a typed value must satisfy check (when given). Plain prompts print the
-// suggestion in the title, since they render no placeholder.
+// suggestionInput prompts a derive-from-blank answer; blank defers to project.Answers.Resolve.
 func (w *projectWizard) suggestionInput(title string, value *string, suggest func() string, bindings any, check func(string) error) *huh.Input {
 	shown := strings.TrimSpace(*value)
 	if shown == "" {

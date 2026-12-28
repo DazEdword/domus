@@ -1,7 +1,3 @@
-// This file holds the spec itself: the explicit project.yaml document a
-// domus project is built from, its hosting profiles, and the slug
-// contract. See the package comment for the domain; the interactive
-// authoring of these answers lives in internal/cli.
 package project
 
 import (
@@ -16,8 +12,7 @@ import (
 	"github.com/dazedword/domus/internal/validate"
 )
 
-// Header is the source-of-truth preamble written above a generated
-// project.yaml, mirroring the one in the shipped sample.
+// Header is the preamble written above a generated project.yaml.
 const Header = `# Domus — project source of truth.
 #
 # Everything under deploy/ that is environment-specific is GENERATED from this
@@ -29,22 +24,17 @@ const Header = `# Domus — project source of truth.
 # domus CLI (deploy/backup/render commands).
 `
 
-// Hosting is the either/or deployment model the wizard chooses between.
+// Hosting is the deployment profile.
 type Hosting string
 
 const (
-	// HostingHomelab: you own the hardware at home. deSEC DNS-01 challenge
-	// (no port forwarding of a fixed IP needed), local backup copy,
-	// avatars, single-factor policies (private LAN + HTTPS anyway).
+	// HostingHomelab is self-hosted with deSEC DNS-01 and local backups.
 	HostingHomelab Hosting = "homelab"
-	// HostingVPS: a public server. Let's Encrypt HTTP-01, strict limits,
-	// two-factor everywhere, off-site backups only.
+	// HostingVPS is a public server with Let's Encrypt and strict policies.
 	HostingVPS Hosting = "vps"
 )
 
-// EnvName is the project.yaml environment a hosting profile deploys to.
-// The names are this package's canonical Env* constants — one source of truth for
-// wizard defaulting, the summary line, and the generated environment key.
+// EnvName returns the environment name for the hosting profile.
 func (h Hosting) EnvName() string {
 	if h == HostingHomelab {
 		return EnvHomelab
@@ -52,8 +42,6 @@ func (h Hosting) EnvName() string {
 	return EnvProd
 }
 
-// Shared fallbacks for the wizard, normalization, and presets: naming them
-// here keeps every layer spelling the same default the same way.
 const (
 	DefaultSMTPPort         = "587"
 	DefaultSSHPort          = "22"
@@ -63,11 +51,7 @@ const (
 	defaultRealmName        = "Domus"
 )
 
-// DefaultSubdomains is the service catalog every project starts from.
-// Keys are the service names templates look up (.Cfg.Host "drive"); values
-// are the hostname labels. Users may rename the values, not the keys.
-// canonicalServices is the single source of truth: every service ships with
-// its own name as the default label.
+// DefaultSubdomains returns the canonical service hostname labels.
 func DefaultSubdomains() map[string]string {
 	out := make(map[string]string, len(canonicalServices))
 	for _, key := range canonicalServices {
@@ -76,15 +60,10 @@ func DefaultSubdomains() map[string]string {
 	return out
 }
 
-// ValidateSlug is the shared guard for the wizard prompt and
-// Spec.Validate: whatever the wizard accepts, the generator must accept.
+// ValidateSlug validates slugs for prompts and generation.
 func ValidateSlug(slug string) error { return validate.Slug(slug) }
 
-// SlugFrom derives the machine slug from a human project name:
-// lowercased, words joined by single hyphens, punctuation folded away,
-// capped at the pattern's length limit. The result is always exactly what
-// ValidateSlug accepts — or empty, when the name holds nothing a
-// slug could be built from (the caller then falls back to asking).
+// SlugFrom derives a valid slug from a project name, or "".
 func SlugFrom(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
@@ -100,61 +79,65 @@ func SlugFrom(name string) string {
 		slug = strings.ReplaceAll(slug, "--", "-")
 	}
 	slug = strings.TrimLeft(slug, "-_")
-	if len(slug) > 63 { // NAME_MAX-friendly and DNS-label-sized
+	if len(slug) > 63 {
 		slug = slug[:63]
 	}
 	return strings.TrimRight(slug, "-_")
 }
 
-// Spec is the complete set of wizard answers. It is intentionally flat-ish:
-// the prompts own the grouping, the generator owns the mapping to schema.
+// Spec holds the complete wizard answers.
 type Spec struct {
-	// Branding & hosting model
-	ProjectSlug string // machine name: compose project, /opt/<slug>, volume prefix; generated from ProjectName (see SlugFrom), editable in the wizard, e.g. "familycloud"
-	ProjectName string // human name, e.g. "Family Cloud"
-	Realm       string // auth realm shown in WebUI prompts
+	ProjectSlug string // machine name; see SlugFrom
+	ProjectName string // human name
+	Realm       string // auth realm
 	Hosting     Hosting
 
-	// Identity & networking
 	Domain     string // environments.<env>.domain
-	AdminEmail string // acme/seafile/firefly owner
-	AcmeEmail  string // TLS registration contact
+	AdminEmail string // owner email
+	AcmeEmail  string // TLS contact email
 
-	// Remote host (hosting env). Port/dir empty => 22 / /opt/<projectname>.
 	RemoteHost string
 	RemoteUser string
 	RemotePort string
 	RemoteDir  string
 
-	// Preferences
-	Timezone   string            // app_timezone (Europe/Madrid in the sample)
-	Subdomains map[string]string // nil => DefaultSubdomains()
+	// PostgresUser preserves a per-environment superuser override; empty uses <slug>_admin.
+	PostgresUser string
+	// ProvisionHostAlias and ProvisionGroupAlias preserve existing inventory aliases.
+	ProvisionHostAlias  string
+	ProvisionGroupAlias string
+	// DevLLDAP preserves an existing dev environment's users and groups.
+	DevLLDAP *config.LLDAPConfig
+	// SeafileSMTP and DevSeafileSMTP preserve existing per-environment SMTP overrides.
+	SeafileSMTP    *seafileSMTP
+	DevSeafileSMTP *seafileSMTP
 
-	// Mail relay used by every notifier in the hosting env.
+	Timezone   string            // app timezone
+	Subdomains map[string]string // nil => DefaultSubdomains()
+	// Services disables optional apps; only explicit false entries are written.
+	Services map[string]bool
+	// ExternalServices preserves per-environment edge-hosted stacks.
+	ExternalServices map[string]map[string]config.ExternalService
+
+	// Mail relay.
 	SMTPHost string
 	SMTPPort int
 	SMTPUser string
 
-	// People: the LLDAP bootstrap for the hosting env. Passwords are NOT
-	// here — real envs seed credentials via SOPS; only dev carries
-	// plaintext test creds.
+	// LLDAP bootstrap; real credentials are seeded via SOPS.
 	Groups []string // empty => [admin, family]
 	Users  []config.LLDAPUser
 
-	// Backups: restic repository URI (b2:bucket-name); empty disables.
+	// ResticRepository empty disables backups.
 	ResticRepository string
-	// LocalBackupMount, when non-empty, mounts a second on-site copy
-	// (homelab profile sets a default).
+	// LocalBackupMount enables an on-site backup mirror.
 	LocalBackupMount string
 
-	// Base is the environment-agnostic part of shared (images, postgres/
-	// authelia/redis/seafile plumbing, backup retention): lifted verbatim
-	// from the existing project.yaml, or from DefaultBase() when init
-	// starts without one, so pins stay repo-owned.
+	// Base carries existing shared pins and plumbing.
 	Base config.Shared
 }
 
-// Validate guards the answers before any file writing.
+// Validate guards the answers before writing.
 func (s Spec) Validate() error {
 	switch s.Hosting {
 	case HostingHomelab, HostingVPS:
@@ -180,8 +163,7 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("TLS registration email %q is invalid: %w", s.AcmeEmail, err)
 		}
 	}
-	// An empty timezone is the loader's documented default, not junk;
-	// anything written must be a real zone.
+	// Empty timezone uses the loader default; written values must be real zones.
 	if s.Timezone != "" {
 		if err := ValidateTimezone(s.Timezone); err != nil {
 			return fmt.Errorf("timezone %q is invalid: %w", s.Timezone, err)
@@ -204,10 +186,15 @@ func (s Spec) Validate() error {
 	if s.SMTPPort == 0 && s.SMTPHost != "" {
 		return fmt.Errorf("smtp host set without port")
 	}
+	for id := range s.Services {
+		if !config.IsSelectableService(id) {
+			return fmt.Errorf("services key %q is not selectable (want one of: %s)", id, strings.Join(config.SelectableServices(), ", "))
+		}
+	}
 	return nil
 }
 
-// Project builds the full config tree: dev + exactly one hosting env.
+// Project builds the config tree: dev plus one hosting environment.
 func (s Spec) Project() (config.Project, error) {
 	if err := s.Validate(); err != nil {
 		return config.Project{}, err
@@ -225,19 +212,40 @@ func (s Spec) Project() (config.Project, error) {
 	shared := s.Base
 	shared.Branding = config.Branding{ProjectSlug: s.ProjectSlug, ProjectName: s.ProjectName}
 	shared.Subdomains = subdomains
+	shared.Services = s.Services
 	shared.Timezone = config.DefaultTimezone
 	shared.AppTimezone = orDefault(s.Timezone, config.DefaultTimezone)
 
-	envs := map[string]config.Deployment{
-		EnvDev:              s.devEnv(),
-		s.Hosting.EnvName(): s.hostingEnv(groups),
+	dev := s.devEnv()
+	if s.DevLLDAP != nil {
+		dev.LLDAP = *cloneLLDAPConfig(s.DevLLDAP)
 	}
-	return config.Project{Shared: shared, Environments: envs}, nil
+	s.DevSeafileSMTP.apply(&dev.Compose)
+	dev.ExternalServices = cloneExternalServices(s.ExternalServices[EnvDev])
+	hosting := s.hostingEnv(groups)
+	hosting.ExternalServices = cloneExternalServices(s.ExternalServices[s.Hosting.EnvName()])
+	envs := map[string]config.Deployment{
+		EnvDev:              dev,
+		s.Hosting.EnvName(): hosting,
+	}
+	proj := config.Project{Shared: shared, Environments: envs}
+	// Mirror loader injection so in-memory Enabled matches the loaded file.
+	proj.ApplySharedSelection()
+	return proj, nil
 }
 
-// YAML renders the generated project.yaml, header included. Two-space
-// indentation matches the shipped sample so hand-edits and generated
-// rewrites keep the same shape.
+func cloneExternalServices(src map[string]config.ExternalService) map[string]config.ExternalService {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]config.ExternalService, len(src))
+	for name, svc := range src {
+		out[name] = svc
+	}
+	return out
+}
+
+// YAML renders the generated project.yaml, header included.
 func (s Spec) YAML() ([]byte, error) {
 	proj, err := s.Project()
 	if err != nil {
@@ -271,32 +279,20 @@ func (s Spec) remotePort() string {
 }
 
 func (s Spec) provisionAliases() (host, group string) {
-	// TODO(engineering): the host alias needs a rethink before it settles.
-	// It is the SSH handle `ansible-playbook -i inventory.ini` dials, and
-	// per-host connection vars bind BY FILENAME (host_vars/<alias>.yml — see
-	// internal/assets/templates/manifest.yaml), so the alias is an operational identity, not
-	// free-form naming: the bare slug matches the shipped playbooks but
-	// collides across projects on shared hardware, and slug-env renaming
-	// silently orphans name-keyed host_vars. Decide the scheme together with
-	// how inventory/host_vars paths are chosen, then pin it here.
+	group = "vps_servers"
 	if s.Hosting == HostingHomelab {
-		return s.ProjectSlug, "homelab_servers"
+		group = "homelab_servers"
 	}
-	return s.ProjectSlug, "vps_servers"
+	return orDefault(s.ProvisionHostAlias, s.ProjectSlug), orDefault(s.ProvisionGroupAlias, group)
 }
 
-// WriteSpec persists the rendered project.yaml and reads it back
-// through the config seam: a generated file the loader rejects can never
-// report success. Mode 0o644 is deliberate: project.yaml carries no
-// credentials (SOPS placeholders only, asserted by tests), and keeping it
-// world-readable lets every reader of the source of truth — backup jobs,
-// other deploy users, hand-edit tooling — do its job without sudo.
+// WriteSpec writes project.yaml and reads it back through the loader.
 func WriteSpec(cfg ConfigLoader, paths Paths, data []byte) (*config.Project, error) {
 	if err := os.WriteFile(paths.ProjectFile, data, 0o644); err != nil {
 		return nil, fmt.Errorf("failed to write %s: %w", paths.ProjectFile, err)
 	}
 	proj, err := cfg.Load(paths.ProjectFile)
-	if err != nil { // should not happen; we just generated it
+	if err != nil {
 		return nil, err
 	}
 	return proj, nil

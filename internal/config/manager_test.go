@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func writeTestConfig(t *testing.T, content string) string {
@@ -401,6 +402,29 @@ func TestSharedEdgeNetworkName(t *testing.T) {
 	// <slug>-edge, rendered by the compose/Caddy templates.
 	s := Shared{Branding: Branding{ProjectSlug: "familycloud"}}
 	assert.Equal(t, "familycloud-edge", s.EdgeNetwork())
+}
+
+func TestDeploymentImmichMachineLearningSerialization(t *testing.T) {
+	cases := []struct {
+		name string
+		val  *bool
+		want string
+	}{
+		{"unset omits key", nil, ""},
+		{"explicit false serializes", new(bool), "immich_machine_learning: false\n"},
+		{"explicit true serializes", func() *bool { v := true; return &v }(), "immich_machine_learning: true\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := yaml.Marshal(Deployment{Name: "dev", ImmichMachineLearning: tc.val})
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.NotContains(t, string(got), "immich_machine_learning")
+				return
+			}
+			assert.Contains(t, string(got), tc.want)
+		})
+	}
 }
 
 func TestLoadRepoProjectYAML(t *testing.T) {
