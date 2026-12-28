@@ -20,13 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeToolchain scripts the control-node host so these tests see a
-// fixture, not the machine: mise reports the canonical pins as installed
-// (JSON built from the embedded manifest, so pin bumps never rot it),
-// every pinned binary answers --version at its pin, and git/rsync sit
-// above their floors. Without it, checklist rows and `control check`
-// verdicts depend on what the runner happens to have installed — CI
-// once differed from dev machines by exactly one mise binary.
+// fakeToolchain scripts mise and pinned tool binaries so tests don't depend on the host.
 func fakeToolchain(t *testing.T) {
 	t.Helper()
 
@@ -54,11 +48,10 @@ func fakeToolchain(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755))
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("MISE_SHELL", "zsh") // 'mise activate' ran: the manifest row reads honest
+	t.Setenv("MISE_SHELL", "zsh")
 }
 
-// testRemoteDir mirrors the remote_dir used by the cli test fixtures
-// (fakeProject below); assertions build their expectations from it.
+// testRemoteDir is the remote_dir used by fakeProject.
 const testRemoteDir = "/opt/testproject"
 
 func fakeProject(t *testing.T) string {
@@ -82,7 +75,65 @@ func TestVersionCommand(t *testing.T) {
 	out, err := run(t, "", "version")
 	require.NoError(t, err)
 	assert.Contains(t, out, "domus test")
-	assert.Contains(t, out, "commit:")
+	assert.NotContains(t, out, "commit:")
+	assert.NotContains(t, out, "built:")
+}
+
+func TestVersionCommandOmitsUnknownFields(t *testing.T) {
+	cases := []struct {
+		name   string
+		info   VersionInfo
+		want   []string
+		reject []string
+	}{
+		{
+			name:   "go install",
+			info:   VersionInfo{Version: "0.66.0", BuiltBy: "go install"},
+			want:   []string{"domus 0.66.0", "built by: go install"},
+			reject: []string{"commit:", "built:"},
+		},
+		{
+			name: "goreleaser release",
+			info: VersionInfo{
+				Version: "0.66.0",
+				Commit:  "a6285e52926424c6de290fb5bc6c848fdb286b6f",
+				Date:    "2026-12-28T09:24:00Z",
+				BuiltBy: "goreleaser",
+			},
+			want: []string{
+				"domus 0.66.0",
+				"commit: a6285e52926424c6de290fb5bc6c848fdb286b6f",
+				"built:  2026-12-28T09:24:00Z",
+				"built by: goreleaser",
+			},
+		},
+		{
+			name:   "local checkout without VCS metadata",
+			info:   VersionInfo{Version: "dev", BuiltBy: "source"},
+			want:   []string{"domus dev", "built by: source"},
+			reject: []string{"commit:", "built:"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			root := NewRootCommand(NewViper(), tc.info).WithStreams(strings.NewReader(""), &out)
+			cmd := root.Command()
+			cmd.SetArgs([]string{"version", "--plain"})
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			require.NoError(t, cmd.ExecuteContext(context.Background()))
+
+			got := out.String()
+			for _, s := range tc.want {
+				assert.Contains(t, got, s)
+			}
+			for _, s := range tc.reject {
+				assert.NotContains(t, got, s)
+			}
+		})
+	}
 }
 
 func TestGlobalFlagsRegistered(t *testing.T) {
