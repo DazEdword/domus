@@ -89,19 +89,20 @@ func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
 	return StepOpen, nil
 }
 
-// Steps returns enabled first-startup steps in order; nil cfg keeps all rows visible.
+// Steps returns enabled first-startup steps in order; a nil cfg (no
+// deployment loaded yet) reads as the full stack through Deployment.Enabled.
 func Steps(cfg *config.Deployment) []Step {
 	steps := []Step{
 		stepPGDatabases(),
 		stepLLDAPSeed(),
 	}
-	if cfg == nil || cfg.Enabled(config.ServiceDrive) {
+	if cfg.Enabled(config.ServiceDrive) {
 		steps = append(steps, stepSeafileRestart())
 	}
-	if cfg == nil || cfg.Enabled(config.ServicePhotos) {
+	if cfg.Enabled(config.ServicePhotos) {
 		steps = append(steps, stepPhotosAdmin())
 	}
-	if cfg == nil || cfg.Enabled(config.ServicePasswords) {
+	if cfg.Enabled(config.ServicePasswords) {
 		steps = append(steps, stepVaultwardenSSO())
 	}
 	if cfg == nil || cfg.Restic.Enabled {
@@ -116,26 +117,26 @@ const (
 	pgListImmichExtensions = `psql -U "$POSTGRES_USER" -d immich -Atc "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'vchord')"`
 )
 
-// expectedPGDatabases mirrors init-databases.sh service gates; nil Cfg means all on.
+// expectedPGDatabases mirrors init-databases.sh service gates; a nil Cfg
+// means the full stack (Deployment.Enabled is nil-safe).
 func expectedPGDatabases(d StepDeps) []string {
-	enabled := func(service string) bool { return d.Cfg == nil || d.Cfg.Enabled(service) }
 	dbs := []string{"authelia"}
-	if enabled(config.ServicePhotos) {
+	if d.Cfg.Enabled(config.ServicePhotos) {
 		dbs = append(dbs, "immich")
 	}
 	if d.Vault["LLDAP_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "lldap")
 	}
-	if enabled(config.ServiceWiki) {
+	if d.Cfg.Enabled(config.ServiceWiki) {
 		dbs = append(dbs, "affine")
 	}
-	if enabled(config.ServiceAccounting) && d.Vault["FIREFLY_DB_PASSWORD"] != "" {
+	if d.Cfg.Enabled(config.ServiceAccounting) && d.Vault["FIREFLY_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "firefly")
 	}
-	if enabled(config.ServiceShopping) && d.Vault["KITCHENOWL_DB_PASSWORD"] != "" {
+	if d.Cfg.Enabled(config.ServiceShopping) && d.Vault["KITCHENOWL_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "kitchenowl")
 	}
-	if enabled(config.ServicePasswords) && d.Vault["VAULTWARDEN_DB_PASSWORD"] != "" {
+	if d.Cfg.Enabled(config.ServicePasswords) && d.Vault["VAULTWARDEN_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "vaultwarden")
 	}
 	return dbs
@@ -174,7 +175,7 @@ func probePGDatabases(ctx context.Context, d StepDeps) (bool, error) {
 			return false, nil
 		}
 	}
-	if d.Cfg != nil && !d.Cfg.Enabled(config.ServicePhotos) {
+	if !d.Cfg.Enabled(config.ServicePhotos) {
 		return true, nil
 	}
 	exts, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListImmichExtensions})

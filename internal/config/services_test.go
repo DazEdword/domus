@@ -184,6 +184,35 @@ func TestSharedEnabledReadsTheSelection(t *testing.T) {
 	assert.True(t, Shared{}.Enabled(ServicePhotos))
 }
 
+func TestDeclaredDefaultEffectiveAreDistinctQuestions(t *testing.T) {
+	off := map[string]bool{ServicePasswords: false}
+	on := map[string]bool{ServicePasswords: true}
+	none := map[string]bool{ServiceDrive: false}
+
+	assert.False(t, ServiceDeclared(none, ServicePasswords), "absence is no opinion, not an answer")
+	assert.True(t, ServiceDeclared(off, ServicePasswords))
+	assert.True(t, ServiceDeclared(on, ServicePasswords))
+
+	assert.True(t, ServiceDefaultOn(ServicePasswords))
+	assert.True(t, ServiceDefaultOn("caddy"), "non-selectable ids always run")
+	assert.True(t, ServiceDefaultOn("bogus"), "unknown ids are nobody to toggle: always on")
+
+	assert.False(t, ServiceEnabled(off, ServicePasswords), "declared false is the operator's answer")
+	assert.True(t, ServiceEnabled(on, ServicePasswords), "declared true is an explicit no-op")
+	assert.True(t, ServiceEnabled(none, ServicePasswords), "undeclared takes the default")
+
+	assert.Equal(t, []string{"calendar", "contacts"}, ServiceSubdomains(ServiceCalendar))
+	assert.Nil(t, ServiceSubdomains("caddy"), "services outside the table own nothing")
+}
+
+// A nil deployment is "no config loaded": the full stack, so call sites stop
+// spelling out cfg == nil ||.
+func TestNilDeploymentEnabledIsFullStack(t *testing.T) {
+	var d *Deployment
+	assert.True(t, d.Enabled(ServicePhotos))
+	assert.True(t, d.Enabled(ServicePasswords))
+}
+
 func TestSelectableVocabularyOrder(t *testing.T) {
 	assert.Equal(t, []string{"accounting", "calendar", "drive", "passwords", "photos", "shopping", "wiki"}, SelectableServices())
 }

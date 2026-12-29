@@ -27,10 +27,14 @@ func TestCatalogMatchesConfigVocabulary(t *testing.T) {
 }
 
 func TestCatalogSubdomainOwnership(t *testing.T) {
-	// Every non-auth hostname key must have exactly one app owner.
+	// Ownership lives in the config policy table; every non-auth canonical
+	// hostname key must have exactly one owning selectable entry.
 	owned := map[string]int{}
 	for _, e := range Catalog {
-		for _, key := range e.Subdomains {
+		if !e.Selectable() {
+			continue
+		}
+		for _, key := range config.ServiceSubdomains(e.ID) {
 			owned[key]++
 		}
 	}

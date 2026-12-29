@@ -234,10 +234,10 @@ func (f *projectFlow) servicesSteps() []forms.Step {
 				}
 			},
 		})
-		if len(entry.Subdomains) == 0 {
+		keys := config.ServiceSubdomains(entry.ID)
+		if len(keys) == 0 {
 			continue
 		}
-		keys := append([]string(nil), entry.Subdomains...)
 		steps = append(steps, forms.Step{
 			Title: "Service configuration",
 			Hide:  func() bool { return a.SubdomainPromptHidden(keys[0]) },

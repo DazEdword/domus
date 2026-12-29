@@ -52,8 +52,7 @@ type Shared struct {
 
 // resolveDefaults fills timezone fallbacks (explicit > Timezone > UTC) and
 // backfills the canonical hostname label for every enabled service a
-// pre-dating file lacks. Absent means enabled, so the label rides the same
-// rule; a disabled service gets none.
+// pre-dating file lacks; a disabled service gets none.
 func (s *Shared) resolveDefaults() {
 	if s.Timezone == "" {
 		s.Timezone = DefaultTimezone
@@ -61,11 +60,11 @@ func (s *Shared) resolveDefaults() {
 	if s.AppTimezone == "" {
 		s.AppTimezone = s.Timezone
 	}
-	for id, owned := range selectableServices {
+	for id, pol := range selectableServices {
 		if !ServiceEnabled(s.Services, id) {
 			continue
 		}
-		for _, key := range owned {
+		for _, key := range pol.owned {
 			if _, ok := s.Subdomains[key]; ok {
 				continue
 			}

@@ -101,7 +101,7 @@ var restoreVolumes = []restoreVolume{
 func restoreVolumesFor(cfg *config.Deployment) []restoreVolume {
 	out := make([]restoreVolume, 0, len(restoreVolumes))
 	for _, vol := range restoreVolumes {
-		if vol.service != "" && cfg != nil && !cfg.Enabled(vol.service) {
+		if vol.service != "" && !cfg.Enabled(vol.service) {
 			continue
 		}
 		out = append(out, vol)

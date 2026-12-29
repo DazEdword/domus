@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/dazedword/domus/internal/app"
+	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/forms"
 	"github.com/dazedword/domus/internal/project"
 )
@@ -61,7 +62,7 @@ func newServicesPage(a *project.Answers, theme huh.ThemeFunc) *servicesPage {
 		if e.Selectable() {
 			rows = append(rows, serviceRow{
 				id: e.ID, name: e.Name, description: e.Description,
-				hostnames: e.Subdomains, toggle: true,
+				hostnames: config.ServiceSubdomains(e.ID), toggle: true,
 			})
 		}
 	}

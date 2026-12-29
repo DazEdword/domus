@@ -747,7 +747,8 @@ func TestVaultwardenPinBackfilledWhenManifestPredatesIt(t *testing.T) {
 	assert.Contains(t, runBackup, "  /data/vaultwarden \\")
 
 	// The dump precedes the volume read; the scripts say why.
-	assert.Contains(t, preBackup, "run-backup.sh dumps (step 1) before restic reads")
+	assert.Contains(t, preBackup, "Runs consistent SQL dumps before restic snapshots to avoid corrupted backups")
+	assert.Contains(t, runBackup, "Step 1: Database dumps")
 }
 
 // TestPreVaultUpgradeRendersTheWholeVault pins the load-time hostname backfill

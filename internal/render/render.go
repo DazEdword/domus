@@ -298,7 +298,7 @@ func (s *Service) renderTemplate(e entry, data Data, envName string) ([]planned,
 		return s.renderForeach(tmpl, e, data, envName)
 	}
 
-	content, err := renderParsed(tmpl, data)
+	content, err := renderParsed(tmpl, &data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to render template %s: %w", e.Template, err)
 	}
@@ -328,7 +328,7 @@ func (s *Service) renderForeach(tmpl *template.Template, e entry, data Data, env
 	var files []planned
 	for _, item := range items {
 		id := itemData{Data: data, Item: item}
-		outPath, err := renderString("output", substEnv(e.Output, envName), id)
+		outPath, err := renderString("output", substEnv(e.Output, envName), &id)
 		if err != nil {
 			return nil, fmt.Errorf("template %s output path: %w", e.Template, err)
 		}
@@ -336,7 +336,7 @@ func (s *Service) renderForeach(tmpl *template.Template, e entry, data Data, env
 		if err != nil {
 			return nil, fmt.Errorf("template %s output path: %w", e.Template, err)
 		}
-		content, err := renderParsed(tmpl, id)
+		content, err := renderParsed(tmpl, &id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to render template %s: %w", e.Template, err)
 		}

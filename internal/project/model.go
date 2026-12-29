@@ -48,7 +48,7 @@ type SubdomainRow struct {
 // TODO(engineering): split rule methods out if this struct keeps growing.
 type Answers struct {
 	Hosting Hosting
-	Sources []string // existing environment names answers can base on
+	Sources []string // env names in the existing manifest
 	Source  string   // chosen Sources entry
 
 	ProjectSlug string
@@ -62,20 +62,17 @@ type Answers struct {
 	StandardHostnames bool
 	Subdomains        []SubdomainRow // canonical order
 
-	// ExternalServices preserves hand-maintained edge-hosted stacks per environment.
-	ExternalServices map[string]map[string]config.ExternalService
-	// PostgresUser preserves an existing environment's superuser override.
-	PostgresUser string
-	// ProvisionHostAlias and ProvisionGroupAlias preserve existing inventory aliases.
-	ProvisionHostAlias  string
+	// These ride through a re-init untouched, preserving what the existing
+	// manifest already says.
+	ExternalServices    map[string]map[string]config.ExternalService // edge-hosted stacks per env
+	PostgresUser        string                                       // superuser override
+	ProvisionHostAlias  string                                       // inventory aliases
 	ProvisionGroupAlias string
-	// DevLLDAP preserves the dev environment's users and groups.
-	DevLLDAP *config.LLDAPConfig
-	// SeafileSMTP and DevSeafileSMTP preserve existing per-environment SMTP overrides.
-	SeafileSMTP    *seafileSMTP
-	DevSeafileSMTP *seafileSMTP
+	DevLLDAP            *config.LLDAPConfig // dev roster
+	SeafileSMTP         *seafileSMTP        // Seafile SMTP overrides
+	DevSeafileSMTP      *seafileSMTP
 
-	// Services has one choice per selectable app in catalog order; On is addressable.
+	// Services: one row per selectable app, catalog order.
 	Services []ServiceChoice
 
 	SMTPEnabled bool
@@ -145,8 +142,7 @@ func snapshotExternalServices(envs map[string]config.Deployment) map[string]map[
 	return out
 }
 
-// snapshotDevLLDAP preserves the existing dev roster (including dev passwords)
-// and groups, returning nil when there is no existing dev environment.
+// snapshotDevLLDAP copies the dev roster (passwords included) and groups; nil without a dev env.
 func snapshotDevLLDAP(existing *config.Project) *config.LLDAPConfig {
 	env, ok := existing.Environments[EnvDev]
 	if !ok {
@@ -557,14 +553,15 @@ func (a *Answers) ToSpec(base config.Shared) Spec {
 	return s
 }
 
-// ServiceOn reports whether an app is enabled; non-selectable ids read as on.
+// ServiceOn reports the effective state: the row's answer, else the shipped
+// default (non-selectable ids are always on).
 func (a *Answers) ServiceOn(id string) bool {
 	for _, c := range a.Services {
 		if c.ID == id {
 			return c.On
 		}
 	}
-	return true
+	return config.ServiceDefaultOn(id)
 }
 
 // SetService flips one selectable app; unknown ids are ignored.
@@ -580,19 +577,20 @@ func (a *Answers) SetService(id string, on bool) {
 // Selection projects app choices onto the selection map.
 func (a *Answers) Selection() map[string]bool { return toSelection(a.Services) }
 
-// servicesForSpec returns explicitly disabled app ids only.
+// servicesForSpec keeps the manifest sparse: only deviations from the shipped
+// defaults get a key.
 func (a *Answers) servicesForSpec() map[string]bool {
 	a.Normalize()
-	var off map[string]bool
+	var out map[string]bool
 	for _, c := range a.Services {
-		if !c.On {
-			if off == nil {
-				off = make(map[string]bool)
+		if c.On != config.ServiceDefaultOn(c.ID) {
+			if out == nil {
+				out = make(map[string]bool)
 			}
-			off[c.ID] = false
+			out[c.ID] = c.On
 		}
 	}
-	return off
+	return out
 }
 
 // servicesSummary renders enabled/disabled apps for the review line.

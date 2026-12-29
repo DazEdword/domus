@@ -32,11 +32,20 @@ func ImagesMap(imgs config.Images) map[string]string {
 	return out
 }
 
+// pinDeclared is the images twin of config.ServiceDeclared: the single home
+// of "empty means unset". A manifest that predates a key (or whose value was
+// blanked) declares nothing; only a non-empty ref is the operator's. Making
+// the question explicit is what keeps upgrade from reading a reflected-empty
+// pin as a customization and rendering `image: `.
+func pinDeclared(v string) bool { return v != "" }
+
+// WithDefaultPins resolves every undeclared pin to the repo default, leaving
+// declared ones alone — the render-time twin of PlanImagePins' NewlySet.
 func WithDefaultPins(imgs config.Images) config.Images {
 	v := reflect.ValueOf(&imgs).Elem()
 	def := reflect.ValueOf(DefaultBase().Images)
 	for i := 0; i < v.NumField(); i++ {
-		if v.Field(i).String() == "" {
+		if !pinDeclared(v.Field(i).String()) {
 			v.Field(i).SetString(def.Field(i).String())
 		}
 	}
@@ -53,17 +62,10 @@ type PinChange struct {
 
 func PlanImagePins(current, baseline, defaults map[string]string) (changes []PinChange, preserved []string) {
 	for key, def := range defaults {
-		cur, present := current[key]
-		if cur == "" {
-			// ImagesMap reflects a struct, so a manifest predating a pin reads
-			// back as present-but-empty, not missing. An empty pin was never
-			// someone's customization: it is a newly bundled service whose key
-			// this file predates (or one the operator deleted, tracked below).
-			present = false
-		}
+		cur := current[key]
 		_, wasTracked := baseline[key]
 		switch {
-		case !present:
+		case !pinDeclared(cur):
 			if wasTracked { // removed by operator
 				continue
 			}
