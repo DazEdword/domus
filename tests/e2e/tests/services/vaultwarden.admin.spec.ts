@@ -14,8 +14,13 @@ test.describe("Vaultwarden admin gate", () => {
   test("unauthenticated visitors are redirected to Authelia, never the panel", async ({
     browser,
   }) => {
-    // A fresh context carries no Authelia session (unlike the bot page).
-    const context = await browser.newContext();
+    // browser.newContext() inherits the project's use.storageState (the bot's
+    // Authelia session, cookie-scoped to all of .dev.home), so an unpassed
+    // empty state here silently authenticates the "anon" visit — and the gate
+    // answers 403 instead of the portal redirect. Reset it explicitly.
+    const context = await browser.newContext({
+      storageState: { cookies: [], origins: [] },
+    });
     const page = await context.newPage();
 
     await new VaultwardenPage(page).gotoAdmin();
@@ -35,15 +40,21 @@ test.describe("Vaultwarden admin gate", () => {
   });
 
   test("admins reach the tokenless panel and its IP header matches", async ({ browser }) => {
-    const context = await browser.newContext();
+    // Same inheritance as above: without the empty state the context starts
+    // already signed in as playwright-bot and the login form never renders.
+    const context = await browser.newContext({
+      storageState: { cookies: [], origins: [] },
+    });
     const page = await context.newPage();
     const vault = new VaultwardenPage(page);
 
-    // Dev's authelia.app_policy is one_factor, and the /admin gate follows the
-    // same per-env convention as every other app, so a password session
-    // suffices here; prod renders the rule as two_factor.
-    await new AutheliaPage(page).login(FC_ADMIN.username, FC_ADMIN.password);
+    // Hit the gate first so the portal carries an ?rd= back to /admin and the
+    // post-login redirect proves the whole SSO round trip. Dev's
+    // authelia.app_policy is one_factor, and the /admin gate follows the same
+    // per-env convention as every other app, so a password session suffices
+    // here; prod renders the rule as two_factor.
     await vault.gotoAdmin();
+    await new AutheliaPage(page).login(FC_ADMIN.username, FC_ADMIN.password);
     await vault.expectPanel();
     await vault.expectIpHeaderValid();
 
