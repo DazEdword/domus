@@ -21,6 +21,7 @@ func TestNewAnswersPrefillsServicesFromExisting(t *testing.T) {
 	a := NewAnswers(existing)
 	assert.False(t, a.ServiceOn(config.ServicePhotos))
 	assert.True(t, a.ServiceOn(config.ServiceDrive), "unlisted services stay enabled")
+	assert.True(t, a.ServiceOn(config.ServicePasswords), "passwords is unlisted and ships enabled")
 
 	// SetService ignores non-selectable ids.
 	before := len(a.Services)
@@ -32,13 +33,33 @@ func TestNewAnswersPrefillsServicesFromExisting(t *testing.T) {
 	assert.False(t, a.ServiceOn(config.ServiceWiki))
 }
 
+// servicesForSpec writes only the deviations from the all-on default: a key
+// per app the family switched off, nothing for the ones that ship enabled.
 func TestServicesForSpecWritesOnlyDisabledKeys(t *testing.T) {
 	a := NewAnswers(&config.Project{})
 	assert.Nil(t, a.servicesForSpec(), "the all-on default keeps the file at the pre-selection shape")
 
 	a.SetService(config.ServicePhotos, false)
-	off := a.servicesForSpec()
-	assert.Equal(t, map[string]bool{"photos": false}, off)
+	assert.Equal(t, map[string]bool{"photos": false}, a.servicesForSpec())
+
+	// passwords takes the same rule as every other app: off writes a key,
+	// back on removes it.
+	a = NewAnswers(&config.Project{})
+	a.SetService(config.ServicePasswords, false)
+	assert.Equal(t, map[string]bool{"passwords": false}, a.servicesForSpec())
+
+	a = NewAnswers(&config.Project{Shared: config.Shared{
+		Services: map[string]bool{config.ServicePasswords: false},
+	}})
+	assert.Equal(t, map[string]bool{"passwords": false}, a.servicesForSpec())
+	a.SetService(config.ServicePasswords, true)
+	assert.Nil(t, a.servicesForSpec(), "switching it back on leaves no stale false behind")
+
+	a = NewAnswers(&config.Project{Shared: config.Shared{
+		Services: map[string]bool{config.ServicePasswords: false},
+	}})
+	a.SetService(config.ServicePhotos, false)
+	assert.Equal(t, map[string]bool{"passwords": false, "photos": false}, a.servicesForSpec())
 }
 
 func TestSpecRoundTripsServicesThroughYAML(t *testing.T) {

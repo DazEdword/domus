@@ -77,6 +77,10 @@ var Catalog = []Entry{
 		Description: "KitchenOwl: shared shopping lists.",
 		Containers:  []string{"kitchenowl-back", "kitchenowl-web"},
 		Needs:       []string{"postgres"}, Subdomains: []string{"shopping"}},
+	{ID: config.ServicePasswords, Name: "Passwords", Kind: EntryApp,
+		Description: "Vaultwarden: Bitwarden-compatible vault. SSO login only, and a lost master password cannot be recovered.",
+		Containers:  []string{"vaultwarden"},
+		Needs:       []string{"postgres"}, Subdomains: []string{"passwords"}},
 }
 
 // EntryByID finds a catalog row by id.
@@ -156,8 +160,7 @@ func toSelection(choices []ServiceChoice) map[string]bool {
 }
 
 func serviceChoice(services map[string]bool, id string) bool {
-	on, ok := services[id]
-	return !ok || on
+	return config.ServiceEnabled(services, id)
 }
 
 // ActiveServices returns required, enabled, and implied infra entry ids.

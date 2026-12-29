@@ -535,6 +535,7 @@ re-syncs the generated tree without touching it. `internal/config/validate.go` m
 | affine                | Wiki / knowledge base                        |
 | firefly-app / cron    | Personal finance                             |
 | kitchenowl-web / back | Shopping lists & meal planning               |
+| vaultwarden           | Password vault (SSO-only login)              |
 | radicale              | CalDAV/CardDAV server                        |
 | postgres              | Shared database (VectorChord)                |
 | valkey                | Redis-compatible cache                       |

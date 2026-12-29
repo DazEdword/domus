@@ -77,6 +77,12 @@ KITCHENOWL_FRONT_URL={{ .Cfg.URL "shopping" }}
 KITCHENOWL_OIDC_ISSUER={{ .Cfg.URL "auth" }}
 KITCHENOWL_OIDC_CLIENT_ID=kitchenowl
 
+{{ if .Cfg.Enabled "passwords" -}}
+VAULTWARDEN_DOMAIN={{ .Cfg.URL "passwords" }}
+VAULTWARDEN_OIDC_ISSUER={{ .Cfg.URL "auth" }}
+VAULTWARDEN_OIDC_CLIENT_ID=vaultwarden
+VAULTWARDEN_LOG_LEVEL={{ .Cfg.LogLevel }}
+{{ end }}
 # Feature Flags
 ENABLE_DIAGNOSTICS={{ boolStr .Cfg.DebugFeatures }}
 ENABLE_DEBUG_ENDPOINTS={{ boolStr .Cfg.DebugFeatures }}

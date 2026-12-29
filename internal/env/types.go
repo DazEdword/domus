@@ -219,6 +219,8 @@ type Secrets struct {
 	KitchenowlDBPassword  string `json:"KITCHENOWL_DB_PASSWORD"`
 	KitchenowlJWTSecret   string `json:"KITCHENOWL_JWT_SECRET"`
 	KitchenowlOIDCSecret  string `json:"KITCHENOWL_OIDC_SECRET"`
+	VaultwardenDBPassword string `json:"VAULTWARDEN_DB_PASSWORD"`
+	VaultwardenOIDCSecret string `json:"VAULTWARDEN_OIDC_SECRET"`
 	GrafanaAdminUser      string `json:"GRAFANA_ADMIN_USER"`
 	GrafanaAdminPassword  string `json:"GRAFANA_ADMIN_PASSWORD"`
 }

@@ -60,6 +60,7 @@ func DefaultBase() config.Shared {
 			Firefly:        "fireflyiii/core:version-6.7.21",
 			KitchenOwlWeb:  "tombursch/kitchenowl-web:v0.9.1",
 			KitchenOwlBack: "tombursch/kitchenowl-backend:v0.9.1",
+			Vaultwarden:    "vaultwarden/server:1.38.0",
 			Restic:         "restic/restic:0.20.0",
 			Alpine:         "alpine:3.25.1",
 			Mailpit:        "axllent/mailpit:v1.35.1",

@@ -35,28 +35,45 @@ const DefaultTimezone = "Etc/UTC"
 type Shared struct {
 	Branding Branding `yaml:"branding"`
 	Images   Images   `yaml:"images"`
-	// Subdomains maps a service key to its hostname label across all environments.
+	// Subdomains maps a service key to its hostname label.
 	Subdomains map[string]string `yaml:"subdomains"`
-	// Services enables optional apps project-wide; absent or true means enabled.
+	// Services selects optional apps; absent means enabled.
 	Services map[string]bool `yaml:"services,omitempty"`
-	// Timezone is TZ for infrastructure containers and fallback for AppTimezone.
+	// Timezone is the infrastructure TZ and the AppTimezone fallback.
 	Timezone string        `yaml:"timezone"`
 	Postgres PostgresBlock `yaml:"postgres"`
 	Authelia AutheliaBlock `yaml:"authelia"`
 	Redis    RedisBlock    `yaml:"redis"`
 	Seafile  SeafileBlock  `yaml:"seafile"`
 	Backup   BackupShared  `yaml:"backup"`
-	// AppTimezone is TZ for user-facing apps and their schedulers.
+	// AppTimezone is the TZ for user-facing apps.
 	AppTimezone string `yaml:"app_timezone"`
 }
 
-// resolveDefaults fills timezone fallbacks (explicit > Timezone > UTC).
+// resolveDefaults fills timezone fallbacks (explicit > Timezone > UTC) and
+// backfills the canonical hostname label for every enabled service a
+// pre-dating file lacks. Absent means enabled, so the label rides the same
+// rule; a disabled service gets none.
 func (s *Shared) resolveDefaults() {
 	if s.Timezone == "" {
 		s.Timezone = DefaultTimezone
 	}
 	if s.AppTimezone == "" {
 		s.AppTimezone = s.Timezone
+	}
+	for id, owned := range selectableServices {
+		if !ServiceEnabled(s.Services, id) {
+			continue
+		}
+		for _, key := range owned {
+			if _, ok := s.Subdomains[key]; ok {
+				continue
+			}
+			if s.Subdomains == nil {
+				s.Subdomains = make(map[string]string)
+			}
+			s.Subdomains[key] = key
+		}
 	}
 }
 
@@ -98,6 +115,7 @@ type Images struct {
 	Firefly        string `yaml:"firefly"`
 	KitchenOwlWeb  string `yaml:"kitchenowl_web"`
 	KitchenOwlBack string `yaml:"kitchenowl_back"`
+	Vaultwarden    string `yaml:"vaultwarden"`
 	Restic         string `yaml:"restic"`
 	Alpine         string `yaml:"alpine"`
 	Mailpit        string `yaml:"mailpit"`

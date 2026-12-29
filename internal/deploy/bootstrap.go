@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -100,6 +101,9 @@ func Steps(cfg *config.Deployment) []Step {
 	if cfg == nil || cfg.Enabled(config.ServicePhotos) {
 		steps = append(steps, stepPhotosAdmin())
 	}
+	if cfg == nil || cfg.Enabled(config.ServicePasswords) {
+		steps = append(steps, stepVaultwardenSSO())
+	}
 	if cfg == nil || cfg.Restic.Enabled {
 		steps = append(steps, stepBackupInit())
 	}
@@ -130,6 +134,9 @@ func expectedPGDatabases(d StepDeps) []string {
 	}
 	if enabled(config.ServiceShopping) && d.Vault["KITCHENOWL_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "kitchenowl")
+	}
+	if enabled(config.ServicePasswords) && d.Vault["VAULTWARDEN_DB_PASSWORD"] != "" {
+		dbs = append(dbs, "vaultwarden")
 	}
 	return dbs
 }
@@ -531,6 +538,70 @@ func stepSeafileRestart() Step {
 				return fmt.Errorf("seafile restarted but %s still answers %s behind the proxy — check 'domus deploy logs seafile'", url, check.Answer())
 			}
 			return nil
+		},
+	}
+}
+
+// vaultSSOProbe runs inside the vault container. It reuses the exact request an
+// SSO login makes — discover the authority named by SSO_AUTHORITY — so it is a
+// verdict on the login path, not on some parallel check. The image ships curl,
+// and Vaultwarden re-discovers per login, so a yes here means a login can work.
+const vaultSSOProbe = `curl -fsS -o /dev/null "$SSO_AUTHORITY/.well-known/openid-configuration" 2>/dev/null && echo yes || echo no`
+
+func probeVaultwardenSSO(ctx context.Context, d StepDeps) (bool, error) {
+	if d.Exec == nil {
+		return false, errors.New("vaultwarden-sso: no exec seam")
+	}
+	out, err := d.Exec(ctx, "vaultwarden", []string{"sh", "-c", vaultSSOProbe})
+	if err != nil {
+		return false, fmt.Errorf("vaultwarden probe failed (is the container up?) — %s", strings.TrimSpace(err.Error()))
+	}
+	switch answer := strings.TrimSpace(out); answer {
+	case "yes":
+		return true, nil
+	case "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("vaultwarden probe: unreadable answer %q", answer)
+	}
+}
+
+func stepVaultwardenSSO() Step {
+	return Step{
+		ID: "vaultwarden-sso", Service: "passwords", Title: "Verify the vault reaches its SSO authority",
+		Guidance: "Vaultwarden logs nobody in until it can fetch the OIDC discovery document " +
+			"from its authority, and it does that over TLS from inside its own container. Under " +
+			"`tls: internal` (dev) that means the Caddy certificate has to be in the vault's trust " +
+			"store — the dev overlay imports it at container start, so restarting the service " +
+			"re-runs the import once Caddy has minted the root. By hand: domus deploy shell " +
+			"vaultwarden -e <env> → curl -fsS \"$SSO_AUTHORITY/.well-known/openid-configuration\".",
+		Done: probeVaultwardenSSO,
+		Run: func(ctx context.Context, d StepDeps) error {
+			if d.RestartService == nil {
+				return errors.New("vaultwarden-sso: no restart seam")
+			}
+			if err := d.RestartService(ctx, "vaultwarden"); err != nil {
+				return err
+			}
+			deadline := time.Now().Add(stepVerifyGrace)
+			for {
+				ok, err := probeVaultwardenSSO(ctx, d)
+				if err != nil {
+					return err
+				}
+				if ok {
+					return nil
+				}
+				if time.Now().After(deadline) || ctx.Err() != nil {
+					return fmt.Errorf("vaultwarden restarted but it still cannot reach its SSO authority — " +
+						"check the auth hostname, the Authelia container, and 'domus deploy logs vaultwarden'")
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(verifyBeat):
+				}
+			}
 		},
 	}
 }

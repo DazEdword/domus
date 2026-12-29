@@ -230,6 +230,8 @@ func TestToEnvVarsAllFields(t *testing.T) {
 			KitchenowlDBPassword:  "kitchenowl_db_secret",
 			KitchenowlJWTSecret:   "kitchenowl_jwt_secret",
 			KitchenowlOIDCSecret:  "kitchenowl_oidc_secret",
+			VaultwardenDBPassword: "vaultwarden_db_secret",
+			VaultwardenOIDCSecret: "vaultwarden_oidc_secret",
 			GrafanaAdminUser:      "admin",
 			GrafanaAdminPassword:  "grafana_secret",
 		},
@@ -294,15 +296,17 @@ func TestToEnvVarsAllFields(t *testing.T) {
 	assert.Equal(t, "kitchenowl_db_secret", envVars["KITCHENOWL_DB_PASSWORD"])
 	assert.Equal(t, "kitchenowl_jwt_secret", envVars["KITCHENOWL_JWT_SECRET"])
 	assert.Equal(t, "kitchenowl_oidc_secret", envVars["KITCHENOWL_OIDC_SECRET"])
+	assert.Equal(t, "vaultwarden_db_secret", envVars["VAULTWARDEN_DB_PASSWORD"])
+	assert.Equal(t, "vaultwarden_oidc_secret", envVars["VAULTWARDEN_OIDC_SECRET"])
 	assert.Equal(t, "admin", envVars["GRAFANA_ADMIN_USER"])
 	assert.Equal(t, "grafana_secret", envVars["GRAFANA_ADMIN_PASSWORD"])
 
 	// Verify total count
 	// Config fields: 20 (Domain: 3, SMTP: 6, Redis: 3, Postgres: 3, Restic: 5)
-	// Secrets fields: 33
+	// Secrets fields: 35
 	// Overlapping fields (secrets override config): 6 (POSTGRES_PASSWORD, SMTP_PASSWORD, REDIS_PASSWORD, RESTIC_PASSWORD, B2_ACCOUNT_ID, B2_ACCOUNT_KEY)
-	// Total unique: 20 + 33 - 6 = 47
-	assert.Equal(t, 47, len(envVars), "Expected exactly 47 unique environment variables")
+	// Total unique: 20 + 35 - 6 = 49
+	assert.Equal(t, 49, len(envVars), "Expected exactly 49 unique environment variables")
 }
 
 func TestToEnvVarsEmptyConfig(t *testing.T) {

@@ -106,6 +106,8 @@ func TestSeedsMatchHistoricalKnowledge(t *testing.T) {
 		"SEAFILE_OIDC_SECRET":      {SeedLongSecret, "", false, true},
 		"AFFINE_OIDC_SECRET":       {SeedLongSecret, "", false, true},
 		"KITCHENOWL_OIDC_SECRET":   {SeedLongSecret, "", false, true},
+		"VAULTWARDEN_DB_PASSWORD":  {SeedGenerated, "", false, true},
+		"VAULTWARDEN_OIDC_SECRET":  {SeedLongSecret, "", false, true},
 		"IMMICH_DB_PASSWORD":       {SeedGenerated, "", false, true},
 		"IMMICH_JWT_SECRET":        {SeedGenerated, "", false, true},
 		"SEAFILE_DB_ROOT_PASSWORD": {SeedGenerated, "", false, true},
@@ -154,6 +156,7 @@ func TestServiceGatedSecrets(t *testing.T) {
 	p := &config.Project{Shared: config.Shared{Services: map[string]bool{
 		config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
 		config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+		config.ServicePasswords: false,
 	}}, Environments: map[string]config.Deployment{"dev": {}}}
 	p.ApplySharedSelection()
 	allOffDeployment := p.Environments["dev"]
@@ -175,6 +178,7 @@ func TestServiceGatedSecrets(t *testing.T) {
 		"AFFINE_DB_PASSWORD", "AFFINE_OIDC_SECRET",
 		"FIREFLY_DB_PASSWORD", "FIREFLY_APP_KEY", "FIREFLY_CRON_TOKEN",
 		"KITCHENOWL_DB_PASSWORD", "KITCHENOWL_JWT_SECRET", "KITCHENOWL_OIDC_SECRET",
+		"VAULTWARDEN_DB_PASSWORD", "VAULTWARDEN_OIDC_SECRET",
 		"REDIS_PASSWORD",
 	} {
 		assert.Truef(t, on[key], "%s is required when all apps run", key)

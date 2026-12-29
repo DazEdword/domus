@@ -76,6 +76,13 @@ services:
       - firefly_upload_restored:/var/www/html/storage/upload
 {{- end }}
 
+{{- if .Cfg.Enabled "passwords" }}
+
+  vaultwarden:
+    volumes:
+      - vaultwarden_data_restored:/data
+{{- end }}
+
   restic-scheduler:
     volumes:
 {{- if .Cfg.Enabled "photos" }}
@@ -98,6 +105,9 @@ services:
 {{- if .Cfg.Enabled "accounting" }}
       - firefly_upload_restored:/data/firefly_upload:ro
 {{- end }}
+{{- if .Cfg.Enabled "passwords" }}
+      - vaultwarden_data_restored:/data/vaultwarden:ro
+{{- end }}
       - db_dumps_restored:/data/db_dumps
 
 volumes:
@@ -112,4 +122,5 @@ volumes:
   affine_storage_restored:
   affine_config_restored:
   firefly_upload_restored:
+  vaultwarden_data_restored:
   db_dumps_restored:

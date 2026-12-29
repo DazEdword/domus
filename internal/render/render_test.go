@@ -324,7 +324,6 @@ func TestAutheliaConfigPerEnvironment(t *testing.T) {
 			},
 			notWant: []string{
 				"startup_check_address",
-				`"group:admin"`,
 				`env "AUTHELIA_DB_PASSWORD"`,
 				"require_special: true",
 			},
@@ -340,7 +339,9 @@ func TestAutheliaConfigPerEnvironment(t *testing.T) {
 				"algorithm: sha256",
 				`issuer: "Homelab"`,
 			},
-			notWant: []string{"tls internal", `"group:admin"`, "disable_starttls", "policy: two_factor"},
+			// The vault's /admin gate is the only two_factor rule below prod's
+			// portal rules, and no rule pairs admin with family here.
+			notWant: []string{"tls internal", `- "group:family"`, "disable_starttls"},
 		},
 		{
 			env:  "prod",
@@ -536,6 +537,7 @@ func TestDisabledServicesAreAbsentFromRenderedDeployTree(t *testing.T) {
 	allOff := map[string]bool{
 		config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
 		config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+		config.ServicePasswords: false,
 	}
 	svc := projectWithServices(t, allOff)
 
@@ -547,10 +549,10 @@ func TestDisabledServicesAreAbsentFromRenderedDeployTree(t *testing.T) {
 	appServices := []string{
 		"radicale", "immich-server", "immich-machine-learning", "seafile", "seafile-db",
 		"affine-migration", "affine", "firefly-app", "firefly-cron",
-		"kitchenowl-back", "kitchenowl-web", "valkey",
+		"kitchenowl-back", "kitchenowl-web", "vaultwarden", "valkey",
 	}
 	domains := map[string]string{"dev": "dev.test", "homelab": "homelab.test", "prod": "prod.test"}
-	hostKeys := []string{"calendar", "contacts", "photos", "drive", "wiki", "accounting", "shopping"}
+	hostKeys := []string{"calendar", "contacts", "photos", "drive", "wiki", "accounting", "shopping", "passwords"}
 
 	for _, env := range []string{"dev", "homelab", "prod"} {
 		t.Run(env, func(t *testing.T) {
@@ -577,7 +579,7 @@ func TestDisabledServicesAreAbsentFromRenderedDeployTree(t *testing.T) {
 			}
 			authelia := string(files[autheliaPath])
 			require.NotEmpty(t, authelia)
-			for _, client := range []string{"client_id: immich", "client_id: seafile", "client_id: affine", "client_id: kitchenowl"} {
+			for _, client := range []string{"client_id: immich", "client_id: seafile", "client_id: affine", "client_id: kitchenowl", "client_id: vaultwarden"} {
 				assert.NotContains(t, authelia, client)
 			}
 			for _, key := range hostKeys {
@@ -592,27 +594,215 @@ func TestDisabledServicesAreAbsentFromRenderedDeployTree(t *testing.T) {
 
 			preBackup := string(files["deploy/configs/backup/pre-backup.sh"])
 			assert.Contains(t, preBackup, "dump_pg authelia")
-			for _, absent := range []string{"dump_pg immich", "dump_pg affine", "dump_pg firefly", "dump_pg kitchenowl", "dump_mysql"} {
+			for _, absent := range []string{"dump_pg immich", "dump_pg affine", "dump_pg firefly", "dump_pg kitchenowl", "dump_pg vaultwarden", "dump_mysql"} {
 				assert.NotContainsf(t, preBackup, absent, "pre-backup still carries %s", absent)
 			}
 
 			runBackup := string(files["deploy/configs/backup/run-backup.sh"])
 			assert.Contains(t, runBackup, `EXPECTED_PATHS="/data/postgres /data/db_dumps"`)
 			backupList := runBackup[strings.Index(runBackup, "restic backup \\"):]
-			for _, path := range []string{"/data/immich", "/data/radicale", "/data/seafile", "/data/affine", "/data/firefly_upload", "/data/kitchenowl"} {
+			for _, path := range []string{"/data/immich", "/data/radicale", "/data/seafile", "/data/affine", "/data/firefly_upload", "/data/kitchenowl", "/data/vaultwarden"} {
 				assert.NotContainsf(t, backupList, path, "run-backup still snapshots %s", path)
 			}
 		})
 	}
 
 	restore := string(filesFor(t, svc, "dev")["deploy/docker/docker-compose.dev.restore.yml"])
-	for _, service := range []string{"immich-server", "seafile", "seafile-db", "affine", "affine-migration", "radicale", "firefly-app"} {
+	for _, service := range []string{"immich-server", "seafile", "seafile-db", "affine", "affine-migration", "radicale", "firefly-app", "vaultwarden"} {
 		assert.NotContainsf(t, restore, "\n  "+service+":\n", "restore overlay still declares %s", service)
 	}
-	for _, path := range []string{"/data/immich", "/data/radicale", "/data/seafile", "/data/affine", "/data/firefly_upload"} {
+	for _, path := range []string{"/data/immich", "/data/radicale", "/data/seafile", "/data/affine", "/data/firefly_upload", "/data/vaultwarden"} {
 		assert.NotContainsf(t, restore, path, "restore restic mounts still include %s", path)
 	}
 	assert.Contains(t, restore, "/data/postgres:ro", "shared postgres data stays restorable")
+}
+
+// TestVaultwardenRendersTheWholeContract is the counterpart of the disable
+// checks: the vault ships enabled, so the plain fixture must produce every
+// piece of its contract, because a half-rendered vault is either broken (no
+// client, no database) or open (no gate). Each assertion is a seam another
+// file could silently miss.
+func TestVaultwardenRendersTheWholeContract(t *testing.T) {
+	svc := repoTemplatesService(t)
+
+	base := string(filesFor(t, svc, "prod")["deploy/docker/docker-compose.yml"])
+	for _, w := range []string{
+		"  vaultwarden:\n    image: registry.example/testproject/vaultwarden:1.38.0-test",
+		"- vaultwarden_data:/data",
+		"- DOMAIN=${VAULTWARDEN_DOMAIN}",
+		"- SSO_ENABLED=true",
+		"- SSO_ONLY=true",
+		"- SSO_AUTHORITY=${VAULTWARDEN_OIDC_ISSUER}",
+		"- SSO_CLIENT_ID=${VAULTWARDEN_OIDC_CLIENT_ID}",
+		"- SSO_CLIENT_SECRET=${VAULTWARDEN_OIDC_SECRET}",
+		"- SSO_SCOPES=email profile offline_access",
+		"- SIGNUPS_ALLOWED=false",
+		"- DISABLE_ICON_DOWNLOAD=true",
+		"- DISABLE_ADMIN_TOKEN=true",
+		"- DATABASE_URL=postgresql://vaultwarden:${VAULTWARDEN_DB_PASSWORD}@postgres:5432/vaultwarden",
+		"- VAULTWARDEN_DB_PASSWORD=${VAULTWARDEN_DB_PASSWORD}",
+		"- VAULTWARDEN_OIDC_SECRET=${VAULTWARDEN_OIDC_SECRET}",
+		"- vaultwarden_data:/data/vaultwarden:ro",
+		"  vaultwarden_data:",
+	} {
+		assert.Contains(t, base, w)
+	}
+	// Tokenless admin means no secret of its own: an ADMIN_TOKEN here would be a
+	// second, unrotated path into the panel.
+	assert.NotContains(t, base, "- ADMIN_TOKEN=")
+
+	for _, env := range []string{"homelab", "prod"} {
+		override := string(filesFor(t, svc, env)["deploy/docker/docker-compose."+env+".yml"])
+		assert.Contains(t, override, "  vaultwarden:\n    restart: unless-stopped")
+		assert.Contains(t, override, "vaultwarden_data:/data/vaultwarden:ro")
+	}
+
+	dev := string(filesFor(t, svc, "dev")["deploy/docker/docker-compose.dev.yml"])
+	assert.Contains(t, dev, `"127.0.0.1:8091:80"`)
+	// Dev's OIDC authority sits behind Caddy's private CA: without the import the
+	// first SSO login dies at 503 and nothing else notices.
+	assert.Contains(t, dev, "update-ca-certificates")
+	restore := string(filesFor(t, svc, "dev")["deploy/docker/docker-compose.dev.restore.yml"])
+	assert.Contains(t, restore, "vaultwarden_data_restored:/data")
+	assert.Contains(t, restore, "vaultwarden_data_restored:/data/vaultwarden:ro")
+
+	domains := map[string]string{"dev": "dev.test", "homelab": "homelab.test", "prod": "prod.test"}
+	for env, domain := range domains {
+		caddy := string(filesFor(t, svc, env)["deploy/configs/caddy/Caddyfile."+env])
+		for _, w := range []string{
+			"http://passwords." + domain,
+			"https://passwords." + domain,
+			"@admin path /admin /admin/*",
+			"forward_auth @admin authelia:9091",
+			"reverse_proxy vaultwarden:80",
+		} {
+			assert.Containsf(t, caddy, w, "%s Caddyfile", env)
+		}
+		// The gate is a prefix, never the host: vault clients carry their own
+		// tokens and an ungated reverse_proxy is the point.
+		site := caddy[strings.Index(caddy, "https://passwords."+domain):]
+		assert.NotContainsf(t, site, "forward_auth authelia:9091", "%s gates the whole vault host", env)
+
+		path := "deploy/configs/authelia/configuration." + env + ".yml"
+		if env == "dev" {
+			path = "deploy/configs/authelia/configuration.yml"
+		}
+		authelia := string(filesFor(t, svc, env)[path])
+		for _, w := range []string{
+			`- domain: passwords.` + domain + `
+      resources:
+        - "^/admin(/.*)?$"
+      policy: two_factor
+      subject:
+        - "group:admin"`,
+			"- client_id: vaultwarden",
+			`client_secret: '{{ env "VAULTWARDEN_OIDC_SECRET" }}'`,
+			"require_pkce: true",
+			"pkce_challenge_method: S256",
+			"- https://passwords." + domain + "/identity/connect/oidc-signin",
+			"- offline_access",
+		} {
+			assert.Containsf(t, authelia, w, "%s authelia", env)
+		}
+
+		dotenv := string(filesFor(t, svc, env)["deploy/env/.env."+env])
+		assert.Contains(t, dotenv, "VAULTWARDEN_DOMAIN=https://passwords."+domain)
+		assert.Contains(t, dotenv, "VAULTWARDEN_OIDC_ISSUER=https://auth."+domain)
+		assert.Contains(t, dotenv, "VAULTWARDEN_LOG_LEVEL")
+	}
+}
+
+// TestVaultwardenPinBackfilledWhenManifestPredatesIt is the existing-install
+// regression: a project.yaml whose images block predates the vault (key
+// absent, so it loads as "") must not render `image: ` into the compose.
+// Rendering falls back to this build's default pin — the same empty-means-
+// unset rule the validator applies — and 'domus upgrade' writes it back.
+func TestVaultwardenPinBackfilledWhenManifestPredatesIt(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var proj config.Project
+	require.NoError(t, yaml.Unmarshal(fixture, &proj))
+	proj.Shared.Images.Vaultwarden = ""
+	raw, err := yaml.Marshal(&proj)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `vaultwarden: ""`, "the blank survives the re-encode")
+
+	svc := serviceWithConfig(t, raw)
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		compose := string(filesFor(t, svc, env)["deploy/docker/docker-compose.yml"])
+		assert.Containsf(t, compose, "  vaultwarden:\n    image: "+project.DefaultBase().Images.Vaultwarden,
+			"%s: the unset pin renders this build's default", env)
+		assert.NotContainsf(t, compose, "\n    image: \n", env, "no empty image line anywhere")
+	}
+
+	initScript := string(filesFor(t, svc, "prod")["deploy/configs/postgresql/init-databases.sh"])
+	assert.Contains(t, initScript, `EXPECTED_DBS="authelia immich affine vaultwarden"`)
+	assert.Contains(t, initScript, "CREATE ROLE vaultwarden WITH LOGIN PASSWORD")
+	assert.Contains(t, initScript, "CREATE DATABASE vaultwarden OWNER vaultwarden")
+
+	preBackup := string(filesFor(t, svc, "prod")["deploy/configs/backup/pre-backup.sh"])
+	assert.Contains(t, preBackup, "dump_pg vaultwarden")
+	runBackup := string(filesFor(t, svc, "prod")["deploy/configs/backup/run-backup.sh"])
+	assert.Contains(t, runBackup, `/data/vaultwarden /data/db_dumps"`)
+	assert.Contains(t, runBackup, "  /data/vaultwarden \\")
+
+	// The dump precedes the volume read; the scripts say why.
+	assert.Contains(t, preBackup, "run-backup.sh dumps (step 1) before restic reads")
+}
+
+// TestPreVaultUpgradeRendersTheWholeVault pins the load-time hostname backfill
+// at the render seam: a file predating the vault (no passwords subdomain key,
+// no services key) must come out with the same coherent contract as one that
+// declares it. An empty VAULTWARDEN_DOMAIN — a hostless Caddy site, a
+// hostless redirect_uri — is the failure this guards.
+func TestPreVaultUpgradeRendersTheWholeVault(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "testproject.yaml"))
+	require.NoError(t, err)
+	var proj config.Project
+	require.NoError(t, yaml.Unmarshal(fixture, &proj))
+	delete(proj.Shared.Subdomains, "passwords")
+	raw, err := yaml.Marshal(&proj)
+	require.NoError(t, err)
+	svc := serviceWithConfig(t, raw)
+
+	for env, domain := range map[string]string{"dev": "dev.test", "homelab": "homelab.test", "prod": "prod.test"} {
+		files := filesFor(t, svc, env)
+
+		dotenv := string(files["deploy/env/.env."+env])
+		assert.Containsf(t, dotenv, "VAULTWARDEN_DOMAIN=https://passwords."+domain, "%s .env", env)
+		assert.NotContainsf(t, dotenv, "VAULTWARDEN_DOMAIN=\n", "%s .env keeps no empty value", env)
+
+		caddy := string(files["deploy/configs/caddy/Caddyfile."+env])
+		assert.Containsf(t, caddy, "https://passwords."+domain+" {", "%s Caddyfile", env)
+
+		path := "deploy/configs/authelia/configuration." + env + ".yml"
+		if env == "dev" {
+			path = "deploy/configs/authelia/configuration.yml"
+		}
+		assert.Containsf(t, string(files[path]),
+			"- https://passwords."+domain+"/identity/connect/oidc-signin", "%s authelia redirect", env)
+	}
+}
+
+// TestVaultwardenDisabledMeansNoVault is the disable guarantee: a project that
+// turns the service off renders no vault at all — no hostname, no client, no
+// secret reference — while everything else stays intact.
+func TestVaultwardenDisabledMeansNoVault(t *testing.T) {
+	svc := projectWithServices(t, map[string]bool{config.ServicePasswords: false})
+	for _, env := range []string{"dev", "homelab", "prod"} {
+		files := filesFor(t, svc, env)
+		base := string(files["deploy/docker/docker-compose.yml"])
+		assert.NotContains(t, base, "\n  vaultwarden:\n", "the vault service is not declared")
+		assert.NotContains(t, base, "SSO_ENABLED")
+		assert.NotContains(t, base, "VAULTWARDEN_DB_PASSWORD=")
+		// The named volume stays declared on purpose: toggling the service off
+		// must not delete the vault a family already stored passwords in.
+		assert.Contains(t, base, "  vaultwarden_data:\n")
+		assert.NotContains(t, string(files["deploy/configs/authelia/configuration."+env+".yml"]), "vaultwarden")
+		assert.NotContains(t, string(files["deploy/configs/caddy/Caddyfile."+env]), "passwords."+env)
+		assert.NotContains(t, string(files["deploy/configs/postgresql/init-databases.sh"]), "vaultwarden")
+		assert.NotContains(t, string(files["deploy/configs/backup/pre-backup.sh"]), "vaultwarden")
+	}
 }
 
 func filesFor(t *testing.T, svc *Service, env string) map[string][]byte {
@@ -649,7 +839,7 @@ func TestDisablingOneServiceLeavesTheRestRendered(t *testing.T) {
 
 			initScript := string(files["deploy/configs/postgresql/init-databases.sh"])
 			assert.NotContains(t, initScript, "IMMICH_DB_PASSWORD")
-			assert.Contains(t, initScript, `EXPECTED_DBS="authelia affine"`, "wiki still needs its database")
+			assert.Contains(t, initScript, `EXPECTED_DBS="authelia affine vaultwarden"`, "wiki and the default vault keep their databases")
 
 			runBackup := string(files["deploy/configs/backup/run-backup.sh"])
 			assert.NotContains(t, runBackup, "/data/immich")

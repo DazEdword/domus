@@ -43,7 +43,7 @@
 
 {{ end -}}
 # Redirect all HTTP to HTTPS
-http://{{ .Cfg.Subdomain "auth" }}.{{ $dom }}{{ if .Cfg.Enabled "calendar" }}, http://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "photos" }}, http://{{ .Cfg.Subdomain "photos" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "drive" }}, http://{{ .Cfg.Subdomain "drive" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "wiki" }}, http://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "accounting" }}, http://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "shopping" }}, http://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }}{{ end }}{{ range $name, $svc := .Cfg.ExternalServices }}, http://{{ $svc.Subdomain }}.{{ $dom }}{{ end }} {
+http://{{ .Cfg.Subdomain "auth" }}.{{ $dom }}{{ if .Cfg.Enabled "calendar" }}, http://{{ .Cfg.Subdomain "calendar" }}.{{ $dom }}, http://{{ .Cfg.Subdomain "contacts" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "photos" }}, http://{{ .Cfg.Subdomain "photos" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "drive" }}, http://{{ .Cfg.Subdomain "drive" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "wiki" }}, http://{{ .Cfg.Subdomain "wiki" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "accounting" }}, http://{{ .Cfg.Subdomain "accounting" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "shopping" }}, http://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }}{{ end }}{{ if .Cfg.Enabled "passwords" }}, http://{{ .Cfg.Subdomain "passwords" }}.{{ $dom }}{{ end }}{{ range $name, $svc := .Cfg.ExternalServices }}, http://{{ $svc.Subdomain }}.{{ $dom }}{{ end }} {
   redir https://{host}{uri} {{ if $internal }}302{{ else }}301{{ end }}
 }
 
@@ -289,6 +289,21 @@ https://{{ .Cfg.Subdomain "shopping" }}.{{ $dom }} {
     header_up -Authorization
   }
   reverse_proxy @api kitchenowl-web:8080
+}
+{{- end }}
+{{- if .Cfg.Enabled "passwords" }}
+
+https://{{ .Cfg.Subdomain "passwords" }}.{{ $dom }} {
+{{ if $internal }}  tls internal
+{{ else }}  import header_security
+{{ end }}
+  # vaultwarden's configuration may disable tokens, we rely on Authelia to gate the admin console and the API endpoints
+  @admin path /admin /admin/*
+  forward_auth @admin authelia:9091 {
+    uri /api/authz/forward-auth
+  }
+
+  reverse_proxy vaultwarden:80
 }
 {{- end }}
 {{ range $name, $svc := .Cfg.ExternalServices }}

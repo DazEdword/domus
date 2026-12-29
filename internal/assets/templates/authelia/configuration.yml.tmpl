@@ -73,6 +73,15 @@ access_control:
   rules:
     - domain: {{ .Cfg.Host "auth" }}
       policy: bypass
+{{- if .Cfg.Enabled "passwords" }}
+    # Vaultwarden's admin console enabled for admins only (without tokens, controlled by Authelia roles)
+    - domain: {{ .Cfg.Host "passwords" }}
+      resources:
+        - "^/admin(/.*)?$"
+      policy: two_factor
+      subject:
+        - "group:admin"
+{{- end }}
 
 {{ if $internal }}{{ if or (.Cfg.Enabled "calendar") (.Cfg.Enabled "photos") (.Cfg.Enabled "drive") (.Cfg.Enabled "wiki") (.Cfg.Enabled "accounting") (.Cfg.Enabled "shopping") }}    - domain:
 {{ if .Cfg.Enabled "calendar" }}        - {{ .Cfg.Host "calendar" }}
@@ -122,7 +131,7 @@ identity_providers:
         - token
         - revocation
         - userinfo
-{{ if or (.Cfg.Enabled "photos") (.Cfg.Enabled "drive") (.Cfg.Enabled "wiki") (.Cfg.Enabled "accounting") (.Cfg.Enabled "shopping") }}    clients:
+{{ if or (.Cfg.Enabled "photos") (.Cfg.Enabled "drive") (.Cfg.Enabled "wiki") (.Cfg.Enabled "accounting") (.Cfg.Enabled "shopping") (.Cfg.Enabled "passwords") }}    clients:
 {{ if .Cfg.Enabled "photos" }}      - client_id: immich
         client_name: Immich Photos
         client_secret: '{{ envRef "IMMICH_OIDC_SECRET" }}'
@@ -187,6 +196,27 @@ identity_providers:
           - openid
           - profile
           - email
+        userinfo_signed_response_alg: none
+{{ end }}{{ if .Cfg.Enabled "passwords" }}
+      - client_id: vaultwarden
+        client_name: Vaultwarden Passwords
+        client_secret: '{{ envRef "VAULTWARDEN_OIDC_SECRET" }}'
+        public: false
+        authorization_policy: {{ .Cfg.Authelia.AppPolicy }}
+        token_endpoint_auth_method: client_secret_basic
+        consent_mode: implicit
+        require_pkce: true
+        pkce_challenge_method: S256
+        grant_types:
+          - authorization_code
+          - refresh_token
+        redirect_uris:
+          - {{ .Cfg.URL "passwords" }}/identity/connect/oidc-signin
+        scopes:
+          - openid
+          - profile
+          - email
+          - offline_access
         userinfo_signed_response_alg: none
 {{ end }}{{ end }}
 password_policy:

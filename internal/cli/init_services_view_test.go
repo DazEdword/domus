@@ -81,14 +81,14 @@ func TestServicesPageListsOptionalAppsAndAuthHostname(t *testing.T) {
 	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
 	p := testServicesPage(t, a)
 
-	require.Len(t, p.rows, 7, "optional apps plus the auth hostname row")
+	require.Len(t, p.rows, 8, "optional apps plus the auth hostname row")
 	assert.Equal(t, []string{
-		"Calendar & Contacts", "Photos", "Drive", "Wiki", "Accounting", "Shopping", "Auth portal", "▶ Continue",
+		"Calendar & Contacts", "Photos", "Drive", "Wiki", "Accounting", "Shopping", "Passwords", "Auth portal", "▶ Continue",
 	}, cellColumn(p.table.Rows(), 0))
 	assert.Equal(t, []string{
-		"calendar, contacts", "photos", "drive", "wiki", "accounting", "shopping", "auth", "",
+		"calendar, contacts", "photos", "drive", "wiki", "accounting", "shopping", "passwords", "auth", "",
 	}, cellColumn(p.table.Rows(), 1))
-	assert.Equal(t, []string{"Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "always", ""},
+	assert.Equal(t, []string{"Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "always", ""},
 		cellColumn(p.table.Rows(), 3))
 }
 
@@ -223,8 +223,8 @@ func TestServicesPageEditAuthHostname(t *testing.T) {
 	a := project.NewAnswers(&config.Project{Shared: project.DefaultBase()})
 	p := testServicesPage(t, a)
 
-	press(p, "down", "down", "down", "down", "down", "down")
-	require.Equal(t, 6, p.table.Cursor())
+	press(p, "down", "down", "down", "down", "down", "down", "down")
+	require.Equal(t, 7, p.table.Cursor())
 	assert.Nil(t, p.confirm, "the auth hostname row has no toggle")
 	auth := subdomainRow(a, "auth")
 	require.NotNil(t, auth)

@@ -188,6 +188,12 @@ func (s *Service) load() (*config.Project, *manifest, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// An empty pin means unset, not customized (the validator skips empties
+	// for the same reason): a manifest predating a bundled service would
+	// otherwise render `image: ` with nothing after it. Upgrade writes these
+	// back into project.yaml; rendering the repo default keeps every other
+	// pass — init on an old tree, env generate before upgrading — whole.
+	proj.Shared.Images = project.WithDefaultPins(proj.Shared.Images)
 
 	tfs, err := s.templatesFS()
 	if err != nil {

@@ -15,6 +15,7 @@ const (
 	ServiceWiki       = "wiki"
 	ServiceAccounting = "accounting"
 	ServiceShopping   = "shopping"
+	ServicePasswords  = "passwords"
 )
 
 // selectableServices maps each service to the subdomain keys it owns.
@@ -25,6 +26,7 @@ var selectableServices = map[string][]string{
 	ServiceWiki:       {"wiki"},
 	ServiceAccounting: {"accounting"},
 	ServiceShopping:   {"shopping"},
+	ServicePasswords:  {"passwords"},
 }
 
 // mandatoryServices always run and cannot be declared in shared.services.
@@ -56,20 +58,22 @@ func serviceOwningSubdomain(key string) string {
 	return ""
 }
 
-// serviceEnabled treats an absent key as enabled.
-func serviceEnabled(services map[string]bool, service string) bool {
+// ServiceEnabled treats an absent key as enabled.
+// TODO this is wrong, and the logic is repeated so many times
+// we need to differentiate between "srevice is not enabled" and "should default to enabled if missing"
+func ServiceEnabled(services map[string]bool, service string) bool {
 	on, ok := services[service]
 	return !ok || on
 }
 
 // Enabled reports whether a service is enabled in shared.services.
 func (s Shared) Enabled(service string) bool {
-	return serviceEnabled(s.Services, service)
+	return ServiceEnabled(s.Services, service)
 }
 
 // Enabled reports whether a service is enabled in this deployment.
 func (d Deployment) Enabled(service string) bool {
-	return serviceEnabled(d.services, service)
+	return ServiceEnabled(d.services, service)
 }
 
 // subdomainEnabled gates hostname keys owned by disabled services.

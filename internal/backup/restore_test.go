@@ -1087,6 +1087,7 @@ func TestRestoreVolumesFollowServiceSelection(t *testing.T) {
 		{"wiki", config.ServiceWiki, []string{"affine_storage", "affine_config"}},
 		{"accounting", config.ServiceAccounting, []string{"firefly_upload"}},
 		{"shopping", config.ServiceShopping, []string{"kitchenowl_data"}},
+		{"passwords", config.ServicePasswords, []string{"vaultwarden_data"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+" disabled drops only its volumes", func(t *testing.T) {
@@ -1113,6 +1114,7 @@ func TestRestoreVolumesFollowServiceSelection(t *testing.T) {
 		cfg := backupDeployment(map[string]bool{
 			config.ServiceCalendar: false, config.ServicePhotos: false, config.ServiceDrive: false,
 			config.ServiceWiki: false, config.ServiceAccounting: false, config.ServiceShopping: false,
+			config.ServicePasswords: false,
 		})
 		got := bases(cfg)
 		assert.Equal(t, map[string]bool{"postgres_data": true, "db_dumps": true}, got)

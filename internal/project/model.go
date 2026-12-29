@@ -12,7 +12,7 @@ import (
 const MaxUsers = 12
 
 // canonicalServices is the fixed hostname catalog.
-var canonicalServices = []string{"auth", "calendar", "contacts", "drive", "photos", "wiki", "accounting", "shopping"}
+var canonicalServices = []string{"auth", "calendar", "contacts", "drive", "photos", "wiki", "accounting", "shopping", "passwords"}
 
 // HostingOptions are selectable hosting models and labels.
 var HostingOptions = []struct {

@@ -94,6 +94,7 @@ var restoreVolumes = []restoreVolume{
 	{"data/postgres", "postgres_data", ""},
 	{"data/firefly_upload", "firefly_upload", config.ServiceAccounting},
 	{"data/kitchenowl", "kitchenowl_data", config.ServiceShopping},
+	{"data/vaultwarden", "vaultwarden_data", config.ServicePasswords},
 	{"data/db_dumps", "db_dumps", ""},
 }
 

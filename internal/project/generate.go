@@ -210,6 +210,7 @@ func (s Spec) Project() (config.Project, error) {
 	}
 
 	shared := s.Base
+	shared.Images = WithDefaultPins(shared.Images)
 	shared.Branding = config.Branding{ProjectSlug: s.ProjectSlug, ProjectName: s.ProjectName}
 	shared.Subdomains = subdomains
 	shared.Services = s.Services

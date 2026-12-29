@@ -32,6 +32,17 @@ func ImagesMap(imgs config.Images) map[string]string {
 	return out
 }
 
+func WithDefaultPins(imgs config.Images) config.Images {
+	v := reflect.ValueOf(&imgs).Elem()
+	def := reflect.ValueOf(DefaultBase().Images)
+	for i := 0; i < v.NumField(); i++ {
+		if v.Field(i).String() == "" {
+			v.Field(i).SetString(def.Field(i).String())
+		}
+	}
+	return imgs
+}
+
 // PinChange is one manifest pin upgrade moves to the repo default.
 type PinChange struct {
 	Key      string
@@ -43,6 +54,13 @@ type PinChange struct {
 func PlanImagePins(current, baseline, defaults map[string]string) (changes []PinChange, preserved []string) {
 	for key, def := range defaults {
 		cur, present := current[key]
+		if cur == "" {
+			// ImagesMap reflects a struct, so a manifest predating a pin reads
+			// back as present-but-empty, not missing. An empty pin was never
+			// someone's customization: it is a newly bundled service whose key
+			// this file predates (or one the operator deleted, tracked below).
+			present = false
+		}
 		_, wasTracked := baseline[key]
 		switch {
 		case !present:
@@ -96,24 +114,36 @@ func WriteImagePins(path string, changes []PinChange) error {
 		nl = "\n"
 		text = strings.TrimSuffix(text, "\n")
 	}
-	out, ok := rewriteImages(strings.Split(text, "\n"), updates)
-	if !ok {
-		return fmt.Errorf("project.yaml has no shared.images mapping to update")
-	}
+	out := rewriteImages(strings.Split(text, "\n"), updates)
 	if err := os.WriteFile(path, []byte(strings.Join(out, "\n")+nl), 0o644); err != nil {
 		return fmt.Errorf("failed to write project.yaml: %w", err)
 	}
 	return nil
 }
 
-func rewriteImages(lines []string, updates map[string]string) (newLines []string, ok bool) {
+// rewriteImages applies updates inside the shared.images mapping, appending
+// keys the block never had. A manifest that predates the mapping entirely
+// (a hand-written shared block, or none at all) gets one created — every
+// empty pin is an unset pin, and refusing to write them would strand such a
+// project below 'domus upgrade' forever.
+func rewriteImages(lines []string, updates map[string]string) []string {
 	sharedLine := findKey(lines, "shared", 0, 0)
 	if sharedLine < 0 {
-		return lines, false
+		// No shared block: open one (after the header comments) with a full
+		// images mapping.
+		at := 0
+		for at < len(lines) && isBlankOrComment(lines[at]) {
+			at++
+		}
+		block := append([]string{"shared:", "  images:"}, pinLines(updates, 4)...)
+		return slices.Insert(lines, at, block...)
 	}
 	rel := findKey(lines[sharedLine+1:], "images", 1, math.MaxInt)
 	if rel < 0 {
-		return lines, false
+		// shared has no images mapping: append an empty-block one at its tail.
+		indent := indentOf(lines[sharedLine]) + 2
+		block := append([]string{strings.Repeat(" ", indent) + "images:"}, pinLines(updates, indent+2)...)
+		return slices.Insert(lines, sharedBlockEnd(lines, sharedLine), block...)
 	}
 	imgLine := sharedLine + 1 + rel
 	imgIndent := indentOf(lines[imgLine])
@@ -150,14 +180,35 @@ func rewriteImages(lines []string, updates map[string]string) (newLines []string
 	// Append keys the block never had (newly bundled services), sorted for a
 	// stable diff.
 	if len(updates) > 0 {
-		pad := strings.Repeat(" ", childIndent)
-		add := make([]string, 0, len(updates))
-		for _, k := range slices.Sorted(maps.Keys(updates)) {
-			add = append(add, pad+k+": "+updates[k])
-		}
-		lines = slices.Insert(lines, lastChild+1, add...)
+		lines = slices.Insert(lines, lastChild+1, pinLines(updates, childIndent)...)
 	}
-	return lines, true
+	return lines
+}
+
+// pinLines renders remaining updates as "<indent>key: ref" lines, sorted for
+// a stable diff.
+func pinLines(updates map[string]string, indent int) []string {
+	pad := strings.Repeat(" ", indent)
+	out := make([]string, 0, len(updates))
+	for _, k := range slices.Sorted(maps.Keys(updates)) {
+		out = append(out, pad+k+": "+updates[k])
+	}
+	return out
+}
+
+// sharedBlockEnd returns the line after the shared mapping's last child.
+func sharedBlockEnd(lines []string, sharedLine int) int {
+	end := sharedLine + 1
+	for j := sharedLine + 1; j < len(lines); j++ {
+		if isBlankOrComment(lines[j]) {
+			continue
+		}
+		if indentOf(lines[j]) <= indentOf(lines[sharedLine]) {
+			break
+		}
+		end = j + 1
+	}
+	return end
 }
 
 func findKey(lines []string, key string, minIndent, maxIndent int) int {

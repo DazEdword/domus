@@ -10,23 +10,24 @@ import (
 )
 
 func TestEstimateRAMFullStackTiers(t *testing.T) {
-	// Small-tier cap sum: 8960MB.
+	// Small-tier cap sum (the vault included): 9472MB.
 	est := EstimateRAM(nil, 0, false)
 	assert.Equal(t, int64(1536), est.ByEntry[config.ServiceWiki])
 	assert.Equal(t, int64(3072), est.ByEntry[config.ServicePhotos])
 	assert.Equal(t, int64(1536), est.ByEntry["postgres"])
-	assert.Equal(t, int64(8960), est.TotalMB)
+	assert.Equal(t, int64(512), est.ByEntry[config.ServicePasswords], "the vault ships with the stack")
+	assert.Equal(t, int64(9472), est.TotalMB)
 
 	// Large tier costs more.
 	large := EstimateRAM(nil, 2, false)
-	assert.Equal(t, int64(18368), large.TotalMB)
+	assert.Equal(t, int64(19392), large.TotalMB)
 }
 
 func TestEstimateRAMFollowsSelection(t *testing.T) {
 	full := EstimateRAM(nil, 0, true)
 
 	// Drive only: MariaDB, valkey, and restic remain.
-	off := map[string]bool{"photos": false, "wiki": false, "accounting": false, "shopping": false, "calendar": false}
+	off := map[string]bool{"photos": false, "wiki": false, "accounting": false, "shopping": false, "calendar": false, "passwords": false}
 	est := EstimateRAM(off, 0, true)
 	assert.Contains(t, est.ByEntry, "seafile-db", "mariadb rides with drive")
 	assert.NotContains(t, est.ByEntry, config.ServicePhotos)
@@ -35,7 +36,7 @@ func TestEstimateRAMFollowsSelection(t *testing.T) {
 	assert.Less(t, est.TotalMB, full.TotalMB)
 
 	// Identity-only keeps postgres, caddy, authelia, and lldap.
-	min := EstimateRAM(map[string]bool{"calendar": false, "photos": false, "drive": false, "wiki": false, "accounting": false, "shopping": false}, 0, false)
+	min := EstimateRAM(map[string]bool{"calendar": false, "photos": false, "drive": false, "wiki": false, "accounting": false, "shopping": false, "passwords": false}, 0, false)
 	assert.NotContains(t, min.ByEntry, "valkey")
 	assert.Contains(t, min.ByEntry, "postgres")
 }

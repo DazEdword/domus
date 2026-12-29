@@ -19,7 +19,8 @@ import (
 // knownStepServices lists catalog and cross-cutting service domains.
 var knownStepServices = map[string]bool{
 	"auth": true, "drive": true, "photos": true, "backup": true,
-	"db": true, // shared postgres cluster
+	"db":        true, // shared postgres cluster
+	"passwords": true, // vaultwarden
 }
 
 // registryIDs pins the registered steps.
@@ -28,6 +29,7 @@ var registryIDs = map[string]bool{
 	"lldap-admin":     true,
 	"seafile-restart": true,
 	"photos-admin":    true,
+	"vaultwarden-sso": true,
 	"backup-init":     true,
 }
 
@@ -674,4 +676,56 @@ func TestAdminCandidatesFromManifest(t *testing.T) {
 	cands := cfg.AdminCandidates()
 	require.Len(t, cands, 1)
 	assert.Equal(t, "fc-admin", cands[0].ID)
+}
+
+// The vault step probes from inside the vault container: reachability of the
+// OIDC authority is what an SSO login needs, and nothing else observes it.
+func TestVaultwardenSSOStep(t *testing.T) {
+	serving := StepDeps{Exec: func(_ context.Context, service string, cmd []string) (string, error) {
+		if service != "vaultwarden" || cmd[0] != "sh" || cmd[1] != "-c" {
+			t.Fatal("the discovery probe must run sh -c inside vaultwarden")
+		}
+		return "yes\n", nil
+	}}
+	got, err := stepVaultwardenSSO().Done(context.Background(), serving)
+	require.NoError(t, err)
+	assert.True(t, got)
+
+	refused := StepDeps{Exec: func(context.Context, string, []string) (string, error) { return "no\n", nil }}
+	status, err := stepVaultwardenSSO().Status(context.Background(), refused)
+	require.NoError(t, err)
+	assert.Equal(t, StepOpen, status, "an unreachable authority is open work, not a failure")
+
+	garbage := StepDeps{Exec: func(context.Context, string, []string) (string, error) { return "curl: (6) ...", nil }}
+	_, err = stepVaultwardenSSO().Done(context.Background(), garbage)
+	assert.Error(t, err, "an unreadable answer is no verdict")
+
+	// Run restarts (which re-imports Caddy's root under `tls: internal`) and
+	// then waits for the discovery document to actually answer.
+	oldGrace, oldBeat := stepVerifyGrace, verifyBeat
+	stepVerifyGrace, verifyBeat = 100*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { stepVerifyGrace, verifyBeat = oldGrace, oldBeat })
+
+	var restarts int
+	converged := StepDeps{
+		RestartService: func(context.Context, string) error { restarts++; return nil },
+		Exec: func(context.Context, string, []string) (string, error) {
+			if restarts == 0 {
+				return "no", nil
+			}
+			return "yes", nil
+		},
+	}
+	require.NoError(t, stepVaultwardenSSO().Run(context.Background(), converged))
+	assert.Equal(t, 1, restarts)
+
+	stillDead := StepDeps{
+		RestartService: func(context.Context, string) error { return nil },
+		Exec:           func(context.Context, string, []string) (string, error) { return "no", nil },
+	}
+	err = stepVaultwardenSSO().Run(context.Background(), stillDead)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "still cannot reach its SSO authority")
+
+	assert.Error(t, stepVaultwardenSSO().Run(context.Background(), StepDeps{}), "no restart seam")
 }

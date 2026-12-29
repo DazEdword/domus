@@ -55,6 +55,9 @@ services:
 {{- if .Shared.Enabled "shopping" }}
       - KITCHENOWL_OIDC_SECRET=${KITCHENOWL_OIDC_SECRET}
 {{- end }}
+{{- if .Shared.Enabled "passwords" }}
+      - VAULTWARDEN_OIDC_SECRET=${VAULTWARDEN_OIDC_SECRET}
+{{- end }}
       - LLDAP_ADMIN_PASSWORD=${LLDAP_ADMIN_PASSWORD}
     depends_on:
       postgres:
@@ -155,6 +158,9 @@ services:
 {{- if .Shared.Enabled "shopping" }}
       - KITCHENOWL_DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
 {{- end }}
+{{- if .Shared.Enabled "passwords" }}
+      - VAULTWARDEN_DB_PASSWORD=${VAULTWARDEN_DB_PASSWORD}
+{{- end }}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-{{ .Shared.Postgres.User }}}"]
       interval: 10s
@@ -185,6 +191,9 @@ services:
 {{- end }}
 {{- if .Shared.Enabled "shopping" }}
       - KITCHENOWL_DB_PASSWORD=${KITCHENOWL_DB_PASSWORD}
+{{- end }}
+{{- if .Shared.Enabled "passwords" }}
+      - VAULTWARDEN_DB_PASSWORD=${VAULTWARDEN_DB_PASSWORD}
 {{- end }}
     entrypoint: ["bash", "/init-databases.sh"]
     depends_on:
@@ -513,6 +522,72 @@ services:
       start_period: 60s
 {{- end }}
 
+{{- if .Shared.Enabled "passwords" }}
+
+  vaultwarden:
+    image: {{ .Shared.Images.Vaultwarden }}
+    container_name: vaultwarden
+    restart: always
+    volumes:
+      - vaultwarden_data:/data
+    environment:
+      - TZ={{ .Shared.AppTimezone }}
+      # DOMAIN is not cosmetic: Vaultwarden derives its OIDC callback from it
+      # (<DOMAIN>/identity/connect/oidc-signin), and that callback must equal
+      # the redirect_uri registered in Authelia character for character.
+      - DOMAIN=${VAULTWARDEN_DOMAIN}
+      - DATA_FOLDER=/data
+      - DATABASE_URL=postgresql://vaultwarden:${VAULTWARDEN_DB_PASSWORD}@postgres:{{ .Shared.Postgres.Port }}/vaultwarden
+      # SSO is the only login path
+      - SSO_ENABLED=true
+      - SSO_ONLY=true
+      - SSO_AUTHORITY=${VAULTWARDEN_OIDC_ISSUER}
+      - SSO_CLIENT_ID=${VAULTWARDEN_OIDC_CLIENT_ID}
+      - SSO_CLIENT_SECRET=${VAULTWARDEN_OIDC_SECRET}
+      # openid is implicit here; offline_access is what earns the refresh token
+      # Vaultwarden ties its own session lifetime to (see Authelia's client).
+      - SSO_SCOPES=email profile offline_access
+      # First SSO login of a directory user provisions an ordinary vault.
+      - SSO_SIGNUPS_ALLOWED=true
+      - SSO_SIGNUPS_MATCH_EMAIL=true
+      # Belt and braces: Authelia reports email_verified today, but it is a
+      # claim the provider owns. If it ever goes missing, a first login would be
+      # refused for "verification status unknown" — and here the directory is
+      # admin-managed, so an unverified email is not an attack surface.
+      - SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION=true
+      # The directory owns accounts. No self-service signup, no invites, so a
+      # vault cannot appear here without a matching LLDAP user.
+      - SIGNUPS_ALLOWED=false
+      - INVITATIONS_ALLOWED=false
+      - PASSWORD_HINTS_ALLOWED=false
+      # No outbound icon fetches: the vault does not tell third parties which
+      # sites it holds. The cache never expires what it already has.
+      - DISABLE_ICON_DOWNLOAD=true
+      - ICON_CACHE_TTL=0
+      # Tokenless admin panel — the tradeoff is spelled out in SECURITY.md.
+      # Vaultwarden has no secret of its own to hand out here; the /admin mount
+      # IS the entire server-admin surface, and the Caddy + Authelia gate (admin
+      # group, two factors) is the only thing in front of it. Do not publish
+      # this container's port outside the compose network.
+      - DISABLE_ADMIN_TOKEN=true
+      # Caddy is the only client, so the client IP for login rate limits comes
+      # from its header rather than the shared docker bridge.
+      - IP_HEADER=X-Real-IP
+      - IP_HEADER_TRUSTED_PROXIES=local
+      - LOG_LEVEL=${VAULTWARDEN_LOG_LEVEL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost/alive"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+{{- end }}
+
   restic-scheduler:
     image: {{ .Shared.Images.Restic }}
     container_name: restic-scheduler
@@ -541,6 +616,9 @@ services:
 {{- end }}
 {{- if .Shared.Enabled "shopping" }}
       - kitchenowl_data:/data/kitchenowl:ro
+{{- end }}
+{{- if .Shared.Enabled "passwords" }}
+      - vaultwarden_data:/data/vaultwarden:ro
 {{- end }}
       - db_dumps:/data/db_dumps
       - ../configs/backup/pre-backup.sh:/usr/local/bin/pre-backup.sh:ro
@@ -581,4 +659,5 @@ volumes:
   affine_config:
   firefly_upload:
   kitchenowl_data:
+  vaultwarden_data:
   db_dumps:

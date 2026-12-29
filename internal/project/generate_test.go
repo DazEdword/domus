@@ -171,6 +171,7 @@ func TestResourcesPerTier(t *testing.T) {
 		"firefly-cron":            {Memory: "64M", CPUs: "0.1"},
 		"kitchenowl-back":         {Memory: "256M", CPUs: "0.5"},
 		"kitchenowl-web":          {Memory: "64M", CPUs: "0.1"},
+		"vaultwarden":             {Memory: "512M", CPUs: "0.5"},
 		"restic-scheduler":        {Memory: "256M", CPUs: "0.25"},
 	}
 	medium := map[string]config.ServiceResource{
@@ -190,6 +191,7 @@ func TestResourcesPerTier(t *testing.T) {
 		"firefly-cron":            {Memory: "64M", CPUs: "0.1"},
 		"kitchenowl-back":         {Memory: "256M", CPUs: "0.5"},
 		"kitchenowl-web":          {Memory: "64M", CPUs: "0.1"},
+		"vaultwarden":             {Memory: "512M", CPUs: "0.5"},
 		"restic-scheduler":        {Memory: "256M", CPUs: "0.25"},
 	}
 	large := map[string]config.ServiceResource{
@@ -209,6 +211,7 @@ func TestResourcesPerTier(t *testing.T) {
 		"firefly-cron":            {Memory: "128M", CPUs: "0.25"},
 		"kitchenowl-back":         {Memory: "256M", CPUs: "0.5"},
 		"kitchenowl-web":          {Memory: "64M", CPUs: "0.1"},
+		"vaultwarden":             {Memory: "1G", CPUs: "1.0"},
 		"restic-scheduler":        {Memory: "512M", CPUs: "0.5"},
 	}
 
@@ -274,6 +277,21 @@ func TestResourceTiersFollowUserCount(t *testing.T) {
 			require.Contains(t, home.Compose.Resources, svc)
 		}
 	}
+}
+
+// TestRegenerationCompletesNewImagePins is the re-init regression: testBase
+// predates the vault (no vaultwarden pin), and regenerating an existing
+// install's manifest must not carry that blank back into the file — the
+// compose template would faithfully render `image: ` with nothing after it.
+func TestRegenerationCompletesNewImagePins(t *testing.T) {
+	require.Empty(t, testBase().Images.Vaultwarden, "the fixture must predate the vault")
+
+	proj, data := loadGenerated(t, testSpec(HostingHomelab))
+	assert.Contains(t, string(data), "vaultwarden: vaultwarden/server:1.38.0")
+	assert.Equal(t, DefaultBase().Images.Vaultwarden, proj.Shared.Images.Vaultwarden)
+	assert.Equal(t, "authelia/authelia:4.39.20", proj.Shared.Images.Authelia,
+		"pins the operator already set ride through")
+	assert.Equal(t, "caddy:2.11.3", proj.Shared.Images.Caddy)
 }
 
 func TestSharedBlockPassthroughAndOverrides(t *testing.T) {

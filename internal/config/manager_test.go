@@ -603,7 +603,10 @@ environments:
 	require.Contains(t, cfg.AccessURLs, "Jellyfin", "externals join the access list the family uses")
 
 	internal := cfg.InternalAccessURLs()
-	assert.Len(t, internal, 2)
+	// Loading backfills canonical labels for the enabled apps this file
+	// predates, so the internal view carries the whole managed set (8 apps);
+	// the point is that the external stack is not part of it.
+	assert.Len(t, internal, 8)
 	assert.Contains(t, internal, "Drive")
 	assert.NotContains(t, internal, "Jellyfin", "an external stack is not this deploy to grade")
 
