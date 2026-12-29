@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/docker/go-units"
+
+	"github.com/dazedword/domus/internal/config"
 )
 
 // RAMEstimate is the summed compose memory caps for a services selection.
@@ -125,9 +127,7 @@ func (a *Answers) DisabledSubdomainKeys() []string {
 	var out []string
 	for _, c := range a.Services {
 		if !c.On {
-			if e, ok := EntryByID(c.ID); ok {
-				out = append(out, e.Subdomains...)
-			}
+			out = append(out, config.ServiceSubdomains(c.ID)...)
 		}
 	}
 	slices.Sort(out)

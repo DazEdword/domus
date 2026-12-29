@@ -15,10 +15,13 @@ LLDAP_PASSWORD="$LLDAP_DB_PASSWORD"
 {{- if .Shared.Enabled "wiki" }}
 AFFINE_PASSWORD="$AFFINE_DB_PASSWORD"
 {{- end }}
+{{- if .Shared.Enabled "passwords" }}
+VAULTWARDEN_PASSWORD="$VAULTWARDEN_DB_PASSWORD"
+{{- end }}
 FIREFLY_PASSWORD="$FIREFLY_DB_PASSWORD"
 KITCHENOWL_PASSWORD="$KITCHENOWL_DB_PASSWORD"
 
-EXPECTED_DBS="authelia{{ if .Shared.Enabled "photos" }} immich{{ end }}{{ if .Shared.Enabled "wiki" }} affine{{ end }}"
+EXPECTED_DBS="authelia{{ if .Shared.Enabled "photos" }} immich{{ end }}{{ if .Shared.Enabled "wiki" }} affine{{ end }}{{ if .Shared.Enabled "passwords" }} vaultwarden{{ end }}"
 
 if [ -n "$POSTGRES_HOST" ] && [ "$POSTGRES_HOST" != "localhost" ]; then
     # Remote TCP connection (postgres-init service)
@@ -139,6 +142,23 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'kitchenowl')\gexec
 GRANT ALL PRIVILEGES ON DATABASE kitchenowl TO kitchenowl;
 EOSQL
 fi
+
+{{- if .Shared.Enabled "passwords" }}
+
+echo "Initializing vaultwarden database..."
+psql $PG_OPTS <<EOSQL
+DO \$\$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'vaultwarden') THEN
+        CREATE ROLE vaultwarden WITH LOGIN PASSWORD '${VAULTWARDEN_PASSWORD}';
+    END IF;
+END
+\$\$;
+SELECT 'CREATE DATABASE vaultwarden OWNER vaultwarden'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'vaultwarden')\gexec
+GRANT ALL PRIVILEGES ON DATABASE vaultwarden TO vaultwarden;
+EOSQL
+{{- end }}
 
 echo "Verifying PostgreSQL initialization..."
 MISSING=""

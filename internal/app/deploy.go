@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/dazedword/domus/internal/compose"
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/state"
 )
 
 // ErrDeclined means the human said no (declined gate, aborted wizard,
@@ -232,7 +235,9 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 	probe := func(set []deploy.Step) []probedStep {
 		out := make([]probedStep, 0, len(set))
 		for _, st := range set {
-			status, err := st.Status(ctx, deps)
+			pctx, cancel := context.WithTimeout(ctx, stepProbeBudget)
+			status, err := st.Status(pctx, deps)
+			cancel()
 			if err != nil {
 				s.UI.Warn(fmt.Sprintf("%s: probe could not answer — %v", st.ID, err))
 				status = deploy.StepUnknown
@@ -273,6 +278,16 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 		// above already named the repair.
 		return fmt.Errorf("first-startup steps for %s need the deployment and vault: %w", envName, depsErr)
 	}
+
+	// Whatever already verified on the live stack is worth recording, even
+	// if the operator declines to run the rest.
+	verified := map[string]bool{}
+	for _, p := range states {
+		if p.status == deploy.StepDone {
+			verified[p.step.ID] = true
+		}
+	}
+	recordBootstrapSteps(s, envName, verified)
 
 	// The run set is the steps that are open or unknown: running an
 	// unknown one is how it becomes verifiable.
@@ -322,23 +337,31 @@ func bootstrapFlow(ctx context.Context, s *Session, envName string, registered [
 	var failed []string
 	for _, p := range toRun {
 		s.UI.Step(p.step.Title)
-		if err := p.step.Run(ctx, deps); err != nil {
+		rctx, cancel := context.WithTimeout(ctx, stepRunBudget)
+		runErr := p.step.Run(rctx, deps)
+		cancel()
+		if runErr != nil {
 			failed = append(failed, p.step.ID)
-			s.UI.Warn(fmt.Sprintf("%s failed: %v", p.step.ID, err))
+			s.UI.Warn(fmt.Sprintf("%s failed: %v", p.step.ID, runErr))
 			s.UI.Note("Fallback: " + p.step.Guidance)
 			continue
 		}
 		// Verify by re-probing, not by the run's exit code.
-		switch status, err := p.step.Status(ctx, deps); {
+		vctx, vcancel := context.WithTimeout(ctx, stepProbeBudget)
+		status, err := p.step.Status(vctx, deps)
+		vcancel()
+		switch {
 		case err != nil:
 			s.UI.Warn(fmt.Sprintf("%s ran but is still unverifiable: %v", p.step.ID, err))
 		case status == deploy.StepDone:
+			verified[p.step.ID] = true
 			s.UI.Success(p.step.ID + " verified done")
 		default:
 			failed = append(failed, p.step.ID)
 			s.UI.Warn(fmt.Sprintf("%s ran but still reports %s", p.step.ID, status))
 		}
 	}
+	recordBootstrapSteps(s, envName, verified)
 	if len(failed) > 0 {
 		return fmt.Errorf("%d first-startup step(s) incomplete for %s — the checklist re-derives the truth", len(failed), envName)
 	}
@@ -353,6 +376,29 @@ func withoutStep(set []probedStep, id string) []probedStep {
 		}
 	}
 	return out
+}
+
+const stepProbeBudget = 30 * time.Second
+const stepRunBudget = 5 * time.Minute
+
+func recordBootstrapSteps(s *Session, envName string, verified map[string]bool) {
+	ids := make([]string, 0, len(verified))
+	for id := range verified {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	slices.Sort(ids)
+	st, err := state.Load(s.Paths.StateFile)
+	if err != nil {
+		return
+	}
+	if st.BootstrapSteps == nil {
+		st.BootstrapSteps = map[string][]string{}
+	}
+	st.BootstrapSteps[envName] = ids
+	_ = st.Save(s.Paths.StateFile)
 }
 
 // resolveImmichAdmin picks the Immich instance admin from the manifest's

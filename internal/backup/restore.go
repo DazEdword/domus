@@ -94,13 +94,14 @@ var restoreVolumes = []restoreVolume{
 	{"data/postgres", "postgres_data", ""},
 	{"data/firefly_upload", "firefly_upload", config.ServiceAccounting},
 	{"data/kitchenowl", "kitchenowl_data", config.ServiceShopping},
+	{"data/vaultwarden", "vaultwarden_data", config.ServicePasswords},
 	{"data/db_dumps", "db_dumps", ""},
 }
 
 func restoreVolumesFor(cfg *config.Deployment) []restoreVolume {
 	out := make([]restoreVolume, 0, len(restoreVolumes))
 	for _, vol := range restoreVolumes {
-		if vol.service != "" && cfg != nil && !cfg.Enabled(vol.service) {
+		if vol.service != "" && !cfg.Enabled(vol.service) {
 			continue
 		}
 		out = append(out, vol)

@@ -83,6 +83,8 @@ var overrides = []Requirement{
 	{Key: "KITCHENOWL_DB_PASSWORD", When: needsService(config.ServiceShopping)},
 	{Key: "KITCHENOWL_JWT_SECRET", When: needsService(config.ServiceShopping)},
 	{Key: "KITCHENOWL_OIDC_SECRET", Seed: SeedLongSecret, When: needsService(config.ServiceShopping)},
+	{Key: "VAULTWARDEN_DB_PASSWORD", When: needsService(config.ServicePasswords)},
+	{Key: "VAULTWARDEN_OIDC_SECRET", Seed: SeedLongSecret, When: needsService(config.ServicePasswords)},
 }
 
 var overrideByKey = func() map[string]Requirement {

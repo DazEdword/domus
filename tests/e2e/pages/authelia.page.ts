@@ -15,9 +15,15 @@ export class AutheliaPage {
   }
 
   async login(username: string, password: string) {
-    await this.goto();
-    await this.page.getByLabel("Username").fill(username);
-    await this.page.getByLabel("Password").fill(password);
+    // Callers may already sit on the portal, bounced there by a gated app with
+    // an ?rd= back to it; navigating to the portal root would drop that rd and
+    // strand the session on /authenticated instead of returning to the app.
+    if (!this.page.url().startsWith(this.url)) await this.goto();
+    // getByLabel("Password") is ambiguous on the Authelia form: the
+    // "Toggle password visibility" button's aria-label also contains it.
+    // Role+name targets the inputs only (same locators as auth.setup.ts).
+    await this.page.getByRole("textbox", { name: "Username" }).fill(username);
+    await this.page.getByRole("textbox", { name: "Password" }).fill(password);
     await this.page.getByRole("button", { name: /sign in/i }).click();
     await this.page.waitForURL(/^(?!.*auth\.dev\.home\/).*/);
   }

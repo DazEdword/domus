@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,17 +89,21 @@ func (s Step) Status(ctx context.Context, deps StepDeps) (StepStatus, error) {
 	return StepOpen, nil
 }
 
-// Steps returns enabled first-startup steps in order; nil cfg keeps all rows visible.
+// Steps returns enabled first-startup steps in order; a nil cfg (no
+// deployment loaded yet) reads as the full stack through Deployment.Enabled.
 func Steps(cfg *config.Deployment) []Step {
 	steps := []Step{
 		stepPGDatabases(),
 		stepLLDAPSeed(),
 	}
-	if cfg == nil || cfg.Enabled(config.ServiceDrive) {
+	if cfg.Enabled(config.ServiceDrive) {
 		steps = append(steps, stepSeafileRestart())
 	}
-	if cfg == nil || cfg.Enabled(config.ServicePhotos) {
+	if cfg.Enabled(config.ServicePhotos) {
 		steps = append(steps, stepPhotosAdmin())
+	}
+	if cfg.Enabled(config.ServicePasswords) {
+		steps = append(steps, stepVaultwardenSSO())
 	}
 	if cfg == nil || cfg.Restic.Enabled {
 		steps = append(steps, stepBackupInit())
@@ -112,24 +117,27 @@ const (
 	pgListImmichExtensions = `psql -U "$POSTGRES_USER" -d immich -Atc "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'vchord')"`
 )
 
-// expectedPGDatabases mirrors init-databases.sh service gates; nil Cfg means all on.
+// expectedPGDatabases mirrors init-databases.sh service gates; a nil Cfg
+// means the full stack (Deployment.Enabled is nil-safe).
 func expectedPGDatabases(d StepDeps) []string {
-	enabled := func(service string) bool { return d.Cfg == nil || d.Cfg.Enabled(service) }
 	dbs := []string{"authelia"}
-	if enabled(config.ServicePhotos) {
+	if d.Cfg.Enabled(config.ServicePhotos) {
 		dbs = append(dbs, "immich")
 	}
 	if d.Vault["LLDAP_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "lldap")
 	}
-	if enabled(config.ServiceWiki) {
+	if d.Cfg.Enabled(config.ServiceWiki) {
 		dbs = append(dbs, "affine")
 	}
-	if enabled(config.ServiceAccounting) && d.Vault["FIREFLY_DB_PASSWORD"] != "" {
+	if d.Cfg.Enabled(config.ServiceAccounting) && d.Vault["FIREFLY_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "firefly")
 	}
-	if enabled(config.ServiceShopping) && d.Vault["KITCHENOWL_DB_PASSWORD"] != "" {
+	if d.Cfg.Enabled(config.ServiceShopping) && d.Vault["KITCHENOWL_DB_PASSWORD"] != "" {
 		dbs = append(dbs, "kitchenowl")
+	}
+	if d.Cfg.Enabled(config.ServicePasswords) && d.Vault["VAULTWARDEN_DB_PASSWORD"] != "" {
+		dbs = append(dbs, "vaultwarden")
 	}
 	return dbs
 }
@@ -167,7 +175,7 @@ func probePGDatabases(ctx context.Context, d StepDeps) (bool, error) {
 			return false, nil
 		}
 	}
-	if d.Cfg != nil && !d.Cfg.Enabled(config.ServicePhotos) {
+	if !d.Cfg.Enabled(config.ServicePhotos) {
 		return true, nil
 	}
 	exts, err := d.Exec(ctx, "postgres", []string{"sh", "-c", pgListImmichExtensions})
@@ -531,6 +539,82 @@ func stepSeafileRestart() Step {
 				return fmt.Errorf("seafile restarted but %s still answers %s behind the proxy — check 'domus deploy logs seafile'", url, check.Answer())
 			}
 			return nil
+		},
+	}
+}
+
+// vaultSSOProbe runs inside the vault container. It reuses the exact request an
+// SSO login makes — discover the authority named by SSO_AUTHORITY — so it is a
+// verdict on the login path, not on some parallel check. The image ships curl,
+// and Vaultwarden re-discovers per login, so a yes here means a login can work.
+// -m bounds curl itself: a blackholed connect would otherwise stall the exec
+// for the kernel's ~2-minute default, twice the probe beat.
+const vaultSSOProbe = `curl -fsS -m 10 -o /dev/null "$SSO_AUTHORITY/.well-known/openid-configuration" 2>/dev/null && echo yes || echo no`
+
+func probeVaultwardenSSO(ctx context.Context, d StepDeps) (bool, error) {
+	if d.Exec == nil {
+		return false, errors.New("vaultwarden-sso: no exec seam")
+	}
+	out, err := d.Exec(ctx, "vaultwarden", []string{"sh", "-c", vaultSSOProbe})
+	if err != nil {
+		return false, fmt.Errorf("vaultwarden probe failed (is the container up?) — %s", strings.TrimSpace(err.Error()))
+	}
+	switch answer := strings.TrimSpace(out); answer {
+	case "yes":
+		return true, nil
+	case "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("vaultwarden probe: unreadable answer %q", answer)
+	}
+}
+
+func stepVaultwardenSSO() Step {
+	return Step{
+		ID: "vaultwarden-sso", Service: "passwords", Title: "Verify the vault reaches its SSO authority",
+		Guidance: "Vaultwarden logs nobody in until it can fetch the OIDC discovery document " +
+			"from its authority, and it does that over TLS from inside its own container. Under " +
+			"`tls: internal` (dev) that means the Caddy certificate has to be in the vault's trust " +
+			"store — the dev overlay imports it at container start, so restarting the service " +
+			"re-runs the import once Caddy has minted the root. By hand: domus deploy shell " +
+			"vaultwarden -e <env> → curl -fsS \"$SSO_AUTHORITY/.well-known/openid-configuration\".",
+		Done: probeVaultwardenSSO,
+		Run: func(ctx context.Context, d StepDeps) error {
+			if d.RestartService == nil {
+				return errors.New("vaultwarden-sso: no restart seam")
+			}
+			if err := d.RestartService(ctx, "vaultwarden"); err != nil {
+				return err
+			}
+			deadline := time.Now().Add(stepVerifyGrace)
+			var lastErr error
+			for {
+				ok, err := probeVaultwardenSSO(ctx, d)
+				// A failed exec means "not yet", not "no": a vault that is
+				// still booting (or crash-looping on unset secrets) answers
+				// with an error, and aborting on the first one turns a cold
+				// stack into a false failure the operator re-runs blind.
+				if err != nil {
+					lastErr = err
+				} else if ok {
+					return nil
+				} else {
+					lastErr = nil
+				}
+				if time.Now().After(deadline) || ctx.Err() != nil {
+					if lastErr != nil {
+						return fmt.Errorf("vaultwarden restarted but its probe keeps failing (%v) — is it crash-looping? "+
+							"'domus deploy logs vaultwarden'; secrets unset after an upgrade need 'domus secrets fill'", lastErr)
+					}
+					return fmt.Errorf("vaultwarden restarted but it still cannot reach its SSO authority — " +
+						"check the auth hostname, the Authelia container, and 'domus deploy logs vaultwarden'")
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(verifyBeat):
+				}
+			}
 		},
 	}
 }

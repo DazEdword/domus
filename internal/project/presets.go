@@ -26,7 +26,7 @@ func (s Spec) devEnv() config.Deployment {
 		SeafileDebug:                        true,
 		AdminEmail:                          "admin@" + domain,
 		SMTP: config.SMTPConfig{
-			Host: "localhost", Port: 1025,
+			Host: "mailpit", Port: 1025,
 			User: "dev@example.com", From: "dev@example.com",
 			Insecure: true,
 		},
@@ -227,6 +227,7 @@ var limitCatalog = []tierLimits{
 	{"firefly-cron", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}, {Memory: "128M", CPUs: "0.25"}}},
 	{"kitchenowl-back", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}, {Memory: "256M", CPUs: "0.5"}}},
 	{"kitchenowl-web", [3]config.ServiceResource{{Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}, {Memory: "64M", CPUs: "0.1"}}},
+	{"vaultwarden", [3]config.ServiceResource{{Memory: "512M", CPUs: "0.5"}, {Memory: "512M", CPUs: "0.5"}, {Memory: "1G", CPUs: "1.0"}}},
 	{"restic-scheduler", [3]config.ServiceResource{{Memory: "256M", CPUs: "0.25"}, {Memory: "256M", CPUs: "0.25"}, {Memory: "512M", CPUs: "0.5"}}},
 }
 

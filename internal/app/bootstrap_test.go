@@ -16,6 +16,8 @@ import (
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/deploy"
+	"github.com/dazedword/domus/internal/project"
+	"github.com/dazedword/domus/internal/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -312,4 +314,45 @@ func stepFromRegistry(t *testing.T, id string) deploy.Step {
 	}
 	t.Fatalf("step %q not registered", id)
 	return deploy.Step{}
+}
+
+func TestBootstrapRecordsVerifiedSteps(t *testing.T) {
+	dir := t.TempDir()
+	paths := project.At(dir)
+	ran := 1 // already converged: the step verifies on the first probe
+
+	s := &Session{UI: &recordingUI{}, Paths: paths}
+	require.NoError(t, bootstrapFlow(context.Background(), s, "dev",
+		[]deploy.Step{switchStep("pg-databases", &ran)}, flowDeps(), nil, BootstrapOptions{}))
+
+	st, err := state.Load(paths.StateFile)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"dev": {"pg-databases"}}, st.BootstrapSteps,
+		"verified ids are recorded per environment")
+
+	// --check reports but never records: no state write on the dry path.
+	st.BootstrapSteps = nil
+	require.NoError(t, st.Save(paths.StateFile))
+	s2 := &Session{UI: &recordingUI{}, Paths: paths}
+	require.NoError(t, bootstrapFlow(context.Background(), s2, "dev",
+		[]deploy.Step{switchStep("pg-databases", &ran)}, flowDeps(), nil, BootstrapOptions{Check: true}))
+	st, err = state.Load(paths.StateFile)
+	require.NoError(t, err)
+	assert.Empty(t, st.BootstrapSteps, "--check must not advance the record")
+}
+
+func TestBootstrapDeclinedRunStillRecords(t *testing.T) {
+	dir := t.TempDir()
+	paths := project.At(dir)
+	open, done := 0, 1
+
+	s := &Session{UI: &recordingUI{}, Paths: paths} // no "y": the offer declines
+	require.NoError(t, bootstrapFlow(context.Background(), s, "dev",
+		[]deploy.Step{switchStep("pg-databases", &done), switchStep("lldap-seed", &open)},
+		flowDeps(), nil, BootstrapOptions{}))
+
+	st, err := state.Load(paths.StateFile)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pg-databases"}, st.BootstrapSteps["dev"],
+		"the converged step is recorded; the declined open one is not")
 }

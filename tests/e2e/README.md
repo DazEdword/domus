@@ -77,6 +77,7 @@ Service tests target reverse proxy URLs (through Caddy + Authelia SSO):
 | Drive (Seafile)          | https://drive.dev.home      |
 | Wiki (AFFiNE)            | https://wiki.dev.home       |
 | Accounting (Firefly III) | https://accounting.dev.home |
+| Passwords (Vaultwarden)  | https://passwords.dev.home  |
 | LLDAP (direct)           | http://localhost:17170      |
 
 ## Structure
@@ -102,13 +103,15 @@ tests/e2e/
 │   ├── immich.page.ts
 │   ├── seafile.page.ts
 │   ├── firefly.page.ts
+│   ├── vaultwarden.page.ts  # Admin gate + diagnostics helpers (deny/allow matrix)
 │   └── affine.page.ts
 ├── tests/
 │   ├── auth.setup.ts        # Setup: login via Authelia, save session
 │   ├── immich-api.setup.ts  # Setup: create Immich API key for seeding
 │   ├── services/            # Authenticated service tests
 │   │   ├── services.health.spec.ts
-│   │   └── services.navigation.spec.ts
+│   │   ├── services.navigation.spec.ts
+│   │   └── vaultwarden.admin.spec.ts  # /admin gate: anon, family-deny, admin-allow
 │   ├── behaviors/           # Behavior tests (API-seeded, UI-verified)
 │   │   └── immich/
 │   │       ├── immich.upload.spec.ts   # Upload → timeline verification

@@ -7,11 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/dazedword/domus/internal/deploy"
 	"github.com/dazedword/domus/internal/project"
 	"github.com/dazedword/domus/internal/render"
+	"github.com/dazedword/domus/internal/secrets"
 	"github.com/dazedword/domus/internal/state"
 )
 
@@ -25,8 +28,7 @@ type UpgradeOptions struct {
 }
 
 // Upgrade syncs the tree against this build's payload and records the new
-// baseline. Hand edits surface as conflicts, never silent clobbers; the
-// destructive path runs behind the version-control gate.
+// baseline. Hand edits surface as conflicts, never silent clobbers.
 func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 	if opts.Force && opts.AdoptAll {
 		return errors.New("--force and --adopt-all are mutually exclusive: overwrite the edits or keep them, not both")
@@ -39,9 +41,6 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 	}
 	stale := st.AssetsVersion != s.Version
 
-	// Repo-owned image pins: which project.yaml images this build moves forward,
-	// and which it leaves because the operator customized them. Diffed against
-	// the last-sync baseline so untouched defaults bump and overrides stick.
 	changes, preserved, err := planPinMoves(s, st)
 	if err != nil {
 		return err
@@ -67,15 +66,13 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 		return nil
 	}
 
-	// Baseline hashes catch accidents; git catches what they can't see.
 	proceed, err := s.vcsGate(ctx, opts.Force || opts.Yes)
 	if err != nil || !proceed {
 		return err
 	}
 
-	// Bump the operator's pins BEFORE rendering so this same pass emits the new
-	// images (and any version-coupled wiring) into deploy/. Surgical edit only —
-	// comments and every other section are preserved.
+	// Bump pins BEFORE rendering so this pass emits the new images; the edit
+	// is surgical — comments and every other section survive.
 	if err := project.WriteImagePins(s.Paths.ProjectFile, changes); err != nil {
 		return err
 	}
@@ -86,9 +83,7 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 		return err
 	}
 
-	// Record the converged defaults so the next upgrade can tell an untouched
-	// pin from a deliberate override. Re-load: GenerateAll just rewrote the
-	// managed hashes in this file.
+	// Record the converged defaults (re-load: GenerateAll rewrote this file).
 	st, err = state.Load(s.Paths.StateFile)
 	if err != nil {
 		return err
@@ -101,6 +96,11 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 	reportPins(s.UI, changes, preserved, false)
 	s.UI.ShowUpgradeSummary(res)
 	s.UI.ShowConflicts(res.Conflicts)
+
+	// A service bundled since setup arrives with secrets its vault never heard
+	// of and steps nobody has run. Ask before writing.
+	offerPostUpgrade(ctx, s, s.SecretsService(), st, opts.Yes)
+
 	if firstRun {
 		s.UI.Note("Baseline recorded in .domus/state.json — commit it with the tree.")
 	}
@@ -108,6 +108,74 @@ func Upgrade(ctx context.Context, s *Session, opts UpgradeOptions) error {
 		s.UI.Note("Review the refreshed files with 'git diff' before committing.")
 	}
 	return nil
+}
+
+// offerPostUpgrade closes what this build may have opened: secrets the
+// existing vault never heard of (offered and confirmed per env; autoYes
+// accepts) and first-startup steps nobody has verified. Both sides are
+// config-vs-state diffs — nothing probes the live stack.
+func offerPostUpgrade(ctx context.Context, s *Session, svc *secrets.Service, st *state.State, autoYes bool) {
+	proj, err := s.ConfigService().Load(s.Paths.ProjectFile)
+	if err != nil {
+		return // the upgrade already succeeded; a re-load cannot change that
+	}
+
+	for _, name := range proj.SortedEnvironmentNames() {
+		plan, err := svc.PlanFill(ctx, name)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			// No vault here yet: 'deploy setup' will seed one whole.
+			continue
+		case err != nil:
+			s.UI.Warn("secrets fill unavailable for " + name + ": " + err.Error())
+			continue
+		}
+		if len(plan.Sealed) == 0 {
+			continue
+		}
+		proceed := autoYes
+		if !proceed {
+			ok, err := s.UI.ConfirmYesNo(fmt.Sprintf("Seal %d missing secret(s) for %s (%s)? [y/N] ",
+				len(plan.Sealed), name, strings.Join(plan.Sealed, ", ")))
+			if err != nil {
+				return
+			}
+			proceed = ok
+		}
+		if !proceed {
+			s.UI.Note("Skipped secrets for " + name + " — complete later with: domus secrets fill -e " + name)
+			continue
+		}
+		if err := svc.ApplyFill(ctx, plan); err != nil {
+			s.UI.Warn("secrets fill failed for " + name + ": " + err.Error())
+			continue
+		}
+		reportFill(s, plan)
+	}
+
+	for _, name := range proj.SortedEnvironmentNames() {
+		depl, ok := proj.Environments[name]
+		if !ok {
+			continue
+		}
+		recorded := st.BootstrapSteps[name]
+		var open []string
+		for _, step := range deploy.Steps(&depl) {
+			if !slices.Contains(recorded, step.ID) {
+				open = append(open, step.ID)
+			}
+		}
+		if len(open) == 0 {
+			continue
+		}
+		if recorded == nil {
+			s.UI.Note(fmt.Sprintf("No first-startup verification recorded for %s yet (%d steps) — confirm: domus deploy bootstrap --check -e %s",
+				name, len(open), name))
+			continue
+		}
+		s.UI.Note(fmt.Sprintf("%d new first-startup step(s) for %s (%s) — run: domus deploy bootstrap -e %s",
+			len(open), name, strings.Join(open, ", "), name))
+	}
 }
 
 // planPinMoves loads the operator's current pins and diffs them against the
@@ -142,8 +210,8 @@ func reportPins(ui UI, changes []project.PinChange, preserved []string, dry bool
 	}
 }
 
-// WarnStaleScaffold is the upgrade gate's cheap, non-blocking cousin:
-// deploy-time commands make drift visible before it fails mysteriously.
+// WarnStaleScaffold is the non-blocking upgrade warning deploy-time commands
+// show before drift fails mysteriously.
 func WarnStaleScaffold(s *Session) {
 	st, err := state.Load(s.Paths.StateFile)
 	if err != nil {
@@ -156,9 +224,8 @@ func WarnStaleScaffold(s *Session) {
 	s.UI.Warn("Scaffold last synced by " + st.AssetsVersion + ", this CLI is " + s.Version + " — run 'domus upgrade'.")
 }
 
-// vcsGate warns when an upgrade could not be reviewed or reverted (no
-// repo, or a dirty tree). VCSAdvisory=false or force skips it; a decline
-// prints "Cancelled" and returns false. Git detection is best effort.
+// vcsGate asks before an upgrade that could not be reviewed or reverted
+// (no repo, dirty tree); advisory-off or force skips it.
 func (s *Session) vcsGate(ctx context.Context, force bool) (bool, error) {
 	if !s.VCSAdvisory || force {
 		return true, nil

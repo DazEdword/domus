@@ -28,6 +28,9 @@
 {{- if .Cfg.Enabled "shopping" }}
 #   https://{{ .Cfg.Host "shopping" }}    -- KitchenOwl (Shopping Lists)
 {{- end }}
+{{- if .Cfg.Enabled "passwords" }}
+#   https://{{ .Cfg.Host "passwords" }}   -- Vaultwarden (Passwords)
+{{- end }}
 #
 # DNS: Managed via deSEC (DNS-01 challenge), no /etc/hosts needed
 
@@ -413,6 +416,21 @@ services:
 {{- end }}
 {{- end }}
 
+{{- if .Cfg.Enabled "passwords" }}
+
+  vaultwarden:
+    restart: unless-stopped
+    environment:
+      - SMTP_SECURITY={{ if .Cfg.SMTP.Insecure }}off{{ else }}starttls{{ end }}
+{{- with index $r "vaultwarden" }}
+    deploy:
+      resources:
+        limits:
+          memory: {{ .Memory }}
+          cpus: "{{ .CPUs }}"
+{{- end }}
+{{- end }}
+
   restic-scheduler:
     hostname: {{ .Shared.Branding.ProjectSlug }}-{{ .Env }}
     restart: unless-stopped
@@ -439,6 +457,9 @@ services:
 {{- end }}
 {{- if .Cfg.Enabled "shopping" }}
       - kitchenowl_data:/data/kitchenowl:ro
+{{- end }}
+{{- if .Cfg.Enabled "passwords" }}
+      - vaultwarden_data:/data/vaultwarden:ro
 {{- end }}
       - db_dumps:/data/db_dumps
       - ../configs/backup/crontab.{{ .Env }}:/etc/crontab:ro

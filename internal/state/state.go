@@ -1,10 +1,7 @@
-// Package state is the CLI's record of what it wrote into a project: the
-// scaffold baseline kept in .domus/state.json. Every file the sync engine
-// manages (rendered or copied) is hashed at write time, so the next run can
-// tell "stale but untouched" (safe to refresh) from "hand-edited" (never
-// clobbered silently). AssetsVersion pins which CLI release last synced,
-// letting commands warn that the tree predates the binary. The file is meant
-// to be committed: it is team-shared bookkeeping, not local cache.
+// Package state is the CLI's record of what it wrote into a project (the
+// scaffold baseline in .domus/state.json). Files are hashed at write time so
+// the next run tells "stale but untouched" from "hand-edited". Meant to be
+// committed: team-shared bookkeeping, not local cache.
 package state
 
 import (
@@ -33,12 +30,13 @@ type State struct {
 	// conflict, so the tool stops managing them (no refresh, no drift
 	// report) until the entry is removed from this file.
 	OptedOut []string `json:"optedOut,omitempty"`
-	// Images records the repo-owned image pins at the last completed sync
-	// (project.yaml shared.images key -> ref). Upgrade diffs the operator's
-	// current pins against this baseline to tell an untouched default (safe to
-	// bump to the new CLI's default) from a deliberate override (left alone).
-	// Absent on projects predating pin tracking; written after the next upgrade.
+	// Images records the repo-owned image pins at the last sync (key -> ref);
+	// upgrade uses it to tell an untouched default from a deliberate override.
 	Images map[string]string `json:"images,omitempty"`
+	// BootstrapSteps records, per env, the first-startup step ids verified
+	// done on the live stack; upgrade diffs the registry against it to surface
+	// steps a service bundled after setup added. Absent = no verdict yet.
+	BootstrapSteps map[string][]string `json:"bootstrapSteps,omitempty"`
 }
 
 // New returns an empty baseline.
@@ -51,10 +49,9 @@ func (s *State) IsOptedOut(rel string) bool {
 	return slices.Contains(s.OptedOut, rel)
 }
 
-// Load reads the state file. Absence is not an error: a project without a
-// baseline is simply unrecorded (first sync or pre-state project), so Load
-// returns an empty State. Malformed JSON surfaces — a half-read baseline
-// must not silently authorize clobbers.
+// Load reads the state file. Absence is not an error (first sync): it returns
+// an empty State. Malformed JSON surfaces — a half-read baseline must not
+// silently authorize clobbers.
 func Load(path string) (*State, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {

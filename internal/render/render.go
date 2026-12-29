@@ -188,6 +188,12 @@ func (s *Service) load() (*config.Project, *manifest, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// An empty pin means unset, not customized (the validator skips empties
+	// for the same reason): a manifest predating a bundled service would
+	// otherwise render `image: ` with nothing after it. Upgrade writes these
+	// back into project.yaml; rendering the repo default keeps every other
+	// pass — init on an old tree, env generate before upgrading — whole.
+	proj.Shared.Images = project.WithDefaultPins(proj.Shared.Images)
 
 	tfs, err := s.templatesFS()
 	if err != nil {
@@ -292,7 +298,7 @@ func (s *Service) renderTemplate(e entry, data Data, envName string) ([]planned,
 		return s.renderForeach(tmpl, e, data, envName)
 	}
 
-	content, err := renderParsed(tmpl, data)
+	content, err := renderParsed(tmpl, &data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to render template %s: %w", e.Template, err)
 	}
@@ -322,7 +328,7 @@ func (s *Service) renderForeach(tmpl *template.Template, e entry, data Data, env
 	var files []planned
 	for _, item := range items {
 		id := itemData{Data: data, Item: item}
-		outPath, err := renderString("output", substEnv(e.Output, envName), id)
+		outPath, err := renderString("output", substEnv(e.Output, envName), &id)
 		if err != nil {
 			return nil, fmt.Errorf("template %s output path: %w", e.Template, err)
 		}
@@ -330,7 +336,7 @@ func (s *Service) renderForeach(tmpl *template.Template, e entry, data Data, env
 		if err != nil {
 			return nil, fmt.Errorf("template %s output path: %w", e.Template, err)
 		}
-		content, err := renderParsed(tmpl, id)
+		content, err := renderParsed(tmpl, &id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to render template %s: %w", e.Template, err)
 		}

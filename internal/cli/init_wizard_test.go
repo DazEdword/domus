@@ -89,6 +89,8 @@ func TestIdentityScreensValidateAndPrefill(t *testing.T) {
 			"",         // accounting on
 			"",         // accounting hostname
 			"n",        // shopping off
+			"",         // passwords on (default)
+			"",         // passwords hostname
 			"",         // auth hostname
 			"n",        // defer SMTP
 			"",         // member count
@@ -201,6 +203,8 @@ func TestServiceConfigurationAccessibleMergesHostnames(t *testing.T) {
 			"n",     // wiki off
 			"n",     // accounting off
 			"n",     // shopping off
+			"",      // passwords on (default)
+			"",      // passwords hostname
 			"login", // auth hostname
 		}, "\n") + "\n"),
 		Output: &out,
@@ -215,6 +219,12 @@ func TestServiceConfigurationAccessibleMergesHostnames(t *testing.T) {
 	assert.False(t, a.ServiceOn("photos"))
 	assert.NotContains(t, out.String(), "Hostname for photos",
 		"disabled apps skip their hostname prompts")
+	// The vault ships on: its hostname row appears without an opt-in, and the
+	// default needs no key in the manifest (absence there means on).
+	assert.True(t, a.ServiceOn("passwords"))
+	assert.Contains(t, out.String(), "Hostname for passwords")
+	assert.NotContains(t, a.ToSpec(project.DefaultBase()).Services, "passwords",
+		"a default-on app is not written to the manifest")
 }
 
 func TestServiceConfigurationAdvancedPrefillsExisting(t *testing.T) {
@@ -225,7 +235,7 @@ func TestServiceConfigurationAdvancedPrefillsExisting(t *testing.T) {
 	var out bytes.Buffer
 	w := &projectWizard{Session: forms.New(context.Background(), forms.Options{
 		Accessible: true,
-		Input:      strings.NewReader("y\n" + strings.Repeat("\n", 13)),
+		Input:      strings.NewReader("y\n" + strings.Repeat("\n", 15)),
 		Output:     &out,
 	})}
 	a := project.NewAnswers(existing)

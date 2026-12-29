@@ -7,6 +7,7 @@ export const SERVICE_URLS = {
   affine: "https://wiki.dev.home",
   firefly: "https://accounting.dev.home",
   kitchenowl: "https://shopping.dev.home",
+  vaultwarden: "https://passwords.dev.home",
   lldap: "http://localhost:17170",
 } as const;
 

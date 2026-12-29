@@ -163,6 +163,7 @@ var sharedSchema = schema{
 		"images.firefly":         validate.Image,
 		"images.kitchenowl_web":  validate.Image,
 		"images.kitchenowl_back": validate.Image,
+		"images.vaultwarden":     validate.Image,
 		"images.restic":          validate.Image,
 		"images.alpine":          validate.Image,
 		"images.mailpit":         validate.Image,

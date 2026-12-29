@@ -20,7 +20,8 @@ const (
 	EntryInfra
 )
 
-// Entry is one catalog row.
+// Entry is one catalog row. Hostname ownership lives in the config policy
+// table (config.ServiceSubdomains), not here: one fact, one home.
 type Entry struct {
 	ID          string // shared.services key or compose name
 	Name        string // table label
@@ -28,7 +29,6 @@ type Entry struct {
 	Kind        EntryKind
 	Containers  []string // compose services owned
 	Needs       []string // required infra entry ids
-	Subdomains  []string // owned hostname keys
 }
 
 // Selectable reports whether the row may be toggled.
@@ -56,27 +56,31 @@ var Catalog = []Entry{
 		Containers:  []string{"seafile-db"}},
 	{ID: config.ServiceCalendar, Name: "Calendar & Contacts", Kind: EntryApp,
 		Description: "Radicale: CalDAV and CardDAV sync for family calendars.",
-		Containers:  []string{"radicale"}, Subdomains: []string{"calendar", "contacts"}},
+		Containers:  []string{"radicale"}},
 	{ID: config.ServicePhotos, Name: "Photos", Kind: EntryApp,
 		Description: "Immich: photo and video library with search.",
 		Containers:  []string{"immich-server", "immich-machine-learning"},
-		Needs:       []string{"postgres", "valkey"}, Subdomains: []string{"photos"}},
+		Needs:       []string{"postgres", "valkey"}},
 	{ID: config.ServiceDrive, Name: "Drive", Kind: EntryApp,
 		Description: "Seafile: file sync, versioning and sharing.",
 		Containers:  []string{"seafile"},
-		Needs:       []string{"valkey", "seafile-db"}, Subdomains: []string{"drive"}},
+		Needs:       []string{"valkey", "seafile-db"}},
 	{ID: config.ServiceWiki, Name: "Wiki", Kind: EntryApp,
 		Description: "AFFiNE: collaborative documents and whiteboards.",
 		Containers:  []string{"affine", "affine-migration"},
-		Needs:       []string{"postgres", "valkey"}, Subdomains: []string{"wiki"}},
+		Needs:       []string{"postgres", "valkey"}},
 	{ID: config.ServiceAccounting, Name: "Accounting", Kind: EntryApp,
 		Description: "Firefly III: personal finance tracking.",
 		Containers:  []string{"firefly-app", "firefly-cron"},
-		Needs:       []string{"postgres", "valkey"}, Subdomains: []string{"accounting"}},
+		Needs:       []string{"postgres", "valkey"}},
 	{ID: config.ServiceShopping, Name: "Shopping", Kind: EntryApp,
 		Description: "KitchenOwl: shared shopping lists.",
 		Containers:  []string{"kitchenowl-back", "kitchenowl-web"},
-		Needs:       []string{"postgres"}, Subdomains: []string{"shopping"}},
+		Needs:       []string{"postgres"}},
+	{ID: config.ServicePasswords, Name: "Passwords", Kind: EntryApp,
+		Description: "Vaultwarden: Bitwarden-compatible vault. SSO login only, and a lost master password cannot be recovered.",
+		Containers:  []string{"vaultwarden"},
+		Needs:       []string{"postgres"}},
 }
 
 // EntryByID finds a catalog row by id.
@@ -88,12 +92,12 @@ func EntryByID(id string) (Entry, bool) {
 	return Catalog[i], true
 }
 
-// EnabledServices canonicalizes selectable ids; absent keys mean enabled.
+// EnabledServices canonicalizes selectable ids to their effective state.
 func EnabledServices(services map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(Catalog))
 	for _, e := range Catalog {
 		if e.Selectable() {
-			out[e.ID] = serviceChoice(services, e.ID)
+			out[e.ID] = config.ServiceEnabled(services, e.ID)
 		}
 	}
 	return out
@@ -153,11 +157,6 @@ func toSelection(choices []ServiceChoice) map[string]bool {
 		out[c.ID] = c.On
 	}
 	return out
-}
-
-func serviceChoice(services map[string]bool, id string) bool {
-	on, ok := services[id]
-	return !ok || on
 }
 
 // ActiveServices returns required, enabled, and implied infra entry ids.

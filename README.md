@@ -17,7 +17,8 @@ The stack is comprised of:
 - **Caddy**: edge TLS (HTTP-01 on VPS, deSEC DNS-01 on homelab) and per-subdomain routing
 - **Authelia + LLDAP**: SSO portal, TOTP 2FA, OIDC provider; LDAP user directory
 - **Apps**: Radicale (calendar/contacts), Immich (photos), Seafile (files),
-  AFFiNE (wiki), Firefly III (finance), KitchenOwl (shopping)
+  AFFiNE (wiki), Firefly III (finance), KitchenOwl (shopping), and
+  Vaultwarden (passwords)
 - **Shared stores**: VectorChord Postgres, Valkey cache, MariaDB (Seafile only)
 - **Restic**: scheduled encrypted backups to Backblaze B2; on homelab, an
   optional plaintext local mirror (fast restore, trusted drive, see SECURITY.md)
@@ -86,6 +87,7 @@ flowchart TD
         AFFiNE["AFFiNE<br/>wiki"]
         Firefly["Firefly III<br/>finance"]
         KitchenOwl["KitchenOwl<br/>shopping lists"]
+        Vaultwarden["Vaultwarden<br/>passwords"]
     end
 
     subgraph External["External stacks<br/>(own compose · shared <slug>-edge net)"]
@@ -106,14 +108,15 @@ flowchart TD
     Users -->|"HTTPS 443"| Caddy
     Caddy -.->|"forward_auth"| Authelia
     Caddy ==>|"authenticated"| Radicale & Immich & Seafile & AFFiNE & Firefly & KitchenOwl
+    Caddy -->|"/admin gated"| Vaultwarden
     Caddy -->|"own hostname · no SSO"| SelfManaged
 
     Authelia -->|"LDAP lookup"| LLDAP
-    Authelia -.->|"OIDC SSO"| Immich & Seafile & AFFiNE & KitchenOwl
+    Authelia -.->|"OIDC SSO"| Immich & Seafile & AFFiNE & KitchenOwl & Vaultwarden
     Authelia -.->|"Remote-Email header"| Firefly
     Authelia -.->|"basic auth (CalDAV/CardDAV)"| Radicale
 
-    Authelia & LLDAP & Immich & AFFiNE & Firefly & KitchenOwl --> Postgres
+    Authelia & LLDAP & Immich & AFFiNE & Firefly & KitchenOwl & Vaultwarden --> Postgres
     Seafile --> MariaDB
     Immich & Seafile & AFFiNE & Firefly --> Valkey
 
@@ -209,7 +212,7 @@ CLI is its own reference. The groups:
 | `domus env`                            | `list` / `get` / `activate` / `generate [--check]`                                                                       |
 | `domus config`                         | optional user config file: `init` / `set` / `edit` / `remove`                                                            |
 | `domus deploy`                         | `up` / `down` / `restart` / `destroy` / `setup` / `bootstrap` / `ps` / `health` / `logs` / `shell` / `validate` / `otel` |
-| `domus secrets`                        | SOPS vaults: `edit` / `encrypt` / `decrypt` / `check` / `backup`                                                         |
+| `domus secrets`                        | SOPS vaults: `edit` / `encrypt` / `decrypt` / `check` / `fill` / `backup`                                                |
 | `domus backup` / `domus restore`       | restic runs, snapshots, restores, `restore verify`                                                                       |
 | `domus provision`                      | Ansible playbooks: `vps` / `homelab` (`--bootstrap`) — also offered by the onboarding walk                                |
 | `domus control`                        | control-node toolchain: `check` / `install` / `uninstall`                                                                |

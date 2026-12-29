@@ -103,6 +103,26 @@ func TestPlanImagePinsRemovalRespected(t *testing.T) {
 	assert.Empty(t, preserved)
 }
 
+func TestPlanImagePinsEmptyValueIsUnset(t *testing.T) {
+	current := ImagesMap(config.Images{Caddy: "caddy:2.11.3"}) // vaultwarden: ""
+	defaults := map[string]string{
+		"caddy":       "caddy:2.11.3",
+		"vaultwarden": "vaultwarden/server:1.38.0",
+	}
+
+	changes, preserved := PlanImagePins(current, nil, defaults) // legacy install, no baseline
+	require.Len(t, changes, 1)
+	assert.Equal(t, PinChange{Key: "vaultwarden", To: "vaultwarden/server:1.38.0", NewlySet: true}, changes[0])
+	assert.Empty(t, preserved)
+
+	// A pin the baseline tracked and the operator then blanked reads as a
+	// removal, matching the deleted-key rule.
+	tracked := map[string]string{"vaultwarden": "vaultwarden/server:1.34.0"}
+	changes, preserved = PlanImagePins(current, tracked, defaults)
+	assert.Empty(t, changes)
+	assert.Empty(t, preserved)
+}
+
 func TestWriteImagePinsEditsOnlyTheImagesBlock(t *testing.T) {
 	sample, err := os.ReadFile(filepath.Join("..", "..", "project.sample.yaml"))
 	require.NoError(t, err)
@@ -163,12 +183,33 @@ func TestWriteImagePinsNoChangesIsNoOp(t *testing.T) {
 	assert.Equal(t, before, after, "no changes must not rewrite the file")
 }
 
-func TestWriteImagePinsMissingImagesBlockErrors(t *testing.T) {
+func TestWriteImagePinsCreatesMissingImagesBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "project.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("shared:\n  timezone: Etc/UTC\n"), 0o600))
-	err := WriteImagePins(path, []PinChange{{Key: "caddy", To: "caddy:2.11.9"}})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no shared.images mapping")
+
+	require.NoError(t, WriteImagePins(path, []PinChange{{Key: "caddy", To: "caddy:2.11.9", NewlySet: true}}))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "shared:\n  timezone: Etc/UTC\n  images:\n    caddy: caddy:2.11.9\n", string(got),
+		"a manifest predating the mapping gets one appended at the shared block's tail")
+}
+
+func TestWriteImagePinsCreatesMissingSharedBlock(t *testing.T) {
+	src := "# header comment\nenvironments:\n  dev:\n    name: dev\n"
+	path := filepath.Join(t.TempDir(), "project.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
+
+	require.NoError(t, WriteImagePins(path, []PinChange{
+		{Key: "vaultwarden", To: "vaultwarden/server:1.38.0", NewlySet: true},
+		{Key: "caddy", To: "caddy:2.11.9", NewlySet: true},
+	}))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	want := "# header comment\nshared:\n  images:\n    caddy: caddy:2.11.9\n    vaultwarden: vaultwarden/server:1.38.0\n" +
+		"environments:\n  dev:\n    name: dev\n"
+	assert.Equal(t, want, string(got), "the shared.images mapping is created after the header comments")
 }
 
 // differingLines returns the set of lines present in b but not a.

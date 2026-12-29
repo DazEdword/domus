@@ -24,6 +24,7 @@ shared:
     firefly: fireflyiii/core:version-6.7.9
     kitchenowl_web: registry.example/testproject/kitchenowl-web:v0.0.0-test
     kitchenowl_back: registry.example/testproject/kitchenowl-backend:v0.0.0-test
+    vaultwarden: registry.example/testproject/vaultwarden:1.38.0-test
     restic: restic/restic:0.18.1
     alpine: alpine:3.23.4
     mailpit: axllent/mailpit:latest
@@ -55,6 +56,10 @@ shared:
     wiki: wiki
     accounting: accounting
     shopping: shopping
+    passwords: passwords
+  # No services key: the fixture renders the full default stack, the vault
+  # included. Tests below re-encode it with explicit selections — all-off, or a
+  # single app off — to prove the vault leaves no trace when disabled.
   backup:
     keep_daily: 7
     keep_weekly: 4
@@ -73,7 +78,7 @@ environments:
     caddy_admin_enabled: true
     realm: Test Cloud
     smtp:
-      host: localhost
+      host: mailpit
       port: 1025
       user: dev@example.com
       from: dev@example.com

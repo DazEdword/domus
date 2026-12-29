@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -22,9 +23,8 @@ type Executor interface {
 	RunStream(ctx context.Context, opts command.StreamOptions, name string, args ...string) error
 }
 
-// Service manages environment secrets by reading and writing the SOPS-encrypted
-// file (deploy/env/secrets.<env>.enc.yaml) directly. Plaintext only ever exists
-// transiently.
+// Service reads and writes a SOPS-encrypted vault directly; plaintext only
+// ever exists transiently.
 type Service struct {
 	Paths    project.Paths
 	Progress console.Progress
@@ -35,8 +35,8 @@ type Service struct {
 	Config   *config.Manager
 	Auditor  *env.Auditor
 
-	// KeyGen and SecretGen back template generation. They are required; inject
-	// fakes in tests rather than relying on a fallback.
+	// KeyGen and SecretGen back template generation; required, inject fakes in
+	// tests.
 	KeyGen    env.KeyGenerator
 	SecretGen env.SecretGenerator
 }
@@ -77,10 +77,8 @@ func (s *Service) encryptedPath(envName string) string {
 	return s.Paths.SecretsFile(envName)
 }
 
-// ageKeyPath returns the age identity key for an environment. It honors the
-// SOPS_AGE_KEY_FILE override (used when deploying from the same machine as the
-// target, where the key is provisioned out-of-band) and otherwise falls back to
-// the repo-local .sops/<env>/keys.txt.
+// ageKeyPath returns the env's age identity key: the SOPS_AGE_KEY_FILE
+// override wins (out-of-band provisioning), else the repo-local keys.txt.
 func (s *Service) ageKeyPath(envName string) string {
 	if k := os.Getenv("SOPS_AGE_KEY_FILE"); k != "" {
 		return k
@@ -110,10 +108,8 @@ func (s *Service) checkPrereqs(envName string) error {
 
 const sopsExitUnchanged = 200
 
-// Edit decrypts the encrypted secrets file into a temporary buffer, opens it in
-// the user's editor (see internal/editor: $VISUAL then $EDITOR, fallback vi),
-// and re-encrypts on save. Closing the editor without changes is a clean
-// no-op: nothing is written and no error is returned.
+// Edit decrypts into a temp buffer, opens the editor, re-encrypts on save.
+// Quitting without changes is a clean no-op.
 func (s *Service) Edit(ctx context.Context, envName string) error {
 	if err := s.checkPrereqs(envName); err != nil {
 		return err
@@ -144,9 +140,8 @@ func (s *Service) Edit(ctx context.Context, envName string) error {
 	return nil
 }
 
-// Encrypt bootstraps a new environment's encrypted secrets file from a freshly
-// generated template. It is intentionally create-only: if the encrypted file
-// already exists it errors so real secrets are never overwritten (use Edit).
+// Encrypt bootstraps a new vault from a generated template. Create-only: an
+// existing file errors so real secrets are never overwritten (use Edit).
 func (s *Service) Encrypt(ctx context.Context, envName string) error {
 	secretsEnc := s.encryptedPath(envName)
 	if _, err := s.FS.Stat(secretsEnc); err == nil {
@@ -193,9 +188,8 @@ func (s *Service) Encrypt(ctx context.Context, envName string) error {
 
 	s.prog().Step("Bootstrapping encrypted secrets for " + envName)
 	if err := s.Exec.RunStream(ctx, command.StreamOptions{
-		// SOPS_CONFIG=/dev/null stops sops from resolving recipients via the
-		// repo's .sops.yaml (which matches on the input path); we pass the
-		// recipient explicitly with --age.
+		// SOPS_CONFIG=/dev/null stops recipient resolution via .sops.yaml
+		// (path-matched); we pass --age explicitly.
 		Env: map[string]string{
 			"SOPS_AGE_KEY_FILE": ageKeyFile,
 			"SOPS_CONFIG":       os.DevNull,
@@ -217,15 +211,11 @@ func (s *Service) Encrypt(ctx context.Context, envName string) error {
 	return nil
 }
 
-// Rekey adds the environment's registered age recipient to an existing
-// vault without ever touching plaintext: sops rotates the data key in
-// place, sealing it to the current identity alongside the vault's existing
-// recipients (foreign ones stay, so shared vaults keep working). It can
-// only succeed when the vault is openable with the current identity file;
-// when it is not, the error says so — the caller decides the remedy.
-// sops' raw stderr is deliberately not streamed: on the lost-key path it
-// is an exit-128 wall of text, and the caller's remedy message explains
-// the failure without it.
+// Rekey seals an existing vault to the current age recipient in place (sops
+// rotates the data key, no plaintext touched); foreign recipients stay, so
+// shared vaults keep working. Needs the vault openable with the current key.
+// sops stderr is not streamed: the lost-key path is an exit-128 wall the
+// caller's remedy message covers without it.
 func (s *Service) Rekey(ctx context.Context, envName string) error {
 	secretsEnc := s.encryptedPath(envName)
 	if err := s.requireFile(secretsEnc, "Encrypted secrets not found"); err != nil {
@@ -242,9 +232,8 @@ func (s *Service) Rekey(ctx context.Context, envName string) error {
 
 	s.prog().Step("Re-keying encrypted secrets for " + envName)
 	if err := s.Exec.RunStream(ctx, command.StreamOptions{
-		// SOPS_CONFIG=/dev/null for the same reason as Encrypt: recipients
-		// come from the file's own metadata plus the explicit --add, never
-		// from path-matched creation rules.
+		// SOPS_CONFIG=/dev/null: as in Encrypt, recipients come from the file
+		// and the explicit --add, never path-matched rules.
 		Env: map[string]string{
 			"SOPS_AGE_KEY_FILE": ageKeyFile,
 			"SOPS_CONFIG":       os.DevNull,
@@ -287,14 +276,111 @@ func (s *Service) Decrypt(ctx context.Context, envName string) error {
 	return nil
 }
 
-// GenerateSecretsTemplate builds the secrets template from the required-
-// secrets table in internal/env: every schema key is materialized (the
-// FULL set, so flipping a config knob later finds its key present), and
-// the table's Seed kind decides how each value starts — random, long
-// random, fixed default, RSA PEM, or deliberately empty for the operator.
-// Requiredness itself (the When column) is the audit's business, not the
-// create path's. The template is only ever materialized transiently and
-// encrypted immediately; it is never written into the repository.
+// FillPlan carries a vault's completion from PlanFill to ApplyFill so what
+// gets sealed is exactly what was offered.
+type FillPlan struct {
+	Env string
+	// Sealed names the mintable keys with no value; ApplyFill writes them.
+	Sealed []string
+	// AwaitingInput names blank operator keys — reported, never invented.
+	AwaitingInput []string
+
+	// exprs are the sops --set expressions backing Sealed, in order.
+	exprs []string
+}
+
+// PlanFill names every required secret the schema can mint that carries no
+// value: set values are sacred, blank is unset. Read-only; re-planning after
+// an apply is a clean no-op.
+func (s *Service) PlanFill(ctx context.Context, envName string) (*FillPlan, error) {
+	if err := s.checkPrereqs(envName); err != nil {
+		return nil, err
+	}
+	ecfg, err := s.Auditor.LoadVault(ctx, envName)
+	if err != nil {
+		return nil, err
+	}
+	current := ecfg.ToEnvVars()
+
+	// The When gates only what the operator still OWES (AwaitingInput);
+	// mintables get filled regardless of current gating.
+	var depl *config.Deployment
+	if proj, err := s.Config.Load(s.Paths.ProjectFile); err == nil {
+		if d, ok := proj.Environments[envName]; ok {
+			depl = &d
+		}
+	}
+
+	plan := &FillPlan{Env: envName}
+	var rsaKey string
+	for _, req := range env.SecretRequirements() {
+		if strings.TrimSpace(current[req.Key]) != "" {
+			continue
+		}
+		if req.Seed == env.SeedUserSupplied {
+			if depl == nil || req.Applies(depl) {
+				plan.AwaitingInput = append(plan.AwaitingInput, req.Key)
+			}
+			continue
+		}
+		var value string
+		switch req.Seed {
+		case env.SeedDefault:
+			value = req.Default
+		case env.SeedRSAKey:
+			if rsaKey == "" {
+				var err error
+				rsaKey, err = s.KeyGen.GenerateRSAKey()
+				if err != nil {
+					return nil, fmt.Errorf("failed to generate RSA key: %w", err)
+				}
+			}
+			value = rsaKey
+		case env.SeedLongSecret:
+			value = s.SecretGen.GenerateSecret(32)
+		default:
+			value = s.SecretGen.GenerateSecret(16)
+		}
+		// sops --set is `["PATH"] JSON-VALUE` space-separated, not a comma
+		// array (the comma would be swallowed by its flag parser). JSON
+		// encoding the value carries PEM newlines; keys are schema-simple.
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode fill value: %w", err)
+		}
+		plan.exprs = append(plan.exprs, fmt.Sprintf("[%q] %s", req.Key, encoded))
+		plan.Sealed = append(plan.Sealed, req.Key)
+	}
+	return plan, nil
+}
+
+// ApplyFill seals each key with its own `sops --in-place --set` pass. sops
+// --set is single-valued (repeating it keeps only the last), and every
+// in-place re-seal preserves the vault's recipients, so a shared vault is
+// never silently resealed to this machine alone. An empty plan touches
+// nothing.
+func (s *Service) ApplyFill(ctx context.Context, plan *FillPlan) error {
+	if len(plan.exprs) == 0 {
+		return nil
+	}
+	s.prog().Step(fmt.Sprintf("Sealing %d missing secret(s) for %s", len(plan.exprs), plan.Env))
+	ageKeyFile := s.ageKeyPath(plan.Env)
+	vault := s.encryptedPath(plan.Env)
+	for _, expr := range plan.exprs {
+		if err := s.Exec.RunStream(ctx, command.StreamOptions{
+			Env:    map[string]string{"SOPS_AGE_KEY_FILE": ageKeyFile},
+			Stderr: s.Streams.Err(),
+		}, "sops", "--in-place", "--input-type", "yaml", "--output-type", "yaml", "--set", expr, vault); err != nil {
+			return fmt.Errorf("sops failed to seal the new keys for %s: %w", plan.Env, err)
+		}
+	}
+	return nil
+}
+
+// GenerateSecretsTemplate materializes the FULL requirements table (a key
+// flipped on later is already present), each value seeded by its Seed kind;
+// requiredness (the When column) is the audit's business, not the create
+// path's. The plaintext exists transiently, encrypted immediately.
 func (s *Service) GenerateSecretsTemplate() (string, error) {
 	var buf strings.Builder
 	buf.WriteString("# Secrets for environment\n")

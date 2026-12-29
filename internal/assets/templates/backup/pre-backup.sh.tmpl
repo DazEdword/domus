@@ -3,7 +3,7 @@
 # Runs consistent SQL dumps before restic snapshots to avoid corrupted backups.
 #
 # Databases dumped:
-#   PostgreSQL: authelia{{ if .Shared.Enabled "photos" }}, immich{{ end }}, lldap{{ if .Shared.Enabled "wiki" }}, affine{{ end }}{{ if .Shared.Enabled "accounting" }}, firefly{{ end }}{{ if .Shared.Enabled "shopping" }}, kitchenowl{{ end }}
+#   PostgreSQL: authelia{{ if .Shared.Enabled "photos" }}, immich{{ end }}, lldap{{ if .Shared.Enabled "wiki" }}, affine{{ end }}{{ if .Shared.Enabled "accounting" }}, firefly{{ end }}{{ if .Shared.Enabled "shopping" }}, kitchenowl{{ end }}{{ if .Shared.Enabled "passwords" }}, vaultwarden{{ end }}
 #   MariaDB:    ccnet_db, seafile_db, seahub_db
 #
 # Output: /data/db_dumps/*.dump and /data/db_dumps/*.sql.gz
@@ -56,6 +56,9 @@ dump_pg firefly
 {{- end }}
 {{- if .Shared.Enabled "shopping" }}
 dump_pg kitchenowl
+{{- end }}
+{{- if .Shared.Enabled "passwords" }}
+dump_pg vaultwarden
 {{- end }}
 
 unset PGPASSWORD

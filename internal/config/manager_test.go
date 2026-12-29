@@ -583,6 +583,26 @@ environments:
 	assert.Equal(t, "root", cands[0].ID)
 }
 
+func TestAdminEmails(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+environments:
+  dev:
+    name: dev
+    lldap:
+      groups: [family]
+      users:
+        - { id: kid, email: k@d.e, groups: [family] }
+        - { id: root, email: r@d.e, groups: [admin, family] }
+        - { id: ghost, groups: [admin] }
+`)
+	cfg, err := (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.Equal(t, "r@d.e", cfg.AdminEmails())
+	assert.Empty(t, (&Deployment{}).AdminEmails(), "no admins means an empty list, not a stray comma")
+}
+
 func TestInternalAccessURLsSkipsExternalStacks(t *testing.T) {
 	path := writeTestConfig(t, `shared:
   subdomains:
@@ -603,7 +623,10 @@ environments:
 	require.Contains(t, cfg.AccessURLs, "Jellyfin", "externals join the access list the family uses")
 
 	internal := cfg.InternalAccessURLs()
-	assert.Len(t, internal, 2)
+	// Loading backfills canonical labels for the enabled apps this file
+	// predates, so the internal view carries the whole managed set (8 apps);
+	// the point is that the external stack is not part of it.
+	assert.Len(t, internal, 8)
 	assert.Contains(t, internal, "Drive")
 	assert.NotContains(t, internal, "Jellyfin", "an external stack is not this deploy to grade")
 

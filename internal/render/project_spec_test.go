@@ -113,5 +113,5 @@ func TestGeneratedProjectWithDisabledServicesRendersWithoutThem(t *testing.T) {
 	initScript := string(files["deploy/configs/postgresql/init-databases.sh"])
 	assert.NotContains(t, initScript, "IMMICH_DB_PASSWORD")
 	assert.Contains(t, initScript, "AFFINE_DB_PASSWORD")
-	assert.Contains(t, initScript, "EXPECTED_DBS=\"authelia affine\"")
+	assert.Contains(t, initScript, "EXPECTED_DBS=\"authelia affine vaultwarden\"", "the vault ships enabled")
 }

@@ -35,6 +35,7 @@ shared:
     wiki: wiki
     accounting: accounting
     shopping: shopping
+    passwords: passwords
   # Optional service toggle
   # a key set to false drops that service from the stack in any env
   # absent or missing value defaults to enabled
@@ -45,6 +46,7 @@ shared:
   #   wiki: true
   #   accounting: true
   #   shopping: false
+  #   passwords: true   # Vaultwarden; see SECURITY.md before disabling
   images:
     caddy: caddy:2.11.3
     caddy_desec: ghcr.io/dazedword/caddy-desec:2.11.3
@@ -62,6 +64,7 @@ shared:
     firefly: fireflyiii/core:version-6.7.21
     kitchenowl_web: tombursch/kitchenowl-web:v0.9.1
     kitchenowl_back: tombursch/kitchenowl-backend:v0.9.1
+    vaultwarden: vaultwarden/server:1.38.0
     restic: restic/restic:0.20.0
     alpine: alpine:3.25.1
     mailpit: axllent/mailpit:v1.35.1
@@ -115,7 +118,7 @@ environments:
     seafile_debug: true
     admin_email: admin@dev.home
     smtp:
-      host: localhost
+      host: mailpit
       port: 1025
       user: dev@example.com
       from: dev@example.com
@@ -226,6 +229,7 @@ environments:
         firefly-cron: { memory: 64M, cpus: "0.1" }
         kitchenowl-back: { memory: 512M, cpus: "0.5" }
         kitchenowl-web: { memory: 128M, cpus: "0.25" }
+        vaultwarden: { memory: 512M, cpus: "0.5" }
         affine-migration: { memory: 512M, cpus: "0.5" }
         affine: { memory: 1G, cpus: "1.0" }
         restic-scheduler: { memory: 128M, cpus: "0.25" }
@@ -233,7 +237,7 @@ environments:
       Uses self-signed TLS (tls internal). Make sure local DNS resolves
       (via hosts file or router config): auth.dev.home calendar.dev.home
       contacts.dev.home photos.dev.home drive.dev.home wiki.dev.home
-      accounting.dev.home shopping.dev.home
+      accounting.dev.home shopping.dev.home passwords.dev.home
   prod:
     name: prod
     display_name: production
@@ -341,6 +345,7 @@ environments:
         firefly-cron: { memory: 64M, cpus: "0.1" }
         kitchenowl-web: { memory: 64M, cpus: "0.1" }
         kitchenowl-back: { memory: 256M, cpus: "0.5" }
+        vaultwarden: { memory: 512M, cpus: "0.5" }
         restic-scheduler: { memory: 256M, cpus: "0.25" }
     provision:
       host_alias: domusclouddemo
@@ -459,6 +464,7 @@ environments:
         firefly-cron: { memory: 64M, cpus: "0.1" }
         kitchenowl-web: { memory: 64M, cpus: "0.1" }
         kitchenowl-back: { memory: 256M, cpus: "0.5" }
+        vaultwarden: { memory: 512M, cpus: "0.5" }
         restic-scheduler: { memory: 256M, cpus: "0.25" }
     provision:
       host_alias: homelab

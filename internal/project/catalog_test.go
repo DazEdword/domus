@@ -27,10 +27,14 @@ func TestCatalogMatchesConfigVocabulary(t *testing.T) {
 }
 
 func TestCatalogSubdomainOwnership(t *testing.T) {
-	// Every non-auth hostname key must have exactly one app owner.
+	// Ownership lives in the config policy table; every non-auth canonical
+	// hostname key must have exactly one owning selectable entry.
 	owned := map[string]int{}
 	for _, e := range Catalog {
-		for _, key := range e.Subdomains {
+		if !e.Selectable() {
+			continue
+		}
+		for _, key := range config.ServiceSubdomains(e.ID) {
 			owned[key]++
 		}
 	}
@@ -59,14 +63,21 @@ func TestEntryByID(t *testing.T) {
 
 func TestEnabledServicesDefaultsToFullStack(t *testing.T) {
 	all := EnabledServices(nil)
-	require.Len(t, all, 6)
+	require.Len(t, all, len(config.SelectableServices()))
 	for id, on := range all {
-		assert.True(t, on, "%s", id)
+		assert.Truef(t, on, "%s: absence means enabled", id)
 	}
 
 	off := EnabledServices(map[string]bool{"photos": false, "bogus": false})
 	assert.False(t, off["photos"])
-	assert.Len(t, off, 6, "unknown keys are dropped, not adopted")
+	assert.Len(t, off, len(config.SelectableServices()), "unknown keys are dropped, not adopted")
+}
+
+// Passwords ships enabled with the rest of the stack; only an explicit false
+// takes the vault out.
+func TestPasswordsServiceFollowsTheStackDefault(t *testing.T) {
+	assert.Contains(t, ActiveServices(nil), config.ServicePasswords)
+	assert.NotContains(t, ActiveServices(map[string]bool{config.ServicePasswords: false}), config.ServicePasswords)
 }
 
 func TestActiveServicesImplication(t *testing.T) {
@@ -78,22 +89,22 @@ func TestActiveServicesImplication(t *testing.T) {
 		{
 			name:   "full stack",
 			sel:    nil,
-			expect: []string{"caddy", "authelia", "lldap", "postgres", "valkey", "seafile-db", "calendar", "photos", "drive", "wiki", "accounting", "shopping"},
+			expect: []string{"caddy", "authelia", "lldap", "postgres", "valkey", "seafile-db", "calendar", "photos", "drive", "wiki", "accounting", "shopping", "passwords"},
 		},
 		{
 			// Postgres rides on mandatory services; valkey/MariaDB on apps.
 			name:   "identity and directory only",
-			sel:    map[string]bool{"calendar": false, "photos": false, "drive": false, "wiki": false, "accounting": false, "shopping": false},
+			sel:    map[string]bool{"calendar": false, "photos": false, "drive": false, "wiki": false, "accounting": false, "shopping": false, "passwords": false},
 			expect: []string{"caddy", "authelia", "lldap", "postgres"},
 		},
 		{
 			name:   "shopping keeps postgres only",
-			sel:    map[string]bool{"photos": false, "drive": false, "wiki": false, "accounting": false, "calendar": false},
+			sel:    map[string]bool{"photos": false, "drive": false, "wiki": false, "accounting": false, "calendar": false, "passwords": false},
 			expect: []string{"caddy", "authelia", "lldap", "postgres", "shopping"},
 		},
 		{
 			name:   "drive drags its own mariadb",
-			sel:    map[string]bool{"photos": false, "wiki": false, "accounting": false, "shopping": false, "calendar": false},
+			sel:    map[string]bool{"photos": false, "wiki": false, "accounting": false, "shopping": false, "calendar": false, "passwords": false},
 			expect: []string{"caddy", "authelia", "lldap", "postgres", "valkey", "seafile-db", "drive"},
 		},
 	}

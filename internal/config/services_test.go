@@ -22,6 +22,62 @@ environments:
 	require.NoError(t, err)
 	assert.True(t, cfg.Enabled(ServicePhotos), "a project predating the switch runs the full stack")
 	assert.True(t, cfg.Enabled(ServiceDrive))
+	assert.True(t, cfg.Enabled(ServicePasswords), "passwords ships enabled like every other app")
+}
+
+func TestPreSwitchProjectTakesCanonicalHostnames(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+    drive: files
+environments:
+  dev:
+    name: dev
+    domain: dev.test
+`)
+
+	cfg, err := (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.Equal(t, "passwords.dev.test", cfg.Host("passwords"), "the upgrade fills the canonical vault label")
+	assert.Equal(t, "https://passwords.dev.test", cfg.AccessURLs["Passwords"], "the filled hostname is a promise")
+	assert.Equal(t, "files.dev.test", cfg.Host("drive"), "a declared label is kept")
+	assert.Equal(t, "calendar", cfg.Subdomain("calendar"), "every enabled app's label rides the same rule")
+
+	path = writeTestConfig(t, `shared:
+  services:
+    passwords: false
+  subdomains:
+    auth: auth
+environments:
+  dev:
+    name: dev
+    domain: dev.test
+`)
+	cfg, err = (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Subdomain("passwords"), "a disabled service gets no hostname")
+	_, promised := cfg.AccessURLs["Passwords"]
+	assert.False(t, promised)
+}
+
+func TestPasswordsDisabledDropsHostname(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  services:
+    passwords: false
+  subdomains:
+    auth: auth
+    passwords: passwords
+environments:
+  dev:
+    name: dev
+    domain: dev.test
+`)
+
+	cfg, err := (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.False(t, cfg.Enabled(ServicePasswords))
+	_, hasPasswords := cfg.AccessURLs["Passwords"]
+	assert.False(t, hasPasswords, "a disabled vault's hostname is not a promise")
 }
 
 func TestServicesSelectionInjectedPerDeployment(t *testing.T) {
@@ -128,6 +184,31 @@ func TestSharedEnabledReadsTheSelection(t *testing.T) {
 	assert.True(t, Shared{}.Enabled(ServicePhotos))
 }
 
+func TestDefaultAndEffectiveAreDistinctQuestions(t *testing.T) {
+	off := map[string]bool{ServicePasswords: false}
+	on := map[string]bool{ServicePasswords: true}
+	none := map[string]bool{ServiceDrive: false}
+
+	assert.True(t, ServiceDefaultOn(ServicePasswords))
+	assert.True(t, ServiceDefaultOn("caddy"), "non-selectable ids always run")
+	assert.True(t, ServiceDefaultOn("bogus"), "unknown ids are nobody to toggle: always on")
+
+	assert.False(t, ServiceEnabled(off, ServicePasswords), "declared false is the operator's answer")
+	assert.True(t, ServiceEnabled(on, ServicePasswords), "declared true is an explicit no-op")
+	assert.True(t, ServiceEnabled(none, ServicePasswords), "undeclared takes the default")
+
+	assert.Equal(t, []string{"calendar", "contacts"}, ServiceSubdomains(ServiceCalendar))
+	assert.Nil(t, ServiceSubdomains("caddy"), "services outside the table own nothing")
+}
+
+// A nil deployment is "no config loaded": the full stack, so call sites stop
+// spelling out cfg == nil ||.
+func TestNilDeploymentEnabledIsFullStack(t *testing.T) {
+	var d *Deployment
+	assert.True(t, d.Enabled(ServicePhotos))
+	assert.True(t, d.Enabled(ServicePasswords))
+}
+
 func TestSelectableVocabularyOrder(t *testing.T) {
-	assert.Equal(t, []string{"accounting", "calendar", "drive", "photos", "shopping", "wiki"}, SelectableServices())
+	assert.Equal(t, []string{"accounting", "calendar", "drive", "passwords", "photos", "shopping", "wiki"}, SelectableServices())
 }
