@@ -339,8 +339,8 @@ func TestAutheliaConfigPerEnvironment(t *testing.T) {
 				"algorithm: sha256",
 				`issuer: "Homelab"`,
 			},
-			// The vault's /admin gate is the only two_factor rule below prod's
-			// portal rules, and no rule pairs admin with family here.
+			// The vault /admin gate follows authelia.app_policy (one_factor here),
+			// and no rule pairs the admin subject with family anywhere.
 			notWant: []string{"tls internal", `- "group:family"`, "disable_starttls"},
 		},
 		{
@@ -637,6 +637,14 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 		"- SSO_CLIENT_SECRET=${VAULTWARDEN_OIDC_SECRET}",
 		"- SSO_SCOPES=email profile offline_access",
 		"- SIGNUPS_ALLOWED=false",
+		// Org membership is invite-based: invitations stay open, signups do not.
+		"- INVITATIONS_ALLOWED=true",
+		"- ORG_CREATION_USERS=${VAULTWARDEN_ORG_CREATION_USERS}",
+		// Mail rides the environment's global relay, never a vault-only secret.
+		"- SMTP_HOST=${SMTP_HOST}",
+		"- SMTP_PASSWORD=${SMTP_PASSWORD}",
+		"- SMTP_FROM_NAME=Test Project",
+		"- SMTP_SECURITY=${SMTP_SECURITY}",
 		"- DISABLE_ICON_DOWNLOAD=true",
 		"- DISABLE_ADMIN_TOKEN=true",
 		"- DATABASE_URL=postgresql://vaultwarden:${VAULTWARDEN_DB_PASSWORD}@postgres:5432/vaultwarden",
@@ -647,6 +655,7 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 	} {
 		assert.Contains(t, base, w)
 	}
+	assert.NotContains(t, base, "- INVITATIONS_ALLOWED=false", "invites must stay open for org membership")
 	// Tokenless admin means no secret of its own: an ADMIN_TOKEN here would be a
 	// second, unrotated path into the panel.
 	assert.NotContains(t, base, "- ADMIN_TOKEN=")
@@ -675,6 +684,10 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 			"@admin path /admin /admin/*",
 			"forward_auth @admin authelia:9091",
 			"reverse_proxy vaultwarden:80",
+			// Vaultwarden's IP_HEADER is X-Real-IP; Caddy must actually send it
+			// (header_up overwrites whatever the client forged) or the admin
+			// panel warns and every login rate limit keys on one address.
+			"header_up X-Real-IP {http.request.remote.host}",
 		} {
 			assert.Containsf(t, caddy, w, "%s Caddyfile", env)
 		}
@@ -688,11 +701,18 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 			path = "deploy/configs/authelia/configuration.yml"
 		}
 		authelia := string(filesFor(t, svc, env)[path])
+		// The /admin gate follows the same factor convention as every other
+		// app: the fixture's authelia.app_policy (one_factor on dev/homelab,
+		// two_factor on prod), never a hardcoded policy.
+		adminPolicy := "one_factor"
+		if env == "prod" {
+			adminPolicy = "two_factor"
+		}
 		for _, w := range []string{
-			`- domain: passwords.` + domain + `
+			"- domain: passwords." + domain + `
       resources:
         - "^/admin(/.*)?$"
-      policy: two_factor
+      policy: ` + adminPolicy + `
       subject:
         - "group:admin"`,
 			"- client_id: vaultwarden",
@@ -709,6 +729,14 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 		assert.Contains(t, dotenv, "VAULTWARDEN_DOMAIN=https://passwords."+domain)
 		assert.Contains(t, dotenv, "VAULTWARDEN_OIDC_ISSUER=https://auth."+domain)
 		assert.Contains(t, dotenv, "VAULTWARDEN_LOG_LEVEL")
+		// The fixture declares no LLDAP admin users, so org creation falls
+		// back to "none" (an empty value would mean "everyone").
+		assert.Contains(t, dotenv, "VAULTWARDEN_ORG_CREATION_USERS=none")
+		if env == "dev" {
+			assert.Contains(t, dotenv, "SMTP_SECURITY=off", "mailpit relay is plaintext")
+		} else {
+			assert.Contains(t, dotenv, "SMTP_SECURITY=starttls")
+		}
 	}
 }
 

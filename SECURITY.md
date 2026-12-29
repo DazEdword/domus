@@ -88,10 +88,14 @@ before triage.
   
   The server-admin panel runs without an admin token on purpose, so the whole
   `/admin` prefix is gated at the edge (Caddy forward-auth → Authelia rule
-  requiring the `admin` group *and* a second factor) and the container port is
-  never published. That makes the gateway the single control: adding an admin
+  requiring the `admin` group. The container port is never published. That makes
+  the gateway the single control: adding an admin
   route outside `/admin`, publishing the port, or routing the host directly to
   the container bypasses it.
+  Organizations are invite-only: signups stay closed, only the manifest's admin
+  users may create an organization (`ORG_CREATION_USERS`, `none` when an
+  environment has no admin), and membership always the user to join. Auto joining an org waits on
+  [vaultwarden#7422](https://github.com/dani-garcia/vaultwarden/pull/7422).
 - **The `dev` persona is a local, ephemeral environment by contract.** It
   ships public fallback credentials (throwaway demo passwords, self-signed
   TLS) so the loopback stack works out of the box, and it is load-enforced

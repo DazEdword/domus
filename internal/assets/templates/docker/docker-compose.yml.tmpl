@@ -532,46 +532,53 @@ services:
       - vaultwarden_data:/data
     environment:
       - TZ={{ .Shared.AppTimezone }}
-      # DOMAIN is not cosmetic: Vaultwarden derives its OIDC callback from it
-      # (<DOMAIN>/identity/connect/oidc-signin), and that callback must equal
-      # the redirect_uri registered in Authelia character for character.
+      # Must equal the origin Authelia registered the redirect_uri on.
       - DOMAIN=${VAULTWARDEN_DOMAIN}
       - DATA_FOLDER=/data
       - DATABASE_URL=postgresql://vaultwarden:${VAULTWARDEN_DB_PASSWORD}@postgres:{{ .Shared.Postgres.Port }}/vaultwarden
-      # SSO is the only login path
+      # SSO is the only login path; offline_access earns the refresh token
+      # Vaultwarden ties its session to.
       - SSO_ENABLED=true
       - SSO_ONLY=true
       - SSO_AUTHORITY=${VAULTWARDEN_OIDC_ISSUER}
       - SSO_CLIENT_ID=${VAULTWARDEN_OIDC_CLIENT_ID}
       - SSO_CLIENT_SECRET=${VAULTWARDEN_OIDC_SECRET}
-      # openid is implicit here; offline_access is what earns the refresh token
-      # Vaultwarden ties its own session lifetime to (see Authelia's client).
       - SSO_SCOPES=email profile offline_access
-      # First SSO login of a directory user provisions an ordinary vault.
+      # First SSO login attaches the directory account to its vault; the
+      # directory is admin-managed, so an unverified email claim is no attack
+      # surface.
       - SSO_SIGNUPS_ALLOWED=true
       - SSO_SIGNUPS_MATCH_EMAIL=true
-      # Belt and braces: Authelia reports email_verified today, but it is a
-      # claim the provider owns. If it ever goes missing, a first login would be
-      # refused for "verification status unknown" — and here the directory is
-      # admin-managed, so an unverified email is not an attack surface.
       - SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION=true
-      # The directory owns accounts. No self-service signup, no invites, so a
-      # vault cannot appear here without a matching LLDAP user.
+      # The directory owns accounts: no signups, no hints. Invites are the
+      # only path into the shared org, and only admins may create orgs (empty
+      # ORG_CREATION_USERS would mean everyone). No default-org auto-join yet
+      # — see vaultwarden#7422; membership is invite-and-accept.
       - SIGNUPS_ALLOWED=false
-      - INVITATIONS_ALLOWED=false
       - PASSWORD_HINTS_ALLOWED=false
-      # No outbound icon fetches: the vault does not tell third parties which
-      # sites it holds. The cache never expires what it already has.
+      - INVITATIONS_ALLOWED=true
+      - ORG_CREATION_USERS=${VAULTWARDEN_ORG_CREATION_USERS}
+      # The environment's global relay, same source as Authelia and Firefly;
+      # invites are the only mail sent here.
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USERNAME=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - SMTP_FROM=${SMTP_FROM}
+      - SMTP_FROM_NAME={{ .Shared.Branding.ProjectName }}
+      # off|starttls and cert acceptance derive from the manifest's insecure flag.
+      - SMTP_SECURITY=${SMTP_SECURITY}
+      - SMTP_ACCEPT_INVALID_CERTS=${SMTP_INSECURE}
+      - SMTP_ACCEPT_INVALID_HOSTNAMES=${SMTP_INSECURE}
+      # No outbound icon fetches: the vault never tells third parties which
+      # sites it holds.
       - DISABLE_ICON_DOWNLOAD=true
       - ICON_CACHE_TTL=0
-      # Tokenless admin panel — the tradeoff is spelled out in SECURITY.md.
-      # Vaultwarden has no secret of its own to hand out here; the /admin mount
-      # IS the entire server-admin surface, and the Caddy + Authelia gate (admin
-      # group, two factors) is the only thing in front of it. Do not publish
-      # this container's port outside the compose network.
+      # Tokenless admin: /admin IS the whole server-admin surface, gated only
+      # by Caddy + Authelia — the tradeoff and its rules live in SECURITY.md.
       - DISABLE_ADMIN_TOKEN=true
-      # Caddy is the only client, so the client IP for login rate limits comes
-      # from its header rather than the shared docker bridge.
+      # Caddy sends X-Real-IP explicitly (Caddyfile); X-Forwarded-For, the
+      # other candidate, is client-forgeable and these IPs key the rate limits.
       - IP_HEADER=X-Real-IP
       - IP_HEADER_TRUSTED_PROXIES=local
       - LOG_LEVEL=${VAULTWARDEN_LOG_LEVEL}

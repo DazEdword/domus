@@ -75,10 +75,11 @@ access_control:
       policy: bypass
 {{- if .Cfg.Enabled "passwords" }}
     # Vaultwarden's admin console enabled for admins only (without tokens, controlled by Authelia roles)
+
     - domain: {{ .Cfg.Host "passwords" }}
       resources:
         - "^/admin(/.*)?$"
-      policy: two_factor
+      policy: {{ .Cfg.Authelia.AppPolicy }}
       subject:
         - "group:admin"
 {{- end }}

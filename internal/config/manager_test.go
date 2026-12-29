@@ -583,6 +583,26 @@ environments:
 	assert.Equal(t, "root", cands[0].ID)
 }
 
+func TestAdminEmails(t *testing.T) {
+	path := writeTestConfig(t, `shared:
+  subdomains:
+    auth: auth
+environments:
+  dev:
+    name: dev
+    lldap:
+      groups: [family]
+      users:
+        - { id: kid, email: k@d.e, groups: [family] }
+        - { id: root, email: r@d.e, groups: [admin, family] }
+        - { id: ghost, groups: [admin] }
+`)
+	cfg, err := (&Manager{}).GetConfig("dev", path)
+	require.NoError(t, err)
+	assert.Equal(t, "r@d.e", cfg.AdminEmails())
+	assert.Empty(t, (&Deployment{}).AdminEmails(), "no admins means an empty list, not a stray comma")
+}
+
 func TestInternalAccessURLsSkipsExternalStacks(t *testing.T) {
 	path := writeTestConfig(t, `shared:
   subdomains:

@@ -35,4 +35,10 @@ test.describe("Service Health Checks", () => {
     await affine.goto();
     await expect(page.locator("body")).toBeVisible();
   });
+
+  test("Vaultwarden should be reachable", async ({ page }) => {
+    const response = await page.goto(SERVICE_URLS.vaultwarden);
+    expect(response).not.toBeNull();
+    expect(response!.status()).toBe(200);
+  });
 });

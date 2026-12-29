@@ -518,6 +518,16 @@ func (d *Deployment) AdminCandidates() []LLDAPUser {
 	return out
 }
 
+func (d *Deployment) AdminEmails() string {
+	var out []string
+	for _, u := range d.AdminCandidates() {
+		if u.Email != "" {
+			out = append(out, u.Email)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
 // SortedEnvironmentNames returns environment names in stable order.
 func (p *Project) SortedEnvironmentNames() []string {
 	names := make([]string, 0, len(p.Environments))

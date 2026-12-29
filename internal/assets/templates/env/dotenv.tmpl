@@ -26,6 +26,9 @@ SMTP_PORT={{ .Cfg.SMTP.Port }}
 SMTP_USER={{ .Cfg.SMTP.User }}
 SMTP_FROM={{ .Cfg.SMTP.From }}
 SMTP_INSECURE={{ boolStr .Cfg.SMTP.Insecure }}
+# Vaultwarden's SMTP_SECURITY vocabulary: plaintext relays (mailpit) opt out of
+# STARTTLS entirely; every real relay gets it.
+SMTP_SECURITY={{ if .Cfg.SMTP.Insecure }}off{{ else }}starttls{{ end }}
 
 # Immich Settings
 IMMICH_LOG_LEVEL={{ .Cfg.LogLevel }}
@@ -82,6 +85,9 @@ VAULTWARDEN_DOMAIN={{ .Cfg.URL "passwords" }}
 VAULTWARDEN_OIDC_ISSUER={{ .Cfg.URL "auth" }}
 VAULTWARDEN_OIDC_CLIENT_ID=vaultwarden
 VAULTWARDEN_LOG_LEVEL={{ .Cfg.LogLevel }}
+# Admins are the only ones allowed to create organizations; an empty value
+# would mean everyone, so an env with no admin mail gets "none".
+VAULTWARDEN_ORG_CREATION_USERS={{ with $admins := .Cfg.AdminEmails }}{{ $admins }}{{ else }}none{{ end }}
 {{ end }}
 # Feature Flags
 ENABLE_DIAGNOSTICS={{ boolStr .Cfg.DebugFeatures }}
