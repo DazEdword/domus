@@ -4,8 +4,18 @@
 
 set -e
 
-# Install dependencies
-apk add --no-cache postgresql-client mariadb-client wget rsync >/dev/null 2>&1
+# Install dependencies, pinned to the builds validated on this stack
+# (restic 0.20.0 = Alpine 3.24). If the pin rots,
+# the floating fallback keeps the container alive.
+PINNED_PKGS="mariadb-client=11.8.10-r0 mariadb-common=11.8.10-r0 postgresql-common=1.3-r1 postgresql18-client=18.7-r0 wget=1.25.0-r3 rsync=3.5.2-r1"
+if ! apk add --no-cache $PINNED_PKGS >/dev/null 2>&1; then
+  echo "restic-scheduler: pinned builds no longer in the Alpine repo — falling back to floating latest (re-pin entrypoint.sh)" >&2
+  if ! apk add --no-cache postgresql-client mariadb-client wget rsync >/dev/null; then
+    echo "restic-scheduler: apk add FAILED — dump/backup tools will be missing" >&2
+    exit 1
+  fi
+fi
+echo "restic-scheduler clients: $(pg_dump --version 2>/dev/null || echo 'pg_dump MISSING'); $( (mariadb-dump --version 2>/dev/null || mysqldump --version 2>/dev/null) || echo 'mariadb dump MISSING')"
 
 # Export secrets (passed directly by Docker Compose)
 export B2_ACCOUNT_ID

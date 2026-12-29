@@ -22,6 +22,15 @@ set -e
 DUMP_DIR="/data/db_dumps"
 mkdir -p "$DUMP_DIR"
 
+# Fail fast, in our own words, when the container holds no credentials.
+# Compose renders these from SOPS secrets that only `domus deploy up`
+# injects — a manual `docker compose up` on the host renders them empty
+# and every dump then drowns in Password: prompts and 1045 errors.
+if [ -z "${PGPASSWORD:-}" ] || [ -z "${MYSQL_ROOT_PASSWORD:-}" ]; then
+  echo "[$(date)] FATAL: PGPASSWORD and/or MYSQL_ROOT_PASSWORD is empty — the container was (re)created without domus's decrypted secrets; recreate it with: domus deploy up -e <env>" >&2
+  exit 1
+fi
+
 FAILED=""
 
 echo "[$(date)] Starting database dumps to $DUMP_DIR"
@@ -33,6 +42,11 @@ echo "[$(date)] Starting database dumps to $DUMP_DIR"
 # user was neither.
 PG_HOST="postgres"
 PG_USER="${POSTGRES_USER:-postgres}"
+# Clamp TLS the same way as the MariaDB dumps below: pin libpq's
+# long-standing opportunistic default explicitly instead of inheriting
+# whatever the installed client was compiled with. Overridable via the
+# compose env if the server ever gets certificates.
+export PGSSLMODE="${PGSSLMODE:-prefer}"
 export PGPASSWORD
 
 dump_pg() {
@@ -67,6 +81,15 @@ unset PGPASSWORD
 # --- MariaDB dumps (Seafile databases) ---
 MYSQL_HOST="seafile-db"
 MYSQL_USER="root"
+# mysqldump was renamed mariadb-dump in MariaDB 11.4. The client here comes
+# from a floating apk install (see entrypoint.sh), so the container may hold
+# either name; prefer the new one, fall back to the old.
+MYSQL_DUMP_BIN="$(command -v mariadb-dump 2>/dev/null || command -v mysqldump 2>/dev/null || true)"
+if [ -z "$MYSQL_DUMP_BIN" ]; then
+  echo "[$(date)] FATAL: no mariadb-dump/mysqldump binary — the entrypoint apk install failed" >&2
+  exit 1
+fi
+echo "[$(date)] MariaDB dump client: $("$MYSQL_DUMP_BIN" --version 2>/dev/null)"
 # MYSQL_PWD instead of -p on the CLI: no "insecure" warning crowding the
 # log, no password in the process list.
 export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
@@ -76,7 +99,13 @@ dump_mysql() {
   # No `mysqldump | gzip` pipeline: busybox ash has no pipefail, so a
   # dead mysqldump would hide behind gzip's success. Dump plain, then
   # compress the artifact.
-  if mysqldump -h "$MYSQL_HOST" -u "$MYSQL_USER" \
+  # --skip-ssl clamps TLS explicitly instead of inheriting the client
+  # default: MariaDB 11.4+ clients REQUIRE TLS by default, and the
+  # certificate-less mariadb:10.11 server offers none (ERROR 2026 against
+  # a perfectly healthy database). The flag is understood by clients
+  # 10.4 through current, so it survives the apk float. The connection is
+  # on the internal Docker network only.
+  if "$MYSQL_DUMP_BIN" --skip-ssl -h "$MYSQL_HOST" -u "$MYSQL_USER" \
       --single-transaction --quick "$1" > "$DUMP_DIR/${1}.sql"; then
     gzip -f "$DUMP_DIR/${1}.sql"
   else
@@ -93,7 +122,7 @@ unset MYSQL_PWD
 {{- end }}
 
 if [ -n "$FAILED" ]; then
-  echo "[$(date)] Dumps FAILED for:$FAILED — the databases may not exist yet (finish bootstrap) or the credentials/user are wrong" >&2
+  echo "[$(date)] Dumps FAILED for:$FAILED — check in order: databases created (bootstrap unfinished), credentials/user, or a dump-client default shift (the logged client versions above are the first thing to compare)" >&2
   DUMP_COUNT=$(find "$DUMP_DIR" -type f | wc -l)
   echo "[$(date)] Database dumps incomplete: $DUMP_COUNT files in $DUMP_DIR"
   exit 1
