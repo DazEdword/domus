@@ -78,7 +78,7 @@ environments:
     caddy_admin_enabled: true
     realm: Test Cloud
     smtp:
-      host: localhost
+      host: mailpit
       port: 1025
       user: dev@example.com
       from: dev@example.com

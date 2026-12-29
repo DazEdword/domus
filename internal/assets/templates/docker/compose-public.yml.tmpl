@@ -383,6 +383,8 @@ services:
 
   vaultwarden:
     restart: unless-stopped
+    environment:
+      - SMTP_SECURITY={{ if .Cfg.SMTP.Insecure }}off{{ else }}starttls{{ end }}
 {{- with index $r "vaultwarden" }}
     deploy:
       resources:

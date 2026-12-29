@@ -26,7 +26,7 @@ func (s Spec) devEnv() config.Deployment {
 		SeafileDebug:                        true,
 		AdminEmail:                          "admin@" + domain,
 		SMTP: config.SMTPConfig{
-			Host: "localhost", Port: 1025,
+			Host: "mailpit", Port: 1025,
 			User: "dev@example.com", From: "dev@example.com",
 			Insecure: true,
 		},

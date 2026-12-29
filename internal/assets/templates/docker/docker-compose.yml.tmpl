@@ -558,18 +558,17 @@ services:
       - PASSWORD_HINTS_ALLOWED=false
       - INVITATIONS_ALLOWED=true
       - ORG_CREATION_USERS=${VAULTWARDEN_ORG_CREATION_USERS}
-      # The environment's global relay, same source as Authelia and Firefly;
-      # invites are the only mail sent here.
+      # The environment's global relay, same source as Authelia and Firefly.
+      # Invites are the only mail sent here, and the relay must be reachable
+      # FROM THIS CONTAINER: a failed welcome mail fails account completion.
+      # SMTP_SECURITY is set per-environment in the compose overrides (mailpit
+      # is plaintext, a real relay is STARTTLS) — one source, no bool restated.
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USERNAME=${SMTP_USER}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM=${SMTP_FROM}
       - SMTP_FROM_NAME={{ .Shared.Branding.ProjectName }}
-      # off|starttls and cert acceptance derive from the manifest's insecure flag.
-      - SMTP_SECURITY=${SMTP_SECURITY}
-      - SMTP_ACCEPT_INVALID_CERTS=${SMTP_INSECURE}
-      - SMTP_ACCEPT_INVALID_HOSTNAMES=${SMTP_INSECURE}
       # No outbound icon fetches: the vault never tells third parties which
       # sites it holds.
       - DISABLE_ICON_DOWNLOAD=true

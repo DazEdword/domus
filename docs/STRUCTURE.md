@@ -345,7 +345,10 @@ a contributor needs:
    `.sops.yaml` holds the recipient rules (`internal/env/secrets.go`). The vault
    schema — requiredness, purpose, and seed function per key — is
    `internal/env/requirements.go`; `domus secrets check` audits through
-   `internal/env/audit.go`.
+   `internal/env/audit.go`, and `domus secrets fill` seals the mintable
+   gaps an audit names (via `sops --set`, in place: set values and the
+   recipient set survive; operator keys are named for `edit`, never
+   invented). `domus upgrade` offers it when it bundles a new service.
 3. **`.env.<env>` files** carry only non-secret configuration and never a credential.
 4. `secrets/<env>/secrets.yaml` is **legacy** — the CLI no longer writes plaintext
    working copies; the folder stays gitignored for backwards compatibility.

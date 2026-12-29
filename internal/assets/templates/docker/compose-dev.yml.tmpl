@@ -454,6 +454,8 @@ services:
 
   vaultwarden:
     restart: no
+    environment:
+      - SMTP_SECURITY={{ if .Cfg.SMTP.Insecure }}off{{ else }}starttls{{ end }}
     ports:
       - "127.0.0.1:8091:80"
     volumes:

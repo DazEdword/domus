@@ -92,6 +92,27 @@ secrets row derives from.`,
 	}
 	check.Flags().BoolVar(&checkStrict, "strict", false, "exit non-zero when any required secret is unset")
 
+	fill := &cobra.Command{
+		Use:   "fill",
+		Short: "Mint and seal the required secrets missing in this vault (never touches existing values)",
+		Long: `Completes an existing vault the way 'deploy setup' seeds a new one:
+decrypts in memory, diffs against the requirements table, and seals every
+missing mintable secret with a fresh generated value — via sops --set, so
+the vault keeps its full recipient set and every already-set value stays
+byte-identical. Operator credentials (SMTP passwords, deSEC tokens, B2
+keys) are never invented: they are named for 'domus secrets edit'.
+Idempotent. Use it after 'domus upgrade' bundles a new service, which extends both the requirements table
+and the vault.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sess, err := session()
+			if err != nil {
+				return err
+			}
+			return app.SecretsFill(cmd.Context(), sess, root.envName())
+		},
+	}
+
 	var backupAll, backupForce bool
 	var backupOut string
 	backup := &cobra.Command{
@@ -126,6 +147,6 @@ The tarball destination is ~/.config/domus/backups by default (macOS:
 		"destination directory (default ~/.config/domus/backups); '-' streams the tarball to stdout")
 	addForceFlag(backup, &backupForce, "skip the protected-environment confirmation and the inside-repo refusal")
 
-	cmd.AddCommand(edit, encrypt, decrypt, check, backup)
+	cmd.AddCommand(edit, encrypt, decrypt, check, fill, backup)
 	return cmd
 }

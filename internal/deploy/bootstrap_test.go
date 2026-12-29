@@ -729,3 +729,52 @@ func TestVaultwardenSSOStep(t *testing.T) {
 
 	assert.Error(t, stepVaultwardenSSO().Run(context.Background(), StepDeps{}), "no restart seam")
 }
+
+func TestVaultwardenSSOStepRetriesTransportErrors(t *testing.T) {
+	oldGrace, oldBeat := stepVerifyGrace, verifyBeat
+	stepVerifyGrace, verifyBeat = 5*time.Second, time.Millisecond
+	t.Cleanup(func() { stepVerifyGrace, verifyBeat = oldGrace, oldBeat })
+
+	var calls int
+	warming := StepDeps{
+		RestartService: func(context.Context, string) error { return nil },
+		Exec: func(context.Context, string, []string) (string, error) {
+			calls++
+			if calls < 3 {
+				return "", errors.New("container vaultwarden-1 is not running")
+			}
+			return "yes\n", nil
+		},
+	}
+	require.NoError(t, stepVaultwardenSSO().Run(context.Background(), warming),
+		"two transient exec failures must not abort a step that converges on the third")
+	assert.Equal(t, 3, calls)
+
+	calls = 0
+	crashing := StepDeps{
+		RestartService: func(context.Context, string) error { return nil },
+		Exec: func(context.Context, string, []string) (string, error) {
+			calls++
+			return "", errors.New("container is restarting")
+		},
+	}
+	stepVerifyGrace = 50 * time.Millisecond
+	err := stepVaultwardenSSO().Run(context.Background(), crashing)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "crash-looping")
+	assert.Contains(t, err.Error(), "domus secrets fill", "the upgrade-shaped failure names its own repair")
+	assert.Contains(t, err.Error(), "domus deploy logs vaultwarden")
+	assert.Greater(t, calls, 1, "transient failures are retried, not fatal")
+}
+
+func TestVaultwardenProbeBoundsCurl(t *testing.T) {
+	var payload string
+	deps := StepDeps{Exec: func(_ context.Context, _ string, cmd []string) (string, error) {
+		payload = strings.Join(cmd, " ")
+		return "yes\n", nil
+	}}
+	done, err := stepVaultwardenSSO().Done(context.Background(), deps)
+	require.NoError(t, err)
+	assert.True(t, done)
+	assert.Contains(t, payload, "curl -fsS -m 10", "the in-container curl carries its own deadline")
+}

@@ -118,7 +118,7 @@ environments:
     seafile_debug: true
     admin_email: admin@dev.home
     smtp:
-      host: localhost
+      host: mailpit
       port: 1025
       user: dev@example.com
       from: dev@example.com

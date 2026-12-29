@@ -26,9 +26,6 @@ SMTP_PORT={{ .Cfg.SMTP.Port }}
 SMTP_USER={{ .Cfg.SMTP.User }}
 SMTP_FROM={{ .Cfg.SMTP.From }}
 SMTP_INSECURE={{ boolStr .Cfg.SMTP.Insecure }}
-# Vaultwarden's SMTP_SECURITY vocabulary: plaintext relays (mailpit) opt out of
-# STARTTLS entirely; every real relay gets it.
-SMTP_SECURITY={{ if .Cfg.SMTP.Insecure }}off{{ else }}starttls{{ end }}
 
 # Immich Settings
 IMMICH_LOG_LEVEL={{ .Cfg.LogLevel }}

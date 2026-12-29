@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/dazedword/domus/internal/config"
 	"github.com/dazedword/domus/internal/env"
@@ -54,6 +55,38 @@ func SecretsCheck(ctx context.Context, s *Session, envName string, strict bool) 
 		return fmt.Errorf("%d required secret(s) unset for %s", len(rep.Open), envName)
 	}
 	return nil
+}
+
+// SecretsFill completes one env's vault in place: it names the missing
+// required secrets, mints the ones the schema owns, and seals them with
+// sops --set — never touching a value that is already there. No plaintext
+// gate: nothing is ever displayed.
+func SecretsFill(ctx context.Context, s *Session, envName string) error {
+	svc := s.SecretsService()
+	plan, err := svc.PlanFill(ctx, envName)
+	if err != nil {
+		return err
+	}
+	if err := svc.ApplyFill(ctx, plan); err != nil {
+		return err
+	}
+	reportFill(s, plan)
+	return nil
+}
+
+// reportFill presents what a fill sealed and what it left to the operator;
+// shared with upgrade's offer so the two can never disagree.
+func reportFill(s *Session, plan *secrets.FillPlan) {
+	if len(plan.Sealed) == 0 {
+		s.UI.Success("secrets fill " + plan.Env + ": nothing missing — every mintable secret is already set")
+	} else {
+		s.UI.Success(fmt.Sprintf("Sealed %d missing secret(s) for %s: %s",
+			len(plan.Sealed), plan.Env, strings.Join(plan.Sealed, ", ")))
+	}
+	if len(plan.AwaitingInput) > 0 {
+		s.UI.Note(fmt.Sprintf("%d operator secret(s) still unset for %s (%s) — domus secrets edit -e %s",
+			len(plan.AwaitingInput), plan.Env, strings.Join(plan.AwaitingInput, ", "), plan.Env))
+	}
 }
 
 type BackupOptions struct {

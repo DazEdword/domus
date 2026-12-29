@@ -644,7 +644,6 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 		"- SMTP_HOST=${SMTP_HOST}",
 		"- SMTP_PASSWORD=${SMTP_PASSWORD}",
 		"- SMTP_FROM_NAME=Test Project",
-		"- SMTP_SECURITY=${SMTP_SECURITY}",
 		"- DISABLE_ICON_DOWNLOAD=true",
 		"- DISABLE_ADMIN_TOKEN=true",
 		"- DATABASE_URL=postgresql://vaultwarden:${VAULTWARDEN_DB_PASSWORD}@postgres:5432/vaultwarden",
@@ -674,6 +673,7 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 	restore := string(filesFor(t, svc, "dev")["deploy/docker/docker-compose.dev.restore.yml"])
 	assert.Contains(t, restore, "vaultwarden_data_restored:/data")
 	assert.Contains(t, restore, "vaultwarden_data_restored:/data/vaultwarden:ro")
+	assert.Contains(t, restore, "- SMTP_SECURITY=off", "the restored vault talks to the same mailpit")
 
 	domains := map[string]string{"dev": "dev.test", "homelab": "homelab.test", "prod": "prod.test"}
 	for env, domain := range domains {
@@ -732,10 +732,15 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 		// The fixture declares no LLDAP admin users, so org creation falls
 		// back to "none" (an empty value would mean "everyone").
 		assert.Contains(t, dotenv, "VAULTWARDEN_ORG_CREATION_USERS=none")
+		// One SMTP transport var in the dotenv (the bool Seafile and the mail
+		// probe read); Vaultwarden's enum dialect is derived per environment.
+		assert.NotContains(t, dotenv, "SMTP_SECURITY=", "no second SMTP var in .env")
+		assert.Contains(t, dotenv, "SMTP_INSECURE=")
+		override := string(filesFor(t, svc, env)["deploy/docker/docker-compose."+env+".yml"])
 		if env == "dev" {
-			assert.Contains(t, dotenv, "SMTP_SECURITY=off", "mailpit relay is plaintext")
+			assert.Contains(t, override, "- SMTP_SECURITY=off", "mailpit's 1025 is plaintext")
 		} else {
-			assert.Contains(t, dotenv, "SMTP_SECURITY=starttls")
+			assert.Contains(t, override, "- SMTP_SECURITY=starttls")
 		}
 	}
 }

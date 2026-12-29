@@ -547,7 +547,9 @@ func stepSeafileRestart() Step {
 // SSO login makes — discover the authority named by SSO_AUTHORITY — so it is a
 // verdict on the login path, not on some parallel check. The image ships curl,
 // and Vaultwarden re-discovers per login, so a yes here means a login can work.
-const vaultSSOProbe = `curl -fsS -o /dev/null "$SSO_AUTHORITY/.well-known/openid-configuration" 2>/dev/null && echo yes || echo no`
+// -m bounds curl itself: a blackholed connect would otherwise stall the exec
+// for the kernel's ~2-minute default, twice the probe beat.
+const vaultSSOProbe = `curl -fsS -m 10 -o /dev/null "$SSO_AUTHORITY/.well-known/openid-configuration" 2>/dev/null && echo yes || echo no`
 
 func probeVaultwardenSSO(ctx context.Context, d StepDeps) (bool, error) {
 	if d.Exec == nil {
@@ -585,15 +587,25 @@ func stepVaultwardenSSO() Step {
 				return err
 			}
 			deadline := time.Now().Add(stepVerifyGrace)
+			var lastErr error
 			for {
 				ok, err := probeVaultwardenSSO(ctx, d)
+				// A failed exec means "not yet", not "no": a vault that is
+				// still booting (or crash-looping on unset secrets) answers
+				// with an error, and aborting on the first one turns a cold
+				// stack into a false failure the operator re-runs blind.
 				if err != nil {
-					return err
-				}
-				if ok {
+					lastErr = err
+				} else if ok {
 					return nil
+				} else {
+					lastErr = nil
 				}
 				if time.Now().After(deadline) || ctx.Err() != nil {
+					if lastErr != nil {
+						return fmt.Errorf("vaultwarden restarted but its probe keeps failing (%v) — is it crash-looping? "+
+							"'domus deploy logs vaultwarden'; secrets unset after an upgrade need 'domus secrets fill'", lastErr)
+					}
 					return fmt.Errorf("vaultwarden restarted but it still cannot reach its SSO authority — " +
 						"check the auth hostname, the Authelia container, and 'domus deploy logs vaultwarden'")
 				}

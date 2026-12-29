@@ -79,6 +79,8 @@ services:
 {{- if .Cfg.Enabled "passwords" }}
 
   vaultwarden:
+    environment:
+      - SMTP_SECURITY={{ if .Cfg.SMTP.Insecure }}off{{ else }}starttls{{ end }}
     volumes:
       - vaultwarden_data_restored:/data
 {{- end }}
