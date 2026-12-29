@@ -184,14 +184,10 @@ func TestSharedEnabledReadsTheSelection(t *testing.T) {
 	assert.True(t, Shared{}.Enabled(ServicePhotos))
 }
 
-func TestDeclaredDefaultEffectiveAreDistinctQuestions(t *testing.T) {
+func TestDefaultAndEffectiveAreDistinctQuestions(t *testing.T) {
 	off := map[string]bool{ServicePasswords: false}
 	on := map[string]bool{ServicePasswords: true}
 	none := map[string]bool{ServiceDrive: false}
-
-	assert.False(t, ServiceDeclared(none, ServicePasswords), "absence is no opinion, not an answer")
-	assert.True(t, ServiceDeclared(off, ServicePasswords))
-	assert.True(t, ServiceDeclared(on, ServicePasswords))
 
 	assert.True(t, ServiceDefaultOn(ServicePasswords))
 	assert.True(t, ServiceDefaultOn("caddy"), "non-selectable ids always run")

@@ -32,11 +32,11 @@ func ImagesMap(imgs config.Images) map[string]string {
 	return out
 }
 
-// pinDeclared is the images twin of config.ServiceDeclared: the single home
-// of "empty means unset". A manifest that predates a key (or whose value was
-// blanked) declares nothing; only a non-empty ref is the operator's. Making
-// the question explicit is what keeps upgrade from reading a reflected-empty
-// pin as a customization and rendering `image: `.
+// pinDeclared is the single home of "empty means unset" for image pins. A
+// manifest that predates a key (or whose value was blanked) declares nothing;
+// only a non-empty ref is the operator's. Making the question explicit is what
+// keeps upgrade from reading a reflected-empty pin as a customization and
+// rendering `image: `.
 func pinDeclared(v string) bool { return v != "" }
 
 // WithDefaultPins resolves every undeclared pin to the repo default, leaving

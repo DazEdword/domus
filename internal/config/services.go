@@ -74,14 +74,6 @@ func serviceOwningSubdomain(key string) string {
 	return ""
 }
 
-// ServiceDeclared reports whether the selection map says anything about id —
-// the "is it custom" question. A false answer never means off; it means the
-// file predates the service or deleted its key.
-func ServiceDeclared(services map[string]bool, id string) bool {
-	_, ok := services[id]
-	return ok
-}
-
 // ServiceDefaultOn is the shipped state of an undeclared service. Ids that
 // are not selectable (mandatory, infra, unknown) read as always on.
 func ServiceDefaultOn(id string) bool {
