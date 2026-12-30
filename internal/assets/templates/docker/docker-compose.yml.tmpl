@@ -536,14 +536,17 @@ services:
       - DOMAIN=${VAULTWARDEN_DOMAIN}
       - DATA_FOLDER=/data
       - DATABASE_URL=postgresql://vaultwarden:${VAULTWARDEN_DB_PASSWORD}@postgres:{{ .Shared.Postgres.Port }}/vaultwarden
-      # SSO is the only login path; offline_access earns the refresh token
-      # Vaultwarden ties its session to.
+      # SSO is the only login path. No offline_access: Authelia forces an explicit
+      # consent screen on every authorization once a refresh token is in play, and
+      # implicit consent cannot coexist with one. The web vault rides its own
+      # session instead, so the IdP session only gates the SSO handshake.
       - SSO_ENABLED=true
       - SSO_ONLY=true
       - SSO_AUTHORITY=${VAULTWARDEN_OIDC_ISSUER}
       - SSO_CLIENT_ID=${VAULTWARDEN_OIDC_CLIENT_ID}
       - SSO_CLIENT_SECRET=${VAULTWARDEN_OIDC_SECRET}
-      - SSO_SCOPES=email profile offline_access
+      - SSO_SCOPES=email profile
+      - SSO_AUTH_ONLY_NOT_SESSION=true
       # First SSO login attaches the directory account to its vault; the
       # directory is admin-managed, so an unverified email claim is no attack
       # surface.

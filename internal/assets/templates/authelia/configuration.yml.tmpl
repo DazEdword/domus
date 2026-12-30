@@ -208,16 +208,18 @@ identity_providers:
         consent_mode: implicit
         require_pkce: true
         pkce_challenge_method: S256
+        # No offline_access and no refresh_token grant: whenever Authelia mints a
+        # refresh token it forces the explicit consent screen on every
+        # authorization, overriding implicit consent. The web vault rides its own
+        # session (SSO_AUTH_ONLY_NOT_SESSION), so this client never needs one.
         grant_types:
           - authorization_code
-          - refresh_token
         redirect_uris:
           - {{ .Cfg.URL "passwords" }}/identity/connect/oidc-signin
         scopes:
           - openid
           - profile
           - email
-          - offline_access
         userinfo_signed_response_alg: none
 {{ end }}{{ end }}
 password_policy:
