@@ -635,7 +635,8 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 		"- SSO_AUTHORITY=${VAULTWARDEN_OIDC_ISSUER}",
 		"- SSO_CLIENT_ID=${VAULTWARDEN_OIDC_CLIENT_ID}",
 		"- SSO_CLIENT_SECRET=${VAULTWARDEN_OIDC_SECRET}",
-		"- SSO_SCOPES=email profile offline_access",
+		"- SSO_SCOPES=email profile",
+		"- SSO_AUTH_ONLY_NOT_SESSION=true",
 		"- SIGNUPS_ALLOWED=false",
 		// Org membership is invite-based: invitations stay open, signups do not.
 		"- INVITATIONS_ALLOWED=true",
@@ -720,7 +721,8 @@ func TestVaultwardenRendersTheWholeContract(t *testing.T) {
 			"require_pkce: true",
 			"pkce_challenge_method: S256",
 			"- https://passwords." + domain + "/identity/connect/oidc-signin",
-			"- offline_access",
+			"consent_mode: implicit",
+			"grant_types:\n          - authorization_code\n        redirect_uris:",
 		} {
 			assert.Containsf(t, authelia, w, "%s authelia", env)
 		}
