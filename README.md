@@ -3,6 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/DazEdword/domus)](https://github.com/DazEdword/domus/releases/latest)
 [![CI](https://github.com/DazEdword/domus/actions/workflows/main-cicd.yml/badge.svg)](https://github.com/DazEdword/domus/actions/workflows/main-cicd.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DazEdword/domus/badge)](https://scorecard.dev/viewer/?uri=github.com/DazEdword/domus)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/19112/badge)](https://www.bestpractices.dev/projects/19112)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 A complete, self-hosted family cloud: docs, photos, calendar, files,
