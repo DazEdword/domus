@@ -37,7 +37,7 @@ type StepDeps struct {
 	// Exec runs a command in a stack container; RestartService restarts one service.
 	Exec           func(ctx context.Context, service string, cmd []string) (string, error)
 	RestartService func(ctx context.Context, service string) error
-	HTTP           *http.Client // bounded; accepts `tls: internal` certs
+	HTTP           *http.Client // bounded; accepts dev's self-signed certs
 
 	// Admin is the photos step's account; nil means none was resolved.
 	Admin *ImmichAdmin

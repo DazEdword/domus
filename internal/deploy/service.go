@@ -79,9 +79,9 @@ type Service struct {
 	Compose func(host string) (ComposeAPI, error)
 
 	// HTTPClient builds the client for the through-the-edge domain
-	// verification (nil-safe: defaults to NewProbeClient, which relaxes
-	// TLS only for `tls: internal` environments). Tests inject canned
-	// transports so cold-path retries never wait on real time.
+	// verification (nil-safe: defaults to NewProbeClient — TLS relaxed
+	// for dev only). Tests inject canned transports so cold-path retries
+	// never wait on real time.
 	HTTPClient func(cfg *config.Deployment) *http.Client
 
 	// Wait blocks for the given duration (overridable in tests).

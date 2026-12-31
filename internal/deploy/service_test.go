@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,6 +204,19 @@ func (f *fakeCompose) OtelDown(_ context.Context, _ string, _ map[string]string,
 	return nil
 }
 
+// fakeProbe stands in for the edge. A waited Up always runs its domain
+// pass, and the fixtures' derived URLs (https://drive., https://photos.)
+// resolve nowhere: dialed for real, each lookup retried on the 5s beat
+// until the 90s verification grace is spent — which is exactly what made
+// this package's unit tests take six minutes. Off the network, the same
+// pass settles instantly with the honest verdict: no answer, not a pass.
+// Tests that want a served answer inject their own httptest client.
+type fakeProbe struct{}
+
+func (fakeProbe) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no edge in a unit test")
+}
+
 // newTestService builds a Service wired with fakes over a temp project layout.
 func newTestService(t *testing.T, deployYAML string) (*Service, *fakeExec, *fakeRemote, *fakeCompose, *console.Recorder) {
 	t.Helper()
@@ -230,7 +244,14 @@ func newTestService(t *testing.T, deployYAML string) (*Service, *fakeExec, *fake
 		Config:   &config.Manager{},
 		Compose:  func(_ string) (ComposeAPI, error) { return fc, nil },
 		Wait:     func(_ context.Context, _ time.Duration) {},
+		HTTPClient: func(*config.Deployment) *http.Client {
+			return &http.Client{Timeout: time.Second, Transport: fakeProbe{}}
+		},
 	}
+	// Belt and braces: no unit test pays a real verification budget, even
+	// one that points a probe at a dead endpoint. Tests that need a
+	// specific budget set it themselves.
+	fastVerify(t, 200*time.Millisecond)
 	return svc, exec, remote, fc, rec
 }
 
