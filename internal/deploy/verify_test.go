@@ -204,8 +204,9 @@ environments:
       Drive: "` + srv.URL + `"
 `
 	svc, _, _, _, _ := newTestService(t, yaml)
-	// The canned client keeps the test off the real network; the URL
-	// above is already local, so default and injected agree here.
+	// The seam is pointed at the local server, so the probe answers for
+	// real without leaving the process.
+	svc.HTTPClient = func(*config.Deployment) *http.Client { return srv.Client() }
 
 	res, err := svc.Up(context.Background(), "dev", false)
 	require.NoError(t, err)
