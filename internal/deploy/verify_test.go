@@ -219,3 +219,33 @@ environments:
 	assert.True(t, res.Domains[0].OK)
 	assert.Positive(t, seen)
 }
+
+// TestNewProbeClientTLSPolicy drives the real probe client against a
+// self-signed loopback server: dev accepts it, every other environment
+// fails verification.
+func TestNewProbeClientTLSPolicy(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.StartTLS()
+	defer srv.Close()
+
+	t.Run("dev accepts its self-signed stack", func(t *testing.T) {
+		res, err := NewProbeClient(&config.Deployment{Name: "dev", TLS: "internal", Domain: "dev.test"}).Get(srv.URL)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		assert.Equal(t, http.StatusOK, res.StatusCode)
+	})
+
+	t.Run("a non-dev environment rejects the same certificate", func(t *testing.T) {
+		_, err := NewProbeClient(&config.Deployment{Name: "homelab", TLS: "acme", Domain: "home.example"}).Get(srv.URL)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "x509", "rejected by verification, not by luck")
+	})
+
+	t.Run("internal certificates outside dev are still verified", func(t *testing.T) {
+		_, err := NewProbeClient(&config.Deployment{Name: "staging", TLS: "internal", Domain: "staging.example"}).Get(srv.URL)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "x509", "the tls mode never relaxes a non-dev environment")
+	})
+}

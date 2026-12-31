@@ -62,18 +62,23 @@ type httpDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// NewProbeClient builds the verification client. `tls: internal`
-// environments run on self-signed certificates by definition — dev.home
-// hostnames live in /etc/hosts, not in any trust store — so verification
-// is relaxed exactly there, never for ACME or deSEC deployments.
+// NewProbeClient builds the verification client. TLS verification is
+// relaxed for dev alone: its self-signed stack is synthetic by design
+// (see config.Deployment.IsDev). Every other environment is verified
+// like the public web, whatever its `tls:` mode — the policy is the
+// environment, never the certificate source.
 func NewProbeClient(cfg *config.Deployment) *http.Client {
 	tr := &http.Transport{}
-	if cfg != nil && cfg.TLS == "internal" {
-		//nolint:gosec // self-signed internal stacks are the documented TLS mode
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	if cfg != nil {
+		//nolint:gosec // the skip is exactly IsDev: dev is local-only by validation
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: cfg.IsDev()}
 	}
-	return &http.Client{Timeout: 15 * time.Second, Transport: tr}
+	return &http.Client{Timeout: probeClientTimeout, Transport: tr}
 }
+
+// probeClientTimeout bounds one probe request end to end: dial,
+// handshake, answer.
+const probeClientTimeout = 15 * time.Second
 
 // gatewayFailure lists the answers that mean "the stack is unreachable
 // behind its own proxy" rather than a verdict on the app itself: Caddy
@@ -138,6 +143,12 @@ func (s *Service) VerifyDomains(ctx context.Context, cfg *config.Deployment) []D
 		labels = append(labels, label)
 	}
 	sort.Strings(labels)
+
+	// Say the quiet part where the verdict is read: a green dev pass
+	// means "served, certificate unverified".
+	if cfg.IsDev() {
+		s.prog().Warn("TLS relaxed: dev serves self-signed certificates; every other environment is verified strictly")
+	}
 
 	client := s.probeClient(cfg)
 	deadline := time.Now().Add(deployVerifyGrace)

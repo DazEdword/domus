@@ -763,3 +763,15 @@ environments:
 	require.NoError(t, err)
 	require.NotNil(t, cfg)
 }
+
+func TestDeploymentIsDev(t *testing.T) {
+	assert.True(t, (&Deployment{Name: "dev"}).IsDev())
+	assert.True(t, (&Deployment{Name: "Dev"}).IsDev(), "validate special-cases dev case-insensitively")
+	assert.False(t, (&Deployment{Name: "family"}).IsDev())
+	assert.False(t, (&Deployment{Name: "dev-homelab"}).IsDev(), "name equality, not prefix")
+	assert.False(t, (&Deployment{}).IsDev(), "an unnamed environment is never dev")
+
+	// The environment decides, never the tls mode:
+	assert.True(t, (&Deployment{Name: "dev", TLS: "internal"}).IsDev())
+	assert.False(t, (&Deployment{Name: "staging", TLS: "internal"}).IsDev())
+}

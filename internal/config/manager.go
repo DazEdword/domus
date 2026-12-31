@@ -353,6 +353,10 @@ func (d Deployment) URL(service string) string {
 	return "https://" + host
 }
 
+func (d Deployment) IsDev() bool {
+	return strings.EqualFold(d.Name, "dev")
+}
+
 func (d *Deployment) InternalAccessURLs() map[string]string {
 	if len(d.AccessURLs) == 0 {
 		return nil
