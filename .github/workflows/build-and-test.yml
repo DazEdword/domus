@@ -117,7 +117,7 @@ jobs:
             | sudo tar -xz -C /usr/local/bin
 
       # dependencies managed via mise
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5
         with:
           working_directory: internal/assets/static
 
